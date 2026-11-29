@@ -135,6 +135,17 @@
     });
   }
 
+  // The news feed sometimes indexes a forwarded email under a regulator's site,
+  // and its title is the mail header ("-----Original Message----- - Central Bank
+  // of Kenya"). That is not a headline; it is left out rather than printed.
+  function realHeadline(i) {
+    var h = String((i && i.headline) || "");
+    var o = String((i && i.outlet) || "");
+    if (o && h.slice(-(o.length + 3)) === " - " + o) h = h.slice(0, -(o.length + 3));
+    if (/original message|^\s*-{3,}|^\s*(fw|fwd|re)\s*:/i.test(h)) return false;
+    return /[A-Za-z]{3,}/.test(h);
+  }
+
   function renderFeed() {
     var items = activeIso ? allItems.filter(function (i) { return i.iso === activeIso; }) : allItems;
     $("regEmpty").style.display = items.length ? "none" : "block";
@@ -157,13 +168,27 @@
     fetch(REG_ENDPOINT)
       .then(function (r) { if (!r.ok) throw new Error("no endpoint"); return r.json(); })
       .then(function (data) {
-        allItems = data.items || [];
+        allItems = (data.items || []).filter(realHeadline);
         $("regFoot").textContent = (data.freshness || "live") + " · " + allItems.length + " items";
         renderFeed();
       })
+      .catch(function () { loadStatic(); });
+  }
+
+  // The served origin has no /api backend; the real regulator feed ships as
+  // static_data/reg.json (same {count,sources,freshness,items} shape). Read
+  // that before giving up, and never fabricate a release.
+  function loadStatic() {
+    fetch("../../static_data/reg.json")
+      .then(function (r) { if (!r.ok) throw new Error("no snapshot"); return r.json(); })
+      .then(function (data) {
+        allItems = (data.items || []).filter(realHeadline);
+        $("regFoot").textContent = (data.freshness || "snapshot") + " · " + allItems.length + " items";
+        renderFeed();
+      })
       .catch(function () {
-        allItems = SAMPLE_ITEMS.slice();
-        $("regFoot").textContent = "SAMPLE DATA (server /api/reg not reachable)";
+        allItems = [];
+        $("regFoot").textContent = "regulatory wire unavailable - no live feed and no snapshot on file";
         renderFeed();
       });
   }

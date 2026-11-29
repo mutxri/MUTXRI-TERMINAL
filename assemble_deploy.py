@@ -242,8 +242,123 @@ open(os.path.join(DEPLOY, "README.md"), "w", encoding="utf-8").write(
     readme.format(date=__import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M")))
 
 # list result
-total = sum(len(f) for _, _, fs in os.walk(DEPLOY) for f in fs)
-files = sum(len(fs) for _, _, fs in os.walk(DEPLOY) for f in fs)
+# 2026-10-10: the two counters below were both wrong, and the tree-size guard
+# silently depended on one of them. `sum(len(f) for ... for f in fs)` sums the
+# LENGTH OF FILENAMES, and `sum(len(fs) for ... for f in fs)` runs its inner
+# loop once per file while adding the directory's whole file count each time,
+# so it produced a sum of squares (reported as 42,047,634 files). A guard that
+# compares that number against a floor can never fire. Count with os.walk over
+# the directories, and size with getsize, so both figures mean what they say.
+# --- cache busting ------------------------------------------------------
+# GitHub Pages serves every file with Cache-Control: max-age=600, so a browser
+# that already has a data file keeps it for ten minutes. On 12 November 2026 a
+# holder table naming the wrong people was corrected and published, and the
+# correction could not be seen for ten minutes - which for a correction of that
+# kind is ten minutes too long, and is indistinguishable from the fix having
+# failed.
+#
+# Every HTML file in the DEPLOY tree therefore gets a small script ahead of its
+# own code that stamps each static_data request with this build's id. A new
+# build is a new id, so a publish invalidates every data file at once, while
+# files that did not change keep their normal caching. The source tree is not
+# touched: this is a build step, and the stamp has to differ per build.
+_stamp = time.strftime("%Y%m%d%H%M%S")
+_buster = (
+    "<script>(function(){var V=%r;var f=window.fetch;if(!f||window.__mxv)return;"
+    "window.__mxv=V;window.fetch=function(i,o){try{"
+    "var u=(typeof i==='string')?i:(i&&i.url);"
+    "if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){"
+    "var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;"
+    "i=(typeof i==='string')?s:new Request(s,i);}"
+    "}catch(e){}return f.call(this,i,o);};})();</script>"
+    # ---- AND THE PAGE CHECKS ITS OWN AGE ----------------------------------
+    # The block above busts the DATA files. It could never bust the page that
+    # carries it: the shell is index.html, GitHub Pages serves it with its own
+    # caching, and no header can be set on it from here. So a reader who had the
+    # terminal open before a publish kept running the old shell for as long as
+    # their browser felt like it, saw none of the changes, and was told to press
+    # ctrl+shift+R. That is not a fix, it is a thing to remember, and the owner
+    # hit it three times in two days with a demo to give.
+    #
+    # The page now asks the site what the current build is and reloads itself
+    # once if it is behind. sessionStorage holds the build it already reloaded
+    # for, so a stale answer or a failed publish cannot put it in a loop; any
+    # error at all leaves the page exactly as it was.
+    "<script>(function(){var V=%r;"
+    "try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'})"
+    ".then(function(r){return r.ok?r.json():null;})"
+    ".then(function(d){"
+    "if(!d||!d.build||d.build===V)return;"
+    "try{if(sessionStorage.getItem('mxv')===d.build)return;"
+    "sessionStorage.setItem('mxv',d.build);}catch(e){return;}"
+    "var q=location.search?location.search+'&':'?';"
+    "location.replace(location.pathname+q+'v='+d.build+location.hash);"
+    "})['catch'](function(){});}catch(e){}})();</script>"
+) % (_stamp, _stamp)
+
+_stamped = 0
+_scripts = 0
+import re as _re
+for _root, _dirs, _fs in os.walk(DEPLOY):
+    for _f in _fs:
+        if not _f.endswith(".html"):
+            continue
+        _p = os.path.join(_root, _f)
+        try:
+            _t = io.open(_p, encoding="utf-8").read()
+        except Exception:
+            continue
+        _orig = _t
+        if "__mxv" not in _t and "static_data/" in _t:
+            _i = _t.lower().find("<head>")
+            if _i >= 0:
+                _t = _t[:_i + 6] + _buster + _t[_i + 6:]
+                # A <script src> and an <img src> never reach window.fetch, so the
+                # wrapper above cannot stamp them. They are stamped here instead, in the
+                # markup, so a code fix is not held back by a ten minute cache either.
+                _t = _re.sub(r'((?:src|href)=")((?:\.\./)*static_data/[^"?]+)(")',
+                             lambda m: m.group(1) + m.group(2) + "?v=" + _stamp + m.group(3), _t)
+                _stamped += 1
+        # The panels' own scripts (_fresh.js in every panel, mx_chart_tools.js,
+        # tickerfix.js) sit beside the page, not under static_data, so the rule
+        # above never reached them: a fix to _fresh.js itself, the thing that
+        # keeps panels off cached data, could be held back by the same cache.
+        # Every same-site <script src> without a query string is stamped, on every
+        # page, including the two panels (NOTE, VAL) that read no static_data. A
+        # src that already carries a query is left alone, so a rerun is a no-op.
+        _t2 = _re.sub(r'(<script\b[^>]*\bsrc=")((?!https?:|//|data:)[^"?#]+\.js)(")',
+                      lambda m: m.group(1) + m.group(2) + "?v=" + _stamp + m.group(3), _t)
+        if _t2 != _t:
+            _scripts += 1
+            _t = _t2
+        if _t != _orig:
+            io.open(_p, "w", encoding="utf-8").write(_t)
+# The answer to "what is the current build". Written last, at the deploy root,
+# so '/build.json' resolves for the landing page and for /terminal/ alike.
+io.open(os.path.join(DEPLOY, "build.json"), "w", encoding="utf-8").write(
+    chr(123) + chr(34) + "build" + chr(34) + ": " + chr(34) + _stamp + chr(34) + chr(125))
+print("cache buster v%s added to %d html files, own scripts stamped in %d, build.json written" % (_stamp, _stamped, _scripts))
+
+total = sum(os.path.getsize(os.path.join(r, f))
+            for r, _, fs in os.walk(DEPLOY) for f in fs)
+files = sum(len(fs) for _, _, fs in os.walk(DEPLOY))
+
+# 2026-10-10: abort if the assembled tree came out far short of the branch.
+# A truncated tree is indistinguishable from a deliberate mass deletion, and that
+# is exactly how 4,621 files (the entire history archive) were once deleted: a
+# source walk returned early, the tree came out short, and the publish read the
+# shortfall as an instruction to remove those files. No published state of this
+# repo has been below ~11.5k files, so a tree under the floor means the walk did
+# not complete. Failing here costs one run; failing silently costs the data.
+MIN_TREE_FILES = 11000
+if files < MIN_TREE_FILES:
+    print(f"ABORT: assembled tree has {files} files, under the {MIN_TREE_FILES} floor.")
+    print("       A short tree means the source walk did not complete.")
+    print("       Nothing will be published from this tree.")
+    if os.environ.get("FORCE_SMALL_TREE") != "1":
+        raise SystemExit(1)
+    print("       FORCE_SMALL_TREE=1 is set, continuing anyway.")
+
 print(f"Deploy folder ready: {DEPLOY}")
 print(f"  files: {files}, total size: {total/1024:.0f} KB")
 for root, dirs, fs in os.walk(DEPLOY):
