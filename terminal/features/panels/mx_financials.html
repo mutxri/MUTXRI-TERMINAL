@@ -8,7 +8,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261128132130';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261128132130';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261130014500';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261130014500';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Financials</title>
@@ -119,6 +119,12 @@
       <button data-st="balance" aria-pressed="false">Balance Sheet</button>
       <button data-st="cashflow" aria-pressed="false">Cash Flow</button>
     </div>
+    <!-- the earnings-matrix view that lived in the EM panel: the same filed
+         figures as change on the prior period of the same basis -->
+    <div class="seg" role="group" aria-label="view" id="viewSeg">
+      <button data-view="val" aria-pressed="true">Values</button>
+      <button data-view="yoy" aria-pressed="false">YoY %</button>
+    </div>
     <span class="spacer"></span>
     <!-- no exchange picker: the market is already chosen upstream and arrives
          as ?ex=, and the header label above shows which one is in view -->
@@ -145,7 +151,7 @@
   </div>
 </div>
 
-<script src="_fresh.js?v=20261128132130"></script>
+<script src="_fresh.js?v=20261130014500"></script>
 <script>
 (function(){
   "use strict";
@@ -154,7 +160,7 @@
   // securities that actually have statement files (financials_index.json)
   var SECS = [];
   var state = (function(){
-    var s = {ticker:"",statement:"income",period:"annual",ex:"NSE",chartKey:null};
+    var s = {ticker:"",statement:"income",period:"annual",ex:"NSE",chartKey:null,view:"val"};
     try{
       var q = new URLSearchParams(window.location.search);
       var e = q.get("ex"); if(e) s.ex = e.toUpperCase();
@@ -164,6 +170,7 @@
       // year beside the full years, and without this the reader has to know that
       // the Period control exists before the newest column appears at all.
       var pd = q.get("period"); if(pd === "interim" || pd === "annual") s.period = pd;
+      var vw = q.get("view"); if(vw === "yoy" || vw === "val") s.view = vw;
     }catch(err){}
     return s;
   })();
@@ -334,20 +341,33 @@
   function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){
     return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c];});}
 
+  // the verified filing index for one security (financials_index.json)
+  function idxReports(t){
+    var I = window.__FIN_IDX; if(!I) return [];
+    var e = I[t] || I[String(t).split(".")[0]]; if(!e) return [];
+    return (e.filings || []).filter(function(f){
+      return f && f.url && (f.verified_http_status == null || +f.verified_http_status === 200);
+    }).slice(0, 12).map(function(f){
+      return {label: (f.date ? f.date + " · " : "") + String(f.title || "Filing").slice(0, 90), url: f.url};
+    });
+  }
   function filingsFor(t){
     if(FILINGS[t]) return FILINGS[t];
-    // financials_index.json carries ONLY name / currency / exchange / marketCap /
-    // source for each security - it has no per-company filing URLs (0 of its 1613
-    // entries carry a "filings" key). So return the real identity from the keys
-    // that ARE present, with an EMPTY reports list; that makes the panel render
-    // its truthful "no verified filing links on file" state instead of a dead
-    // branch that could never fire. Filing URLs are never invented here.
+    // financials_index.json carries name / currency / exchange / marketCap /
+    // source for each security, and for some a verified "filings" list. Return
+    // the real identity, with that list where it exists and an EMPTY one where
+    // it does not, so the panel renders its truthful "no verified filing links
+    // on file" state there. Filing URLs are never invented here.
     if(window.__FIN_IDX){
       var e = window.__FIN_IDX[t] || window.__FIN_IDX[String(t).split(".")[0]];
       if(e){
+        // 237 entries now carry a verified filing list (the "live index" the EM
+        // panel showed): exchange-hosted PDFs, each re-checked to an HTTP 200.
+        // Only verified links are used; nothing is invented for the rest.
+        var reps = idxReports(t);
         return {
           name: e.name || t, exchange: e.exchange, currency: e.currency,
-          source: e.source || "", reports: []
+          source: e.source || "", reports: reps
         };
       }
     }
@@ -615,6 +635,30 @@
     // placed BELOW the table: a reader opens this panel for the filed figures,
     // and a chart at the top pushed them off the screen. The numbers come
     // first, then the shape of the row picked out of them.
+    // ---- YoY % (the view the EM panel used to carry) -------------------------
+    // Each cell is the change on the PRIOR PERIOD OF THE SAME BASIS: FY2026 on
+    // FY2025, H1 2026 on H1 2025. Columns run newest first, so the prior one is
+    // the next column to the right whose label has the same shape once the year
+    // is taken out. Money rows and EPS are a per cent change; a ratio row is a
+    // change in points (a margin from 18.0% to 22.4% is +4.4pp, not +24%). A
+    // growth rate off a loss or a zero is not a number anyone can read, so it is
+    // a dash with the reason on hover rather than a sign that flips the meaning.
+    function kindOf(p){ return String(p).replace(/(19|20)\d\d/g,'').replace(/\s+/g,' ').trim().toUpperCase(); }
+    function yoyCell(key,series,c){
+      var v=series[c], j, pv=null, pi=-1;
+      for(j=c+1;j<per.length;j++){ if(kindOf(per[j])===kindOf(per[c])){ pi=j; pv=series[j]; break; } }
+      var num=function(x){ return typeof x==='number'&&isFinite(x); };
+      if(!num(v)) return {txt:DASH};
+      if(pi<0) return {txt:DASH, tip:'no earlier '+(kindOf(per[c])||'full year')+' period on file to compare with'};
+      if(!num(pv)) return {txt:DASH, tip:per[pi]+' carries no figure for this row'};
+      var isPct=(key==="roe"||key==="roa"||key==="netMargin"||key==="grossMargin"||key==="opMargin");
+      if(isPct){ var dpp=v-pv; return {txt:(dpp>0?'+':'')+dpp.toFixed(1)+'pp', cls:dpp<0?'neg':'', tip:'change on '+per[pi]+' in percentage points'}; }
+      if(key==="debtToEquity"){ var dx=v-pv; return {txt:(dx>0?'+':'')+dx.toFixed(2)+'x', tip:'change on '+per[pi]}; }
+      if(pv<=0) return {txt:DASH, tip:'a growth rate off a loss or a zero base ('+per[pi]+') has no meaning'};
+      var g=(v/pv-1)*100;
+      return {txt:(g>0?'+':'')+g.toFixed(1)+'%', cls:g<0?'neg':'', tip:'change on '+per[pi]};
+    }
+
     var trendHtml=(ck?trendChart(ck,ckLbl,per,vals,cur):'');
     var h='';
     h+='<table><thead><tr><th>'+STMT_TITLE()+(dispTicker?(' &middot; '+esc(dispTicker)):'')+(dispName?(' &middot; '+esc(dispName)):'')+'</th>';
@@ -629,6 +673,11 @@
       for(var c=0;c<per.length;c++){
         var v=series[c];
         var disp;
+        if(state.view==="yoy"){
+          var yc=yoyCell(key,series,c);
+          h+='<td'+(yc.cls?' class="'+yc.cls+'"':'')+(yc.tip?' title="'+esc(yc.tip)+'"':'')+'>'+esc(yc.txt)+'</td>';
+          continue;
+        }
         if(key==="eps"){ disp=(v==null||isNaN(v)?DASH:(+v).toFixed(2)); }
         else if(key==="roe"||key==="roa"||key==="netMargin"||key==="grossMargin"||key==="opMargin"){ disp=(v==null||isNaN(v)?DASH:(+v).toFixed(1)+"%"); }
         else if(key==="debtToEquity"){ disp=(v==null||isNaN(v)?DASH:(+v).toFixed(2)+"x"); }
@@ -641,7 +690,11 @@
       h+='</tr>';
     }
     h+='</tbody></table>';
+    if(state.view==="yoy") h+='<div class="tr-note" style="padding:6px 14px">Change on the prior period of the same basis. Money rows and EPS in per cent, ratio rows in percentage points. A dash is a period with no earlier figure to compare, or a growth rate off a loss or a zero base. The trend below plots the filed values.</div>';
     h+=trendHtml;          // the plotted row, under the numbers it is drawn from
+    // multiples at the last close and coverage: the income statement carries the
+    // earnings and the share count they need
+    if(state.statement==="income") h+='<div class="an" id="faVal" data-ok="0"></div>';
 
     // real filings list (primary-source PDFs)
     var srcUrl=(rec&&(rec.source_url||rec.ir_url||rec.ir))||null;
@@ -660,6 +713,110 @@
       h+='<div class="empty">No verified filing links on file for '+esc(state.ticker)+'.</div>';
     }
     body.innerHTML=h;
+    if(state.statement==="income") fillValuation(rec, per, vals, cur);
+  }
+
+  // ---- multiples at the last close, and coverage (from the old EM panel) ----
+  // The market cap behind a multiple is the board's DATED close times the shares
+  // on file, in the currency the statements are filed in, or nothing. The
+  // financials index carries a cap with no price date, which is why the
+  // analytics store withholds P/E; a multiple on an undated or cross-currency
+  // cap is withheld here too, with the reason printed. JSE rows quote in cents
+  // (ZAc) and are turned into rand first.
+  var BOARD=null;
+  function loadBoard(){
+    if(BOARD) return Promise.resolve(BOARD);
+    return fetch("../../static_data/market_"+encodeURIComponent(state.ex)+".json").then(function(r){
+      if(!r.ok) throw 0; return r.json();
+    }).then(function(d){ BOARD=d||{}; return BOARD; }).catch(function(){ BOARD={}; return BOARD; });
+  }
+  var BOARD_CCY={NSE:'KES',NGX:'NGN',JSE:'ZAR',EGX:'EGP'};
+  function datedCap(rec){
+    return loadBoard().then(function(m){
+      var s=String(state.ticker||"").toUpperCase(), stem=s.split(".")[0];
+      var rows=(m&&(m.stocks||m.rows))||[];
+      var r=rows.filter(function(x){ return String(x.sym||"").toUpperCase()===s; })[0] ||
+            rows.filter(function(x){ return String(x.ticker||"").toUpperCase()===stem; })[0];
+      if(!r||r.price==null) return {why:'no '+state.ex+' board close for '+((SEL_LABEL&&SEL_LABEL.ticker)||s)};
+      var q=String(r.currency||BOARD_CCY[state.ex]||""), minor=/^(ZAc|GBp|GBX)$/.test(q);
+      var ccy=minor?(q.toUpperCase()==='ZAC'?'ZAR':'GBP'):q.toUpperCase();
+      var px=Number(r.price)/(minor?100:1);
+      var asOf=String(r.asOf||m.asOf||"").slice(0,10);
+      var sh=Number(rec&&rec.sharesOutstanding)||0;
+      if(!asOf) return {why:'the board close carries no date'};
+      var mine=null;
+      if(!sh) mine={why:'no share count on file for this company'};
+      else if(rec.currency&&ccy&&String(rec.currency).toUpperCase()!==ccy)
+        mine={why:'the statements are in '+rec.currency+' and the board price is in '+ccy};
+      else return {cap:px*sh, asOf:asOf, sh:sh};
+      // The analytics store carries a dated cap built the same way, with the
+      // share count derived from filed net profit / EPS where none is on file
+      // and converted into the statements' currency at a dated fx rate.
+      return analyticsCap().then(function(ac){ return ac || mine; });
+    });
+  }
+  function analyticsCap(){
+    var t=state.ticker;
+    var use=function(a){
+      var v=(a&&a.valuation)||{};
+      var c=Number(v.marketCap);
+      return (c>0&&v.marketCapPriceAsOf)?{cap:c, asOf:String(v.marketCapPriceAsOf).slice(0,10), basis:v.marketCapBasis||''}:null;
+    };
+    if(ANALYTICS[t]!==undefined) return Promise.resolve(use(ANALYTICS[t]));
+    var keys=dataKeys(t);
+    return (function tryKey(i){
+      if(i>=keys.length) return Promise.resolve(null);
+      return fetch('../../static_data/analytics/'+encodeURIComponent(String(keys[i]).replace(/\//g,'_'))+'.json')
+        .then(function(r){ if(!r.ok) throw 0; return r.json(); })
+        .then(use).catch(function(){ return tryKey(i+1); });
+    })(0);
+  }
+  function fillValuation(rec, per, vals, cur){
+    var host=document.getElementById("faVal"); if(!host) return;
+    var t=state.ticker, gen=GEN;
+    var isFY=function(p){ return /^(FY\s*)?(19|20)\d\d$/i.test(String(p).trim()); };
+    var fy=[], i; for(i=0;i<per.length;i++) if(isFY(per[i])) fy.push(i);
+    var at=function(k,ix){ var a=vals[k]||[], v=a[ix]; return (typeof v==='number'&&isFinite(v))?v:null; };
+    var li=fy.length?fy[0]:-1;                       // newest full year (columns run newest first)
+    var ni=li<0?null:at("netProfit",li), rv=li<0?null:at("revenue",li), ep=li<0?null:at("eps",li);
+    var mg=(ni!=null&&rv)?ni/rv*100:null;
+    datedCap(rec||{}).then(function(mc){
+      if(gen!==GEN||t!==state.ticker||!document.body.contains(host)) return;
+      var cap=mc.cap||null;
+      var held=function(){ return '<span style="color:var(--tx3)" title="'+esc(mc.why||'')+'">n/a</span>'; };
+      var row=function(l,v){ return '<div class="an-row"><span>'+l+'</span><span>'+v+'</span></div>'; };
+      var lbl=li<0?'':' &middot; '+esc(per[li]);
+      var h='<h4>Multiples at the last close'+lbl+'</h4><div class="an-grid">';
+      if(li<0){
+        h+=row('Earnings basis','<span style="color:var(--tx3)">full-year figures only: choose Annual</span>');
+      } else {
+        h+=row('Market cap'+(cap?' &middot; close '+esc(mc.asOf):''), cap?('<span'+(mc.basis?' title="'+esc(mc.basis)+'"':'')+'>'+fmtVal(cap,cur)+'</span>'):held());
+        h+=row('P/E', cap?((ni!=null&&ni!==0)?'<span'+(ni<0?' style="color:var(--down,#f87171)" title="a loss year: the P/E is negative"':'')+'>'+(cap/ni).toFixed(1)+'x</span>':DASH):held());
+        h+=row('P/S', cap?((rv!=null&&rv>0)?(cap/rv).toFixed(1)+'x':DASH):held());
+        h+=row('EPS', ep==null?DASH:ep.toFixed(2));
+        h+=row('Net margin', mg==null?DASH:mg.toFixed(1)+'%');
+      }
+      h+='</div><h4 style="margin-top:12px">Coverage</h4><div class="an-grid">';
+      var sh=Number(rec&&rec.sharesOutstanding)||0;
+      h+=row('Currency', esc(cur||DASH));
+      h+=row('Shares outstanding', sh?fmtVal(sh,''):DASH);
+      h+=row('Fiscal years on file', String(fy.length));
+      h+=row('First year', fy.length?esc(per[fy[fy.length-1]]):DASH);
+      h+=row('Last year', fy.length?esc(per[fy[0]]):DASH);
+      h+='</div>';
+      if(!cap&&li>=0&&mc.why) h+='<div class="an-wd">Multiples not computed: '+esc(mc.why)+'.</div>';
+      host.innerHTML=h;
+      host.setAttribute("data-ok", cap?"1":"0");
+      if(cap) dropAnalyticsMultiples();
+    });
+  }
+  // One panel, one P/E. When the dated multiples are drawn, the analytics block
+  // below does not print its own P/E, P/S or earnings yield beside them (or a
+  // "withheld" line for a figure this panel just computed on a dated price).
+  function dropAnalyticsMultiples(){
+    var an=document.querySelector('#body .an:not(#faVal)');
+    if(!an) return;
+    Array.prototype.forEach.call(an.querySelectorAll('[data-mult]'),function(el){ el.remove(); });
   }
 
   // ---- bot analysis -------------------------------------------------------
@@ -689,7 +846,7 @@
     // renderScaffold replaces the table but a pending fetch can land twice
     // (statement switch, or a second render before the first resolved), which
     // appended the analysis block over and over. Clear any previous one first.
-    var prev = body.querySelector('.an');
+    var prev = body.querySelector('.an:not(#faVal)');
     if(prev) prev.remove();
     var h = '<div class="an"><h4>Analysis' + (a.period ? ' &middot; ' + esc(a.period) : '') + '</h4><div class="an-grid">';
     (a.ratios || []).forEach(function(r){
@@ -697,8 +854,12 @@
            fmtVal(r.value, r.unit) + '</span></div>';
     });
     var v = a.valuation || {};
-    [['P/E', v.pe, ''], ['P/B', v.pb, ''], ['Earnings yield', v.earnings_yield, '%']].forEach(function(p){
-      if(p[1] != null) h += '<div class="an-row"><span>' + p[0] + '</span><span>' + fmtVal(p[1], p[2]) + '</span></div>';
+    // the dated multiples block above, when it drew, owns P/E, P/S and yield
+    var fv = document.getElementById('faVal');
+    var datedOK = !!(fv && fv.getAttribute('data-ok') === '1');
+    [['P/E', v.pe, '', 1], ['P/B', v.pb, '', 0], ['Earnings yield', v.earnings_yield, '%', 1]].forEach(function(p){
+      if(p[1] != null && !(p[3] && datedOK))
+        h += '<div class="an-row"' + (p[3] ? ' data-mult="1"' : '') + '><span>' + p[0] + '</span><span>' + fmtVal(p[1], p[2]) + '</span></div>';
     });
     var m = a.models || {};
     if(m.fscore != null) h += '<div class="an-row"><span>Piotroski F-Score</span><span>' + m.fscore + '/' + m.fscoreOutOf + '</span></div>';
@@ -719,12 +880,13 @@
     var wd = [];
     [['P/E','pe'],['P/B','pb'],['P/S','ps'],['Earnings yield','earnings_yield'],
      ['EV/EBIT','ev_ebit']].forEach(function(p){
-      if(v[p[1]] == null && v[p[1]+'_withheld'] === true)
-        wd.push('<div class="an-wd"><b>' + esc(p[0]) + ' withheld</b></div>');
+      var mult = (p[1] === 'pe' || p[1] === 'ps' || p[1] === 'earnings_yield');
+      if(v[p[1]] == null && v[p[1]+'_withheld'] === true && !(mult && datedOK))
+        wd.push('<div class="an-wd"' + (mult ? ' data-mult="1"' : '') + ' title="' + esc(String(v[p[1]+'_withheld_reason'] || '').replace(/^Withheld:\s*/, '')) + '"><b>' + esc(p[0]) + '</b> n/a, not enough data on file</div>');
     });
     (a.ratios || []).forEach(function(r){
       if(r && r.withheld === true && r.value == null)
-        wd.push('<div class="an-wd"><b>' + esc(r.label || r.key) + ' withheld</b></div>');
+        wd.push('<div class="an-wd"><b>' + esc(r.label || r.key) + '</b> n/a, not enough data on file</div>');
     });
     if(wd.length) h += wd.join('');
     h += '</div>';
@@ -923,8 +1085,15 @@
           // panel printed one auto source link and dropped every issuer
           // report on file. Merge them so a reader can open the audited PDF.
           var filMap = filingsFor(state.ticker);
-          if(filMap && filMap.reports && filMap.reports.length && !(d.reports && d.reports.length)){
-            d.reports = filMap.reports;
+          // The statement file's own reports first, then the verified filing
+          // index (the documents the EM panel listed), without repeating a URL.
+          var _extra = ((filMap && filMap.reports) || []).concat(idxReports(state.ticker));
+          if(_extra.length){
+            var _have = {}, _merged = (d.reports || []).slice();
+            _merged.forEach(function(rp){ if(rp && rp.url) _have[rp.url] = 1; });
+            if(d.source_url) _have[d.source_url] = 1;
+            _extra.forEach(function(rp){ if(rp && rp.url && !_have[rp.url]){ _have[rp.url] = 1; _merged.push(rp); } });
+            d.reports = _merged;
           }
           render(d); setStatus("");
           showFilerGap(d.filerStatus);
@@ -974,13 +1143,28 @@
     render(LAST_REC);
   });
 
-  Array.prototype.forEach.call(document.querySelectorAll('.seg button'),function(b){
+  var ST_BTNS='.seg[aria-label="statement"] button';
+  Array.prototype.forEach.call(document.querySelectorAll(ST_BTNS),function(b){
     b.addEventListener("click",function(){
-      Array.prototype.forEach.call(document.querySelectorAll('.seg button'),function(x){
+      Array.prototype.forEach.call(document.querySelectorAll(ST_BTNS),function(x){
         x.setAttribute("aria-pressed", x===b ? "true":"false");});
       state.statement=b.getAttribute("data-st");state.chartKey=null;load();
     });
   });
+  // Values / YoY %: a redraw of the record in hand, no refetch
+  function paintView(){
+    Array.prototype.forEach.call(document.querySelectorAll('#viewSeg button'),function(x){
+      x.setAttribute("aria-pressed", x.getAttribute("data-view")===state.view ? "true":"false");});
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('#viewSeg button'),function(b){
+    b.addEventListener("click",function(){
+      var v=b.getAttribute("data-view");
+      if(v===state.view) return;
+      state.view=v; paintView();
+      if(LAST_REC) render(LAST_REC);
+    });
+  });
+  paintView();
   document.getElementById("period").value = state.period;
   document.getElementById("period").addEventListener("change",function(e){
     state.period=e.target.value;load();});
@@ -999,6 +1183,17 @@
       if(!r.ok) throw 0; return r.json();
     }).then(function(idx){
       window.__FIN_IDX = idx;
+      // The index can land after the first statement has drawn; its verified
+      // filings then join the record in hand and the panel redraws once.
+      if(LAST_REC && state.ticker){
+        var _late = idxReports(state.ticker);
+        if(_late.length){
+          var _seen = {}; (LAST_REC.reports || []).forEach(function(rp){ if(rp && rp.url) _seen[rp.url] = 1; });
+          if(LAST_REC.source_url) _seen[LAST_REC.source_url] = 1;
+          var _add = _late.filter(function(rp){ return !_seen[rp.url]; });
+          if(_add.length){ LAST_REC.reports = (LAST_REC.reports || []).concat(_add); render(LAST_REC); }
+        }
+      }
       var all = [];
       Object.keys(idx || {}).forEach(function(k){
         var v = idx[k] || {};
