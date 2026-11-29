@@ -208,9 +208,174 @@ def compute(t):
             "currency": scur}, None
 
 
+def kind_of(lab):
+    """A period label with its year taken out: 'H1 2026' -> 'H1', 'FY2025' -> 'FY'."""
+    import re
+    k = re.sub(r"(19|20)\d\d", "", str(lab or "")).strip().upper()
+    return k or "FY"
+
+
+def _ebit_at(inc, i):
+    e = S._pick(inc, "ebit", i)
+    if num(e) is not None:
+        return e
+    pbt, fin = S._pick(inc, "pbt", i), S._pick(inc, "net_finance_costs", i)
+    if num(pbt) is not None and num(fin) is not None:
+        return pbt + abs(fin)
+    gp, ox = S._pick(inc, "gross_profit", i), S._pick(inc, "operating_expenses", i)
+    if num(gp) is not None and num(ox) is not None:
+        return gp - abs(ox)
+    return None
+
+
+def fill_ratios(t, a, doc):
+    """Recompute every ratio row left blank or withheld, from the filed statements.
+
+    Returns the number of rows filled. Each filled row says how it was built.
+    Revenue growth compares a period with the same kind of period a year
+    earlier (H1 on H1); where the file has no such pair it uses the two newest
+    full years. EPS is the full-year net profit over the share count.
+    """
+    rows = a.get("ratios")
+    if not isinstance(rows, list) or not doc:
+        return 0
+    secs = doc.get("sections") or {}
+    inc, bal, cf = secs.get("income") or {}, secs.get("balance") or {}, secs.get("cashflow") or {}
+    per = doc.get("periods") or []
+    ent = doc.get("entity") or {}
+    pos = {str(l): i for i, l in enumerate(per)}
+    fy = [i for i, l in enumerate(per) if is_fy(l)]
+    sh_cache = []
+
+    def shares():
+        if not sh_cache:
+            ex, row = S.market_record(t)
+            sh_cache.append(shares_for(t, ent, row, ex, inc, per))
+        return sh_cache[0]
+
+    def at(sec, key, i):
+        v = S._pick(sec, key, i) if i is not None else None
+        return v if num(v) is not None else None
+
+    filled = 0
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        if not (r.get("withheld") or r.get("value") is None):
+            continue
+        k = r.get("key")
+        i = pos.get(str(r.get("period")))
+        if i is None:
+            i = fy[0] if fy else (0 if per else None)
+        if i is None:
+            continue
+        val, basis, plab = None, None, per[i]
+        np_, rev = at(inc, "net_profit", i), at(inc, "revenue", i)
+        if k == "eps":
+            j = i if is_fy(per[i]) else (fy[0] if fy else i)
+            sh, src = shares()
+            npj = at(inc, "net_profit", j)
+            if sh and npj is not None:
+                val, plab = npj / sh, per[j]
+                basis = "net profit %s / %s shares (%s)" % (per[j], "{:,.0f}".format(sh), src)
+        elif k == "revenue_growth":
+            ii = i
+            j = next((x for x in range(i + 1, len(per)) if kind_of(per[x]) == kind_of(per[i])), None)
+            if j is None or at(inc, "revenue", j) is None or at(inc, "revenue", ii) is None:
+                ii = fy[0] if len(fy) > 1 else None
+                j = fy[1] if len(fy) > 1 else None
+            if ii is not None and j is not None:
+                a1, a0 = at(inc, "revenue", ii), at(inc, "revenue", j)
+                if a1 is not None and a0:
+                    val, plab = (a1 / a0 - 1) * 100, per[ii]
+                    basis = "revenue %s on %s" % (per[ii], per[j])
+        elif k == "net_margin" and np_ is not None and rev:
+            val, basis = np_ / rev * 100, "net profit / revenue, %s" % per[i]
+        elif k == "gross_margin" and at(inc, "gross_profit", i) is not None and rev:
+            val, basis = at(inc, "gross_profit", i) / rev * 100, "gross profit / revenue, %s" % per[i]
+        elif k == "ebit_margin" and _ebit_at(inc, i) is not None and rev:
+            val, basis = _ebit_at(inc, i) / rev * 100, "EBIT / revenue, %s" % per[i]
+        elif k == "roe" and np_ is not None and at(bal, "total_equity", i):
+            val, basis = np_ / at(bal, "total_equity", i) * 100, "net profit / equity, %s" % per[i]
+        elif k == "roa" and np_ is not None and at(bal, "total_assets", i):
+            val, basis = np_ / at(bal, "total_assets", i) * 100, "net profit / total assets, %s" % per[i]
+        elif k == "asset_turnover" and rev is not None and at(bal, "total_assets", i):
+            val, basis = rev / at(bal, "total_assets", i), "revenue / total assets, %s" % per[i]
+        elif k == "current_ratio" and at(bal, "current_assets", i) is not None and at(bal, "current_liabilities", i):
+            val = at(bal, "current_assets", i) / at(bal, "current_liabilities", i)
+            basis = "current assets / current liabilities, %s" % per[i]
+        elif k == "ocf_to_net_profit" and at(cf, "ocf", i) is not None and np_:
+            val, basis = at(cf, "ocf", i) / np_, "operating cash flow / net profit, %s" % per[i]
+        elif k == "net_profit" and np_ is not None:
+            val, basis = np_, "filed net profit, %s" % per[i]
+        if val is None:
+            continue
+        # ratios read as multiples keep 4 places (0.9833x); per cent, money and EPS keep 2
+        r["value"] = round(val, 4 if k in ("asset_turnover", "current_ratio", "ocf_to_net_profit") else 2)
+        r["period"] = plab
+        r["basis"] = basis
+        for f in ("withheld", "withheld_reason", "reason"):
+            r.pop(f, None)
+        filled += 1
+    return filled
+
+
+def fill_peg(a):
+    """PEG = P/E over the net profit growth rate on file (per cent a year)."""
+    v = a.get("valuation") or {}
+    if num(v.get("peg")) is not None or num(v.get("pe")) is None:
+        return False
+    g = a.get("growth") or {}
+    rate = num(g.get("net_profit_cagr"))
+    src = "net profit growth %s to %s" % (g.get("from"), g.get("to"))
+    if not rate:
+        rate = num(g.get("eps_cagr"))
+        src = "EPS growth %s to %s" % (g.get("from"), g.get("to"))
+    if not rate:
+        return False
+    v["peg"] = round(v["pe"] / rate, 2)
+    v["pegBasis"] = "P/E %s / %s (%.2f%% a year)" % (v["pe"], src, rate)
+    v.pop("peg_withheld", None)
+    v.pop("peg_withheld_reason", None)
+    a["valuation"] = v
+    return True
+
+
+def _plain(reason):
+    """A stored reason in the reader's terms: what is missing, not 'withheld'."""
+    import re
+    s = re.sub(r"^\s*Withheld:\s*", "", str(reason or ""), flags=re.I)
+    s = re.sub(r"\bis itself withheld\b", "is not on file", s, flags=re.I)
+    s = re.sub(r"\b(are|is|was|were) withheld\b", r"\1 not computed", s, flags=re.I)
+    s = re.sub(r"\bwithheld\b", "not computed", s, flags=re.I)
+    s = re.sub(r"\s*A blank is honest;[^.]*\.", "", s)
+    return s.strip()
+
+
+def scrub_reasons(a):
+    """Rewrite every reason still on file for a figure that cannot be computed."""
+    changed = False
+    v = a.get("valuation") or {}
+    for k in list(v.keys()):
+        if k.endswith("_withheld_reason") and isinstance(v[k], str):
+            n = _plain(v[k])
+            if k == "peg_withheld_reason" and ("P/E" in n and "not on file" in n or "market capitalisation" in n):
+                n = "no positive net profit growth rate on file to divide the P/E by"
+            if n != v[k]:
+                v[k], changed = n, True
+    for r in a.get("ratios") or []:
+        if isinstance(r, dict):
+            for f in ("withheld_reason", "reason"):
+                if isinstance(r.get(f), str):
+                    n = _plain(r[f])
+                    if n != r[f]:
+                        r[f], changed = n, True
+    return changed
+
+
 def main():
     t0 = time.time()
-    filled = kept = 0
+    filled = kept = rfill = pegs = 0
     gaps = {}
     names = sorted(f[:-5] for f in os.listdir(AN)
                    if f.endswith(".json") and not f.startswith("_") and "bak" not in f)
@@ -222,45 +387,58 @@ def main():
             a = json.load(open(p, encoding="utf-8"))
         except Exception:
             continue
+        dirty = False
         val = a.get("valuation") or {}
         missing = [k for k in KEYS if num(val.get(k)) is None]
         if not missing:
             kept += 1
-            continue
-        res, why = compute(t)
-        if not res:
-            gaps.setdefault(why, []).append(t)
-            continue
-        changed = False
-        for k in missing:
-            if k in res["values"]:
-                val[k] = res["values"][k]
-                val.pop(k + "_withheld", None)
-                val.pop(k + "_withheld_reason", None)
-                changed = True
-        if not changed:
-            gaps.setdefault("no earnings, revenue or book value on file for the multiples", []).append(t)
-            continue
-        val["marketCap"] = res["cap"]
-        val["marketCapPriceAsOf"] = res["asOf"]
-        val["marketCapBasis"] = res["basis"]
-        val["marketCapSource"] = "fill_dated_multiples.py"
-        val["pePeriod"] = val.get("pePeriod") or res["period"]
-        val["asOfPeriod"] = val.get("asOfPeriod") or res["period"]
-        if res["bookPeriod"]:
-            val["pbPeriod"] = res["bookPeriod"]
-        val["filledBy"] = "fill_dated_multiples.py %s" % time.strftime("%Y-%m-%d")
-        a["valuation"] = val
-        a.pop("valuationLabelsCleared", None)
-        # the one file that carried withheld rows on its ratio list
+        else:
+            res, why = compute(t)
+            if not res:
+                gaps.setdefault(why, []).append(t)
+            else:
+                changed = False
+                for k in missing:
+                    if k in res["values"]:
+                        val[k] = res["values"][k]
+                        val.pop(k + "_withheld", None)
+                        val.pop(k + "_withheld_reason", None)
+                        changed = True
+                if not changed:
+                    gaps.setdefault("no earnings, revenue or book value on file for the multiples", []).append(t)
+                else:
+                    val["marketCap"] = res["cap"]
+                    val["marketCapPriceAsOf"] = res["asOf"]
+                    val["marketCapBasis"] = res["basis"]
+                    val["marketCapSource"] = "fill_dated_multiples.py"
+                    val["pePeriod"] = val.get("pePeriod") or res["period"]
+                    val["asOfPeriod"] = val.get("asOfPeriod") or res["period"]
+                    if res["bookPeriod"]:
+                        val["pbPeriod"] = res["bookPeriod"]
+                    val["filledBy"] = "fill_dated_multiples.py %s" % time.strftime("%Y-%m-%d")
+                    a["valuation"] = val
+                    a.pop("valuationLabelsCleared", None)
+                    filled += 1
+                    dirty = True
         if isinstance(a.get("ratios"), list):
-            a["ratios"] = [r for r in a["ratios"]
-                           if not str((r or {}).get("key", "")).endswith("_withheld_row")]
-        if not DRY:
+            n0 = len(a["ratios"])
+            if num((a.get("valuation") or {}).get("pe")) is not None:
+                a["ratios"] = [r for r in a["ratios"]
+                               if not str((r or {}).get("key", "")).endswith("_withheld_row")]
+            dirty = dirty or len(a["ratios"]) != n0
+            if any(isinstance(r, dict) and (r.get("withheld") or r.get("value") is None) for r in a["ratios"]):
+                n = fill_ratios(t, a, S.load_public(t))
+                rfill += n
+                dirty = dirty or n > 0
+        if fill_peg(a):
+            pegs += 1
+            dirty = True
+        if scrub_reasons(a):
+            dirty = True
+        if dirty and not DRY:
             json.dump(a, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-        filled += 1
-    print("fill_dated_multiples: %d filled, %d already complete, %.0fs%s"
-          % (filled, kept, time.time() - t0, " (dry run)" if DRY else ""))
+    print("fill_dated_multiples: %d multiples filled, %d already complete, %d ratio rows, %d PEGs, %.0fs%s"
+          % (filled, kept, rfill, pegs, time.time() - t0, " (dry run)" if DRY else ""))
     for why, ts in sorted(gaps.items(), key=lambda kv: -len(kv[1])):
         print("  not computable (%d): %s - e.g. %s" % (len(ts), why, ", ".join(ts[:8])))
     return 0
