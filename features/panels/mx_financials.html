@@ -744,11 +744,32 @@
       var asOf=String(r.asOf||m.asOf||"").slice(0,10);
       var sh=Number(rec&&rec.sharesOutstanding)||0;
       if(!asOf) return {why:'the board close carries no date'};
-      if(!sh) return {why:'no share count on file for this company'};
-      if(rec.currency&&ccy&&String(rec.currency).toUpperCase()!==ccy)
-        return {why:'the statements are in '+rec.currency+' and the board price is in '+ccy+', so a multiple would divide one currency by another'};
-      return {cap:px*sh, asOf:asOf, sh:sh};
+      var mine=null;
+      if(!sh) mine={why:'no share count on file for this company'};
+      else if(rec.currency&&ccy&&String(rec.currency).toUpperCase()!==ccy)
+        mine={why:'the statements are in '+rec.currency+' and the board price is in '+ccy};
+      else return {cap:px*sh, asOf:asOf, sh:sh};
+      // The analytics store carries a dated cap built the same way, with the
+      // share count derived from filed net profit / EPS where none is on file
+      // and converted into the statements' currency at a dated fx rate.
+      return analyticsCap().then(function(ac){ return ac || mine; });
     });
+  }
+  function analyticsCap(){
+    var t=state.ticker;
+    var use=function(a){
+      var v=(a&&a.valuation)||{};
+      var c=Number(v.marketCap);
+      return (c>0&&v.marketCapPriceAsOf)?{cap:c, asOf:String(v.marketCapPriceAsOf).slice(0,10), basis:v.marketCapBasis||''}:null;
+    };
+    if(ANALYTICS[t]!==undefined) return Promise.resolve(use(ANALYTICS[t]));
+    var keys=dataKeys(t);
+    return (function tryKey(i){
+      if(i>=keys.length) return Promise.resolve(null);
+      return fetch('../../static_data/analytics/'+encodeURIComponent(String(keys[i]).replace(/\//g,'_'))+'.json')
+        .then(function(r){ if(!r.ok) throw 0; return r.json(); })
+        .then(use).catch(function(){ return tryKey(i+1); });
+    })(0);
   }
   function fillValuation(rec, per, vals, cur){
     var host=document.getElementById("faVal"); if(!host) return;
@@ -762,15 +783,15 @@
     datedCap(rec||{}).then(function(mc){
       if(gen!==GEN||t!==state.ticker||!document.body.contains(host)) return;
       var cap=mc.cap||null;
-      var held=function(){ return '<span style="color:var(--tx3)" title="'+esc(mc.why||'')+'">withheld</span>'; };
+      var held=function(){ return '<span style="color:var(--tx3)" title="'+esc(mc.why||'')+'">n/a</span>'; };
       var row=function(l,v){ return '<div class="an-row"><span>'+l+'</span><span>'+v+'</span></div>'; };
       var lbl=li<0?'':' &middot; '+esc(per[li]);
       var h='<h4>Multiples at the last close'+lbl+'</h4><div class="an-grid">';
       if(li<0){
         h+=row('Earnings basis','<span style="color:var(--tx3)">full-year figures only: choose Annual</span>');
       } else {
-        h+=row('Market cap'+(cap?' &middot; close '+esc(mc.asOf):''), cap?fmtVal(cap,cur):held());
-        h+=row('P/E', cap?((ni!=null&&ni>0)?(cap/ni).toFixed(1)+'x':DASH):held());
+        h+=row('Market cap'+(cap?' &middot; close '+esc(mc.asOf):''), cap?('<span'+(mc.basis?' title="'+esc(mc.basis)+'"':'')+'>'+fmtVal(cap,cur)+'</span>'):held());
+        h+=row('P/E', cap?((ni!=null&&ni!==0)?'<span'+(ni<0?' style="color:var(--down,#f87171)" title="a loss year: the P/E is negative"':'')+'>'+(cap/ni).toFixed(1)+'x</span>':DASH):held());
         h+=row('P/S', cap?((rv!=null&&rv>0)?(cap/rv).toFixed(1)+'x':DASH):held());
         h+=row('EPS', ep==null?DASH:ep.toFixed(2));
         h+=row('Net margin', mg==null?DASH:mg.toFixed(1)+'%');
@@ -783,7 +804,7 @@
       h+=row('First year', fy.length?esc(per[fy[fy.length-1]]):DASH);
       h+=row('Last year', fy.length?esc(per[fy[0]]):DASH);
       h+='</div>';
-      if(!cap&&li>=0&&mc.why) h+='<div class="an-wd">Multiples withheld: '+esc(mc.why)+'.</div>';
+      if(!cap&&li>=0&&mc.why) h+='<div class="an-wd">Multiples not computed: '+esc(mc.why)+'.</div>';
       host.innerHTML=h;
       host.setAttribute("data-ok", cap?"1":"0");
       if(cap) dropAnalyticsMultiples();
@@ -861,11 +882,11 @@
      ['EV/EBIT','ev_ebit']].forEach(function(p){
       var mult = (p[1] === 'pe' || p[1] === 'ps' || p[1] === 'earnings_yield');
       if(v[p[1]] == null && v[p[1]+'_withheld'] === true && !(mult && datedOK))
-        wd.push('<div class="an-wd"' + (mult ? ' data-mult="1"' : '') + '><b>' + esc(p[0]) + ' withheld</b></div>');
+        wd.push('<div class="an-wd"' + (mult ? ' data-mult="1"' : '') + ' title="' + esc(String(v[p[1]+'_withheld_reason'] || '').replace(/^Withheld:\s*/, '')) + '"><b>' + esc(p[0]) + '</b> n/a, not enough data on file</div>');
     });
     (a.ratios || []).forEach(function(r){
       if(r && r.withheld === true && r.value == null)
-        wd.push('<div class="an-wd"><b>' + esc(r.label || r.key) + ' withheld</b></div>');
+        wd.push('<div class="an-wd"><b>' + esc(r.label || r.key) + '</b> n/a, not enough data on file</div>');
     });
     if(wd.length) h += wd.join('');
     h += '</div>';

@@ -190,6 +190,15 @@ run("validate financials", ["validate_financials.py", "--apply"])
 # the figures the panel actually prints and leaves a dash where its input is
 # gone. Without this the income tab can show a Net Margin with no Net Profit.
 run_soft("re-derive ratios after validation", ["derive_ratios.py"])
+# EVERY MARKET MULTIPLE, COMPUTED (owner, 2026-11-30: "make sure all valuations
+# are there, I dont want to see withheld, calculate on all"). The guards above
+# withhold P/E, P/B, P/S, earnings yield and EV/EBIT when the stored cap carries
+# no price date or no cap is on file. This builds the cap from the board's DATED
+# close x a share count (filed net profit / EPS where no count is on file),
+# converted at a dated fx rate into the statements' currency, and fills every
+# multiple the inputs allow, with its basis recorded per security. It runs AFTER
+# every withholding step, which would otherwise re-apply the old flags.
+run_soft("fill dated multiples", ["fill_dated_multiples.py"], timeout=900)
 run("assemble deploy", ["assemble_deploy.py"])
 # Single-commit push. bulk_push writes ONE COMMIT PER FILE, so a refresh that
 # touches hundreds of statements fires hundreds of Pages builds, they cancel
