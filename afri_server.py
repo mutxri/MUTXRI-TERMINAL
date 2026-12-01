@@ -958,6 +958,12 @@ def eod_bars(sym):
 # anyone else gets a locked answer that carries no fair value and no signal.
 import pro_plans
 pro_plans.init(_mongo_db, _mongo_ok)
+# CONNECT YOUR BROKER (brokers.py): the directory of every licensed broker on the
+# four exchanges, the adapters that make a broker live, and readers' requests.
+import brokers
+brokers.init(_mongo_db, _mongo_ok)
+RATE_LIMITS.update({"broker_request": (30, 600), "broker_connect": (20, 600),
+                    "broker_order": (60, 60)})
 _PRO_EX = {"NSE", "NGX", "JSE", "EGX"}
 _PRO_SYM = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 PRO_FEATURES = ["Fair value from four models (cash flow, peer earnings, book value, dividends)",
@@ -1503,6 +1509,40 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as e:
                 self.json({"ticker": ticker, "statement": statement, "available": False,
                            "rows": [], "note": "financials unavailable: %s" % str(e)[:60]})
+        elif path.path == "/api/brokers":
+            # The BROKER tab's list for one exchange. Readable signed out; a
+            # Bearer token only adds whether THIS reader has asked for a broker.
+            q = urllib.parse.parse_qs(path.query)
+            ex = (q.get("ex", ["NSE"])[0] or "NSE").upper()[:8]
+            tok = (self.headers.get("Authorization", "") or "").replace("Bearer ", "").strip()
+            who = auth_api.me(tok) if tok else {}
+            self.json(brokers.list_for(ex, who.get("email", "") if who.get("ok") else ""))
+        elif path.path == "/api/brokers/callback":
+            # The broker's sign-in window lands here. It stores the link, tells
+            # the terminal window that opened it, and closes itself, so the
+            # reader never leaves the terminal.
+            q = urllib.parse.parse_qs(path.query)
+            cb = "https://" + self.headers.get("Host", "") + "/api/brokers/callback"
+            try:
+                res = brokers.connect_finish((q.get("state") or [""])[0], (q.get("code") or [""])[0], cb)
+            except Exception as _be:
+                res = {"ok": False, "error": "broker error: %s" % str(_be)[:120]}
+            msg = json.dumps({"mxBroker": res}).replace("<", "\\u003c")
+            body = ("<!doctype html><meta charset='utf-8'><title>MUTXRI</title>"
+                    "<body style='background:#121212;color:#9a9a9a;font:12px monospace;padding:20px'>"
+                    + ("Connected. You can close this window." if res.get("ok") else
+                       "Not connected: " + json.dumps(res.get("error", ""))[1:-1].replace("<", "&lt;"))
+                    # Only the terminal's own sites are told; a page that opened
+                    # this window from anywhere else hears nothing.
+                    + "<script>var m=" + msg + ";" + json.dumps(sorted(ALLOWED_ORIGINS)).replace("<", "\\u003c")
+                    + ".forEach(function(o){try{window.opener&&window.opener.postMessage(m,o);}catch(e){}});"
+                    "setTimeout(function(){window.close();},800);</script>").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif path.path.startswith("/api/pro/"):
             self.json(pro_route(path, self.headers.get("Authorization", "")))
         elif path.path.startswith("/api/auth/oauth/"):
@@ -1609,6 +1649,44 @@ class Handler(SimpleHTTPRequestHandler):
                 self.json(auth_api.admin_overview(_k, _t))
             else:
                 self.json(auth_api.admin_list(_k, (data or {}).get("delete", ""), _t))
+            return
+        # ---- CONNECT YOUR BROKER -------------------------------------------
+        # Every call names the reader by session token in the body; the email
+        # used for requests and links comes from that session, never the body.
+        if path.path in ("/api/brokers/request", "/api/brokers/connect", "/api/brokers/links",
+                         "/api/brokers/account", "/api/brokers/order", "/api/brokers/disconnect"):
+            action = {"/api/brokers/request": "broker_request", "/api/brokers/connect": "broker_connect",
+                      "/api/brokers/order": "broker_order"}.get(path.path, "me")
+            if rate_limited(real_ip(self), action):
+                self.send_error(429, "too many broker requests")
+                return
+            data = self.body_json()
+            who = auth_api.me(data.get("token", ""))
+            if not who.get("ok"):
+                self.json({"ok": False, "auth": False, "error": "sign in to connect a broker"})
+                return
+            email, bid = who["email"], str(data.get("broker_id", ""))[:64]
+            try:
+                if path.path == "/api/brokers/request":
+                    self.json(brokers.request_broker(email, bid))
+                elif path.path == "/api/brokers/connect":
+                    cb = "https://" + self.headers.get("Host", "") + "/api/brokers/callback"
+                    self.json(brokers.connect_start(email, bid, cb))
+                elif path.path == "/api/brokers/links":
+                    self.json(brokers.links(email))
+                elif path.path == "/api/brokers/account":
+                    self.json(brokers.account(email, bid))
+                elif path.path == "/api/brokers/order":
+                    o = data.get("order") or {}
+                    self.json(brokers.place(email, bid, {
+                        "ex": str(o.get("ex", ""))[:8].upper(), "sym": str(o.get("sym", ""))[:24].upper(),
+                        "side": str(o.get("side", ""))[:8].upper(), "type": str(o.get("type", ""))[:8].upper(),
+                        "tif": str(o.get("tif", ""))[:4].upper(), "qty": o.get("qty"),
+                        "limit": o.get("limit"), "stop": o.get("stop")}))
+                else:
+                    self.json(brokers.disconnect(email, bid))
+            except Exception as _be:
+                self.json({"ok": False, "error": "broker error: %s" % str(_be)[:160]})
             return
         # ---- PAPER ORDER RECORD ------------------------------------------
         # The TRADE panel is a simulator: its orders fill in the reader's own
