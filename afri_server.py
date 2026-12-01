@@ -307,7 +307,18 @@ def fetch_news(limit=40):
             for src, title, link, desc, pub in batch:
                 items.append({"source": src, "title": title, "link": link,
                               "summary": desc[:220], "date": pub})
-    items.sort(key=lambda x: x["date"], reverse=True)
+    # pubDate is RFC 822 ("Wed, 25 Nov 2026 22:24:40 GMT"). Sorting the raw
+    # string ordered the wire by WEEKDAY NAME, so Wednesday stories sat on top
+    # for a week and the endpoint looked frozen. Sort on the parsed instant; an
+    # item whose stamp cannot be read sinks to the bottom rather than being
+    # given a time it never carried.
+    from email.utils import parsedate_to_datetime as _pd
+    def _ts(x):
+        try:
+            return _pd(x["date"]).timestamp()
+        except Exception:
+            return 0.0
+    items.sort(key=_ts, reverse=True)
     out = items[:limit]
     cache_put(key, TTL["news"], json.dumps(out))
     return out
