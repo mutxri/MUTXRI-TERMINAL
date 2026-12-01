@@ -7381,6 +7381,7 @@ function runCommand(raw){
       ['CTRL+PAGEUP / PAGEDOWN', 'bring it to the front, or send it to the back'],
       ['ESC ESC', 'close the front window'],
       ['CTRL+Z', 'reopen the last one closed'],
+      ['CTRL+S', 'save the layout in front of you'],
       ['DOUBLE CLICK TITLE', 'fill the desk with that panel, again to put it back']
     ];
     html += '<div style="' + H + '">WINDOW KEYS</div>';
@@ -11403,13 +11404,17 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
       d.addEventListener('keydown', function(e){
         var owned = e.key === 'F1' || e.key === 'Escape' || e.key === 'Tab' ||
                     (e.key && e.key.indexOf('Arrow') === 0) ||
-                    ((e.ctrlKey || e.metaKey) && ['+','=','-','0','z','Z','PageUp','PageDown'].indexOf(e.key) !== -1);
+                    ((e.ctrlKey || e.metaKey) && ['+','=','-','0','z','Z','s','S','PageUp','PageDown'].indexOf(e.key) !== -1);
         if(!owned) return;
         try{
-          parent.document.dispatchEvent(new KeyboardEvent('keydown', {
+          var handled = !parent.document.dispatchEvent(new KeyboardEvent('keydown', {
             key: e.key, code: e.code, bubbles: true, cancelable: true,
             shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey
           }));
+          // ctrl+S taken by the shell must not also run the browser's default in the
+          // frame, or "Save page as" still opens. Only S: ctrl+Z inside a panel's own
+          // text box has to keep undoing what was typed.
+          if(handled && (e.key === 's' || e.key === 'S')) e.preventDefault();
         }catch(err){}
       }, true);
     }catch(err){}
@@ -11539,6 +11544,15 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
       next = Math.round(next * 100) / 100;
       document.documentElement.style.setProperty('--mt-scale', String(next));
       try{ localStorage.setItem('mt_textsize', String(next)); }catch(err){}
+      return;
+    }
+    // SAVE: ctrl or cmd with S keeps the layout in front of the reader, the same
+    // call as the SAVE command and the tab control. Without this the browser's own
+    // "Save page as" dialog opened instead. It works while typing too, since the
+    // browser would otherwise take the key from any field.
+    if((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 's' || e.key === 'S')){
+      e.preventDefault();
+      if(window.MTWin && window.MTWin.saveLayout) window.MTWin.saveLayout();
       return;
     }
     if(typing()) return;
