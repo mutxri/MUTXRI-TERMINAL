@@ -10,7 +10,7 @@
   holdings (localStorage mx_paper_v1, read only).
 -->
 <html lang="en">
-<head><script>(function(){var V='20261201205337';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261201205337';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261201210809';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261201210809';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -80,6 +80,24 @@
   .search:focus{border-color:var(--acc)}
   .sugg{position:absolute;left:0;right:0;top:calc(100% + 2px);z-index:9;background:var(--bg3);
     border:1px solid var(--line2);border-radius:3px;max-height:224px;overflow:auto;display:none}
+  /* the article view: set as prose, not as a table row */
+  #art{padding:14px 18px 40px;max-width:82ch;}
+  #art .back{font-size:9.5px;letter-spacing:.10em;text-transform:uppercase;color:#6a6a6a;
+            cursor:pointer;display:inline-block;margin-bottom:14px;}
+  #art .back:hover{color:#33e29a;}
+  #art .ameta{display:flex;gap:10px;flex-wrap:wrap;font-size:9.5px;letter-spacing:.10em;
+             text-transform:uppercase;color:#6a6a6a;margin-bottom:8px;}
+  #art .ameta .pub{color:#33e29a;}
+  #art h1{font-size:17px;line-height:1.4;font-weight:400;color:#f2f2f2;margin:0 0 14px 0;
+          letter-spacing:.01em;max-width:74ch;}
+  #art p{font-size:12px;line-height:1.78;color:#dcdcdc;margin:0 0 12px 0;max-width:74ch;}
+  #art p.lead{color:#f2f2f2;}
+  #art .anote{color:#8a8a8a;font-size:10.5px;line-height:1.7;border-left:2px solid #262626;
+              padding:6px 0 6px 10px;margin:12px 0;max-width:74ch;}
+  #art .anote b{color:#e0b341;font-weight:400;}
+  #art .afoot{margin-top:20px;padding-top:10px;border-top:1px solid #1a1a1a;color:#6a6a6a;
+              font-size:9.5px;display:flex;gap:14px;flex-wrap:wrap;}
+  #art a{color:#33e29a;text-decoration:none;}
   .sugg.on{display:block}
   .sugg div{font-family:var(--mono);font-size:11px;color:var(--tx2);padding:6px 9px;cursor:pointer;
     display:flex;gap:8px;align-items:baseline}
@@ -167,8 +185,12 @@
   <div class="active" id="active" style="display:none"></div>
   <div class="sum" id="sum" style="display:none"></div>
   <div id="items"><div class="empty">loading…</div></div>
+  <!-- The story opens HERE, in this panel, the way a terminal reads a headline:
+       full width, its own type, and a way back to the list. No second window, no
+       browser tab. Text comes from /api/read, which strips the publisher's page. -->
+  <div id="art" style="display:none"></div>
 </div>
-<script src="_fresh.js?v=20261201205337"></script>
+<script src="_fresh.js?v=20261201210809"></script>
 <script>
 (function(){
   "use strict";
@@ -1293,7 +1315,9 @@
       '</tr></thead><tbody>' +
       shown.map(function(n, i){
         var head = n.url
-          ? '<a href="' + esc(n.url) + '" target="_blank" rel="nofollow noopener">' + esc(n.title) + '</a>'
+          ? '<a class="hl" href="' + esc(n.url) + '" data-u="' + esc(n.url) + '" data-p="' +
+            esc(n.publisher || '') + '" data-d="' + esc((rowDate(n) + ' ' + rowTime(n)).trim()) +
+            '" rel="nofollow noopener">' + esc(n.title) + '</a>'
           : '<span class="nl">' + esc(n.title) + '</span>';
         var dt = rowDate(n), tm = rowTime(n);
         var tks = (n.tickers || []);
@@ -1383,6 +1407,119 @@
   loadSecurities();
   loadBook();
 })();
+
+
+  /* ---- the story, read in this panel ------------------------------------ */
+  /* A headline used to leave the terminal. It now opens here: the list gives way to the
+     article, set in prose with a way back. The text comes from the terminal's own
+     /api/read, which fetches the publisher's page and keeps the article body; where that
+     endpoint is not reachable the panel says so and links the original rather than
+     showing an empty page. */
+  var ART = null;
+
+  function artEsc(x){
+    return String(x == null ? '' : x).replace(/[&<>"]/g, function(c){
+      return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c];
+    });
+  }
+
+  function closeArticle(){
+    var a = document.getElementById('art');
+    var it = document.getElementById('items');
+    if(a){ a.style.display = 'none'; a.innerHTML = ''; }
+    if(it){ it.style.display = ''; }
+    ART = null;
+  }
+
+  function openArticle(url, title, pub, date){
+    var a = document.getElementById('art');
+    var it = document.getElementById('items');
+    if(!a || !it || !url) return;
+    ART = url;
+    it.style.display = 'none';
+    a.style.display = '';
+    a.scrollTop = 0;
+    a.innerHTML =
+      '<span class="back" id="aBack">&larr; back to headlines</span>' +
+      '<div class="ameta">' + (pub ? '<span class="pub">' + artEsc(pub) + '</span>' : '') +
+        (date ? '<span>' + artEsc(date) + '</span>' : '') +
+        '<a href="' + artEsc(url) + '" target="_blank" rel="nofollow noopener">original</a></div>' +
+      '<h1>' + artEsc(title || url) + '</h1>' +
+      '<div id="aBody"><p class="lead">Reading the story…</p></div>';
+    document.getElementById('aBack').onclick = closeArticle;
+
+    var base = API || '';
+    if(!base){
+      document.getElementById('aBody').innerHTML =
+        '<div class="anote">The terminal backend is not reachable from this session, so the ' +
+        'story cannot be fetched. The original is linked above.</div>';
+      return;
+    }
+    var t0 = Date.now();
+    // A story that never arrives must not sit on "Reading the story…" for ever: the
+    // request is cut after twenty seconds and the panel says what happened.
+    var ctl = null, timer = null;
+    var opts = {cache: 'no-store'};
+    try { ctl = new AbortController(); opts.signal = ctl.signal; } catch(e) { ctl = null; }
+    if(ctl){ timer = setTimeout(function(){ try{ ctl.abort(); }catch(e){} }, 20000); }
+    fetch(base + '/api/read?u=' + encodeURIComponent(url), opts)
+      .then(function(r){
+        if(timer) clearTimeout(timer);
+        if(!r.ok) throw new Error('the reader endpoint answered ' + r.status);
+        return r.json();
+      })
+      .then(function(d){
+        if(ART !== url) return;                       // the reader moved on
+        var list = (d && d.paras) || [];
+        var body = document.getElementById('aBody');
+        if(!body) return;
+        if(d && d.error && !list.length){
+          body.innerHTML = '<div class="anote">The terminal could not fetch this story: <b>' +
+            artEsc(d.error) + '</b>. The original is linked above.</div>';
+          return;
+        }
+        if(!list.length){
+          body.innerHTML = '<div class="anote">The publisher returned no readable text. The ' +
+            'original is linked above.</div>';
+          return;
+        }
+        body.innerHTML = list.map(function(x, k){
+          return '<p' + (k === 0 ? ' class="lead"' : '') + '>' + artEsc(x) + '</p>';
+        }).join('') +
+        '<div class="afoot"><span>' + list.length + ' paragraphs, ' +
+          (d.chars || 0).toLocaleString() + ' characters</span><span>fetched in ' +
+          ((Date.now() - t0) / 1000).toFixed(1) + 's</span><span>as published by ' +
+          artEsc((function(){ try { return new URL(url).hostname.replace(/^www\./, ''); } catch(e) { return ''; } })()) +
+          '</span></div>';
+      })
+      .catch(function(e){
+        if(ART !== url) return;
+        var body = document.getElementById('aBody');
+        if(!body) return;
+        body.innerHTML = '<div class="anote">The terminal could not fetch this story: <b>' +
+          artEsc((e && e.message) ? e.message : 'the request failed') +
+          '</b>. The original is linked above.</div>';
+      });
+  }
+
+  // one delegated handler, so a re-render never loses it
+  (function bindHeadlines(){
+    var it = document.getElementById('items');
+    if(!it || it.__artBound) return;
+    it.addEventListener('click', function(ev){
+      var a = ev.target;
+      while(a && a.tagName && String(a.tagName).toUpperCase() !== 'A') a = a.parentNode;
+      if(!a || !a.getAttribute) return;
+      var u = a.getAttribute('data-u');
+      if(!u) return;                                   // not a headline link: leave it alone
+      ev.preventDefault();
+      openArticle(u, (a.textContent || '').trim(), a.getAttribute('data-p') || '', a.getAttribute('data-d') || '');
+    }, true);
+    it.__artBound = true;
+  })();
+
+  window.MTNewsOpenArticle = openArticle;
+  window.MTNewsCloseArticle = closeArticle;
 </script>
 </body>
 </html>
