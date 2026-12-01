@@ -295,10 +295,21 @@ def fill_ratios(t, a, doc):
             val, basis = at(inc, "gross_profit", i) / rev * 100, "gross profit / revenue, %s" % per[i]
         elif k == "ebit_margin" and _ebit_at(inc, i) is not None and rev:
             val, basis = _ebit_at(inc, i) / rev * 100, "EBIT / revenue, %s" % per[i]
-        elif k == "roe" and np_ is not None and at(bal, "total_equity", i):
-            val, basis = np_ / at(bal, "total_equity", i) * 100, "net profit / equity, %s" % per[i]
-        elif k == "roa" and np_ is not None and at(bal, "total_assets", i):
-            val, basis = np_ / at(bal, "total_assets", i) * 100, "net profit / total assets, %s" % per[i]
+        elif k in ("roe", "roa"):
+            # the newest period where the profit and the balance-sheet figure are
+            # BOTH on file; a balance sheet often stops a period short of the
+            # income statement, and the value then says which period it is
+            dk = "total_equity" if k == "roe" else "total_assets"
+            order = [i] + [x for x in fy if x != i] + [x for x in range(len(per)) if x != i and x not in fy]
+            j = next((x for x in order if at(inc, "net_profit", x) is not None and at(bal, dk, x)), None)
+            if j is not None:
+                q = at(inc, "net_profit", j) / at(bal, dk, j) * 100
+                if abs(q) <= 1000:
+                    val, plab = q, per[j]
+                    basis = "net profit / %s, %s" % ("equity" if k == "roe" else "total assets", per[j])
+                else:
+                    r["withheld_reason"] = ("the income statement and the balance sheet are filed in "
+                                            "different units (%s), so the ratio is not computed" % per[j])
         elif k == "asset_turnover" and rev is not None and at(bal, "total_assets", i):
             val, basis = rev / at(bal, "total_assets", i), "revenue / total assets, %s" % per[i]
         elif k == "current_ratio" and at(bal, "current_assets", i) is not None and at(bal, "current_liabilities", i):
@@ -308,6 +319,10 @@ def fill_ratios(t, a, doc):
             val, basis = at(cf, "ocf", i) / np_, "operating cash flow / net profit, %s" % per[i]
         elif k == "net_profit" and np_ is not None:
             val, basis = np_, "filed net profit, %s" % per[i]
+        if val is not None and k in ("net_margin", "gross_margin", "ebit_margin", "revenue_growth") and abs(val) > 1000:
+            r["withheld_reason"] = ("the statements are filed in different units (%s), so the ratio "
+                                    "is not computed" % plab)
+            val = None
         if val is None:
             continue
         # ratios read as multiples keep 4 places (0.9833x); per cent, money and EPS keep 2
@@ -320,7 +335,7 @@ def fill_ratios(t, a, doc):
     return filled
 
 
-def fill_peg(a):
+def fill_peg(a, doc_for=None):
     """PEG = P/E over the net profit growth rate on file (per cent a year)."""
     v = a.get("valuation") or {}
     if num(v.get("peg")) is not None or num(v.get("pe")) is None:
@@ -331,6 +346,24 @@ def fill_peg(a):
     if not rate:
         rate = num(g.get("eps_cagr"))
         src = "EPS growth %s to %s" % (g.get("from"), g.get("to"))
+    if not rate and doc_for:
+        # no growth rate stored: build it from the filed full years, newest and
+        # oldest, where both are profits (a rate off a loss is not defined)
+        doc = doc_for()
+        if doc:
+            inc = (doc.get("sections") or {}).get("income") or {}
+            per = doc.get("periods") or []
+            fy = [(i, per[i]) for i in range(len(per)) if is_fy(per[i]) and num(S._pick(inc, "net_profit", i)) is not None]
+            if len(fy) >= 2:
+                (i1, l1), (i0, l0) = fy[0], fy[-1]
+                n1, n0 = S._pick(inc, "net_profit", i1), S._pick(inc, "net_profit", i0)
+                try:
+                    yrs = int(str(l1)[-4:]) - int(str(l0)[-4:])
+                except ValueError:
+                    yrs = len(fy) - 1
+                if n1 > 0 and n0 > 0 and yrs > 0:
+                    rate = round(((n1 / n0) ** (1.0 / yrs) - 1) * 100, 2)
+                    src = "net profit growth %s to %s, from the filed statements" % (l0, l1)
     if not rate:
         return False
     v["peg"] = round(v["pe"] / rate, 2)
@@ -420,6 +453,19 @@ def main():
                     a.pop("valuationLabelsCleared", None)
                     filled += 1
                     dirty = True
+        # A ratio the export never wrote is as missing as one it withheld: add the
+        # headline rows (EPS, revenue growth, net margin, ROE, ROA) so they are
+        # computed below like any other blank row.
+        if not isinstance(a.get("ratios"), list):
+            a["ratios"] = []
+        if isinstance(a.get("ratios"), list):
+            have = {r.get("key") for r in a["ratios"] if isinstance(r, dict)}
+            cur = a.get("currency") or (S.load_public(t) or {}).get("entity", {}).get("currency") or ""
+            for k, lbl, unit in (("eps", "Earnings per share", cur), ("revenue_growth", "Revenue growth", "%"),
+                                 ("net_margin", "Net margin", "%"), ("roe", "Return on equity", "%"),
+                                 ("roa", "Return on assets", "%")):
+                if k not in have:
+                    a["ratios"].append({"key": k, "label": lbl, "unit": unit, "value": None, "period": None})
         if isinstance(a.get("ratios"), list):
             n0 = len(a["ratios"])
             if num((a.get("valuation") or {}).get("pe")) is not None:
@@ -430,7 +476,7 @@ def main():
                 n = fill_ratios(t, a, S.load_public(t))
                 rfill += n
                 dirty = dirty or n > 0
-        if fill_peg(a):
+        if fill_peg(a, lambda: S.load_public(t)):
             pegs += 1
             dirty = True
         if scrub_reasons(a):

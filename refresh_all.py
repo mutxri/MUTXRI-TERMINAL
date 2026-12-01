@@ -198,7 +198,14 @@ run_soft("re-derive ratios after validation", ["derive_ratios.py"])
 # converted at a dated fx rate into the statements' currency, and fills every
 # multiple the inputs allow, with its basis recorded per security. It runs AFTER
 # every withholding step, which would otherwise re-apply the old flags.
+# Share counts first: the audit names the listed stocks with no share count, and
+# fetch_tv_shares.py asks the TradingView scanner for exactly those (kept only
+# when its close agrees with the board within 25%).
+run_soft("valuation audit (before)", ["audit_valuations.py"], timeout=300)
+run_soft("share counts (TradingView)", ["fetch_tv_shares.py"], timeout=300)
 run_soft("fill dated multiples", ["fill_dated_multiples.py"], timeout=900)
+# What is still missing, per listed security and why: static_data/_valuation_audit.json
+run_soft("valuation audit", ["audit_valuations.py"], timeout=300)
 run("assemble deploy", ["assemble_deploy.py"])
 # Single-commit push. bulk_push writes ONE COMMIT PER FILE, so a refresh that
 # touches hundreds of statements fires hundreds of Pages builds, they cancel
