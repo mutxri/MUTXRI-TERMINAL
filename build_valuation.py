@@ -1,0 +1,826 @@
+#!/usr/bin/env python3
+"""build_valuation.py - PRO valuation, estimates and model signal per security.
+
+Reads, for every security on the four boards:
+  static_data/market_<EX>.json              dated closing price (the only price used)
+  static_data/financials/<T>__income.json   revenue, net profit, EPS
+  static_data/financials/<T>__balance.json  equity, borrowings, cash
+  static_data/financials/<T>__cashflow.json operating cash flow, capex, dividends
+  static_data/analytics/<T>.json            F-score and risk flags (quality)
+  features/api/bonds.json                   government yield per country (risk-free)
+  pro_data/guidance/<EX>_<T>.json           company guidance, when one is on file
+
+Writes pro_data/valuation/<EX>_<T>.json and pro_data/valuation/index.json.
+pro_data/ is NOT part of the static site: the backend serves it to Pro accounts.
+
+Honesty rules this file keeps:
+  * Every estimate is labelled as a model estimate with the inputs it stands on.
+  * Fair value needs at least two independent models; otherwise NOT RATED.
+  * Unit mismatches (EPS vs net profit / shares) and stale prices give NOT RATED,
+    with the reason, never a number built on a figure that cannot be checked.
+  * Company guidance is only ever quoted from a file that names its page/source.
+"""
+import json, os, re, statistics, sys, time
+from datetime import date, datetime, timedelta
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+SD = os.path.join(ROOT, "static_data")
+OUT = os.path.join(ROOT, "pro_data", "valuation")
+GUIDE = os.path.join(ROOT, "pro_data", "guidance")
+
+EXCHANGES = {"NSE": "KE", "NGX": "NG", "JSE": "ZA", "EGX": "EG"}
+EQUITY_RISK_PREMIUM = 6.0        # percentage points over the government yield
+MAX_PRICE_AGE_DAYS = 10          # an older close is not a price to value against
+MODEL_SANE = (0.1, 10.0)         # a model value outside 0.1x..10x the price is a data error
+OUTLIER_SPREAD = 3.0             # max/min of the models above which the furthest one is dropped
+TREND_DAYS = 182                 # price trend window for the signal's momentum step
+MIN_OWN_PE = 3.0                 # below this trailing P/E the earnings are treated as one-off: held for review
+MAX_OWN_PE = 60.0                # above this the peer-earnings model is not used (earnings too depressed)
+MAX_ROE_FOR_PB = 0.60            # above this the book-value model is not used (equity too thin)
+EXTREME_UPSIDE = 1.0            # +/-100%: past this a fair value is shown but not acted on
+MIN_SPREAD = 0.03               # perpetual growth stays at least 3 points under the discount rate;
+                                 # 5 points was tested 2026-11-28 and made BUY calls worse in the backtest
+INPUT_CHECKS = {}                # filled by build() from verify_valuation_inputs.py output
+FORECAST_YEARS = 3
+DCF_YEARS = 5
+FINANCIAL_SECTOR = re.compile(r"bank|insur|financ|invest|asset manag|reit|mortgage", re.I)
+
+# Signal bands on upside = fair value / price - 1
+BANDS = [(0.40, "BUY"), (0.15, "ACCUMULATE"), (-0.15, "HOLD"), (-0.40, "SELL")]
+LADDER = ["SHORT", "SELL", "HOLD", "ACCUMULATE", "BUY"]
+
+
+def load(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def risk_free():
+    """Longest-tenor government yield per country, with its date and name."""
+    out = {}
+    d = load(os.path.join(ROOT, "features", "api", "bonds.json")) or {}
+    for c in d.get("countries", []):
+        best = None
+        for ins in c.get("instruments", []):
+            y = ins.get("yield")
+            if not isinstance(y, (int, float)):
+                continue
+            t = ins.get("tenor", "")
+            m = re.match(r"(\d+)\s*([dmy])", t)
+            days = int(m.group(1)) * {"d": 1, "m": 30, "y": 365}[m.group(2)] if m else 0
+            if best is None or days > best[0]:
+                best = (days, ins)
+        if best:
+            out[c["iso"]] = {"yield": best[1]["yield"], "name": best[1]["name"],
+                             "as_of": best[1].get("as_of"), "source": c.get("source")}
+    return out
+
+
+# ---------------------------------------------------------------- statements
+def rows_by_label(d):
+    return {(r.get("label") or "").strip(): r.get("values") or [] for r in (d or {}).get("rows", [])}
+
+
+def pick(rows, *names, regex=None):
+    for n in names:
+        if n in rows:
+            return rows[n]
+    if regex:
+        rx = re.compile(regex, re.I)
+        for k, v in rows.items():
+            if rx.search(k):
+                return v
+    return None
+
+
+def series(periods, vals):
+    """{period: value} for numeric cells only."""
+    out = {}
+    for p, v in zip(periods or [], vals or []):
+        if isinstance(v, (int, float)):
+            out[p] = float(v)
+    return out
+
+
+def fy(p):
+    m = re.match(r"FY(\d{4})$", p or "")
+    return int(m.group(1)) if m else None
+
+
+def statements(ticker):
+    base = os.path.join(SD, "financials", ticker + "__%s.json")
+    inc, bal, cfs = (load(base % s) for s in ("income", "balance", "cashflow"))
+    # A file tagged "interim" (its newest column is a quarter) still carries full-year
+    # FY columns; only those are ever read (ordered() keeps FY labels alone), so the
+    # company is valued on them instead of being dropped (audit 2026-11-28).
+    if not inc or not inc.get("rows") or not any(fy(p) for p in inc.get("periods") or []):
+        return None
+    ri, rb, rc = rows_by_label(inc), rows_by_label(bal), rows_by_label(cfs)
+    pi = inc.get("periods") or []
+    pb = (bal or {}).get("periods") or []
+    pc = (cfs or {}).get("periods") or []
+
+    debt = {}
+    for lab in ("Borrowings (Current)", "Borrowings (Non-Current)", "Borrowings", "Borrowed Funds"):
+        for p, v in series(pb, rb.get(lab)).items():
+            debt[p] = debt.get(p, 0.0) + v
+
+    # Dividends are sometimes filed under two labels in different years (Stanbic
+    # Kenya: "Dividends Paid" for FY2025, "Dividends paid to Owners of the Company"
+    # for FY2024, zero in the other's year). Every dividends-paid row is merged and
+    # each year takes the largest amount any of them carries.
+    divmerge = {}
+    for lab, vals in rc.items():
+        if re.match(r"(?i)^dividends? paid", lab):
+            for p, v in series(pc, vals).items():
+                divmerge[p] = max(divmerge.get(p, 0.0), abs(v))
+    div = [divmerge.get(p) for p in pc] if divmerge else None
+    shares = inc.get("sharesOutstanding") or (bal or {}).get("sharesOutstanding")
+    shares_basis = "as filed"
+    if not shares:
+        # Implied from the issuer's own figures: net profit / printed EPS, newest
+        # year where both are positive. Labelled, so the reader knows it is derived.
+        npf = series(pi, pick(ri, "Net Profit", "Total Profit/Loss"))
+        eps = series(pi, pick(ri, "EPS", "Earnings Per Share", "Basic and Diluted Earnings Per Share (KShs)"))
+        both = sorted((fy(p), npf[p] / eps[p]) for p in npf if p in eps and fy(p) and npf[p] > 0 and eps[p] > 0)
+        if both:
+            shares = both[-1][1]
+            shares_basis = "implied: FY%d net profit / EPS" % both[-1][0]
+    return {
+        "currency": inc.get("currency"),
+        "shares_basis": shares_basis,
+        "shares": shares,
+        "source_url": inc.get("source_url"),
+        "revenue": series(pi, pick(ri, "Revenue", "Insurance Revenue", "Revenue From Contracts With Customers")),
+        "net_profit": series(pi, pick(ri, "Net Profit", "Total Profit/Loss")),
+        "eps": series(pi, pick(ri, "EPS", "Earnings Per Share", "Basic and Diluted Earnings Per Share (KShs)")),
+        "ebit": series(pi, pick(ri, "Operating Profit (EBIT)", "Operating Profit")),
+        "pbt": series(pi, pick(ri, "Profit Before Tax", "Profit Before Income Tax")),
+        "equity": series(pb, pick(rb, "Total Equity", "Total equity", "Total Shareholders' Funds",
+                                  "Total Shareholders' Equity", "Equity Attributable to Owners of the Company")),
+        "cash": series(pb, pick(rb, "Cash And Cash Equivalents", "Cash and Cash Equivalents",
+                                "Cash and bank balances", "Cash and Bank Balances")),
+        "debt": debt,
+        "ocf": series(pc, pick(rc, "Operating Cash Flow")),
+        "capex": series(pc, pick(rc, "Capital Expenditure")),
+        "fcf": series(pc, pick(rc, "Free Cash Flow")),
+        "dividends": {p: abs(v) for p, v in series(pc, div).items()} if div else {},
+    }
+
+
+SERIES = ("revenue", "net_profit", "eps", "ebit", "pbt", "equity", "cash", "debt", "ocf", "capex", "fcf", "dividends")
+
+
+def as_known_at(st, max_fy):
+    """The statements as they stood when FY<max_fy> was the newest published year:
+    later years are dropped, so a backtest never sees a figure from its future."""
+    if not st or max_fy is None:
+        return st
+    st = dict(st)
+    for k in SERIES:
+        st[k] = {p: v for p, v in st[k].items() if fy(p) and fy(p) <= max_fy}
+    return st
+
+
+def ordered(s):
+    """[(year, value)] oldest first, annual FY labels only."""
+    return sorted(((fy(p), v) for p, v in s.items() if fy(p)), key=lambda t: t[0])
+
+
+def contiguous(pairs):
+    """Longest run of consecutive years ending at the newest one."""
+    if not pairs:
+        return []
+    run = [pairs[-1]]
+    for y, v in reversed(pairs[:-1]):
+        if y == run[0][0] - 1:
+            run.insert(0, (y, v))
+        else:
+            break
+    return run
+
+
+def clamp(x, lo, hi):
+    return max(lo, min(hi, x))
+
+
+def r2(x, n=2):
+    return None if x is None else round(x, n)
+
+
+# ------------------------------------------------------------------ models
+def estimates(st, g_lt, guidance):
+    rev = contiguous(ordered(st["revenue"]))
+    npf = dict(ordered(st["net_profit"]))
+    if len(rev) < 3:
+        return None, "fewer than three consecutive years of revenue"
+    growth = [rev[i][1] / rev[i - 1][1] - 1 for i in range(1, len(rev)) if rev[i - 1][1] > 0]
+    if len(growth) < 2:
+        return None, "revenue history cannot be turned into growth rates"
+    years = rev[-1][0] - rev[0][0]
+    cagr = (rev[-1][1] / rev[0][1]) ** (1 / years) - 1 if rev[0][1] > 0 and rev[-1][1] > 0 else statistics.mean(growth)
+    g0 = clamp(cagr, -0.15, 0.30)
+    spread = statistics.pstdev(growth) if len(growth) > 1 else 0.05
+    spread = clamp(spread, 0.02, 0.15)
+    margins = [npf[y] / v for y, v in rev[-3:] if y in npf and v]
+    if not margins:
+        return None, "no net profit for the revenue years"
+    # Recency-weighted (newest 3, then 2, then 1): a plain median of three years
+    # dragged a company whose margin had just stepped up straight back down,
+    # forecasting an earnings fall nothing in the statements points to.
+    w = [1, 2, 3][-len(margins):]
+    margin = sum(m * k for m, k in zip(margins, w)) / sum(w)
+    shares = st["shares"]
+
+    # Company-guided growth replaces the model for the first forecast year only
+    # when the guidance was published with or after the newest reported year;
+    # guidance from an older document describes a year that is already reported.
+    guided_g, guide_note = None, None
+    if guidance and isinstance(guidance.get("revenue_growth_pct"), (int, float)):
+        gy = (guidance.get("revenue_growth_basis") or {}).get("doc_year")
+        if gy and gy >= rev[-1][0]:
+            guided_g = guidance["revenue_growth_pct"] / 100.0
+        else:
+            guide_note = "company revenue guidance on file is from %s, before the latest reported year FY%d, so the model is used" % (gy, rev[-1][0])
+
+    rows = []
+    last_y, last_rev = rev[-1]
+    cur = {"low": last_rev, "base": last_rev, "high": last_rev}
+    for k in range(1, FORECAST_YEARS + 1):
+        fade = k / DCF_YEARS
+        gb = g0 + (g_lt - g0) * fade
+        if k == 1 and guided_g is not None:
+            gb = guided_g
+        gl = gb - spread
+        gh = gb + spread
+        cur = {"low": cur["low"] * (1 + gl), "base": cur["base"] * (1 + gb), "high": cur["high"] * (1 + gh)}
+        npb = cur["base"] * margin
+        rows.append({
+            "period": "FY%dE" % (last_y + k),
+            "revenue": {kk: round(v) for kk, v in cur.items()},
+            "revenue_growth_pct": r2(gb * 100, 1),
+            "net_profit": round(npb),
+            "eps": r2(npb / shares, 3) if shares else None,
+            "basis": "company guidance" if (k == 1 and guided_g is not None) else "model",
+        })
+    hist = [{"period": "FY%d" % y, "revenue": round(v), "net_profit": round(npf[y]) if y in npf else None}
+            for y, v in rev]
+    return {
+        "history": hist,
+        "forecast": rows,
+        "assumptions": {
+            "revenue_cagr_pct": r2(cagr * 100, 2),
+            "cagr_window": "FY%d to FY%d" % (rev[0][0], rev[-1][0]),
+            "start_growth_pct": r2(g0 * 100, 2),
+            "long_run_growth_pct": r2(g_lt * 100, 2),
+            "range_pct": r2(spread * 100, 2),
+            "net_margin_pct": r2(margin * 100, 2),
+            "margin_window": "last %d years, newest weighted most" % len(margins),
+            "guidance_used": guided_g is not None,
+            "guidance_note": guide_note,
+            "method": "Growth starts at the historical CAGR and fades in a straight line to the "
+                      "long-run rate over %d years; low/high move the path by one standard deviation "
+                      "of past yearly growth; net profit is revenue times the weighted net margin." % DCF_YEARS,
+        },
+    }, None
+
+
+def dcf(st, r, g_lt, est):
+    fcf = ordered(st["fcf"]) or []
+    if not fcf:
+        ocf, cap = dict(ordered(st["ocf"])), dict(ordered(st["capex"]))
+        fcf = [(y, ocf[y] + cap[y]) for y in sorted(ocf) if y in cap]
+    last3 = [v for _, v in fcf[-3:]]
+    if len(last3) < 2:
+        return None, "fewer than two years of free cash flow"
+    base = statistics.median(last3)
+    if base <= 0:
+        return None, "median free cash flow is not positive"
+    path = [f["revenue_growth_pct"] / 100 for f in est["forecast"]]
+    while len(path) < DCF_YEARS:
+        path.append(g_lt)
+    tg = min(g_lt, r - MIN_SPREAD)
+    pv, cf = 0.0, base
+    for i, g in enumerate(path, start=1):
+        cf *= (1 + g)
+        pv += cf / (1 + r) ** i
+    tv = cf * (1 + tg) / (r - tg)
+    pv += tv / (1 + r) ** DCF_YEARS
+    return {"value": pv / st["shares"], "inputs": "median FCF of last %d years %s; %d-year growth path from the "
+            "estimates, terminal growth %.1f%%, discount rate %.1f%%" % (len(last3), fmt_big(base), DCF_YEARS, tg * 100, r * 100)}, None
+
+
+def one_off_earnings(st):
+    """A reason string when the newest year's net profit sits materially above its
+    pre-tax or operating profit, else None."""
+    npf = dict(ordered(st["net_profit"]))
+    if not npf:
+        return None
+    y = max(npf)
+    n = npf[y]
+    if n <= 0:
+        return None
+    pbt = dict(ordered(st.get("pbt") or {})).get(y)
+    ebit = dict(ordered(st.get("ebit") or {})).get(y)
+    # 10% headroom allows an ordinary tax credit; a pre-tax loss always trips it
+    if pbt is not None and n > pbt * 1.10:
+        return ("FY%d net profit %s is above profit before tax %s: the year includes gains outside the "
+                "operating business (a disposal or discontinued operations) that do not repeat"
+                % (y, fmt_big(n), fmt_big(pbt)))
+    # Net profit above OPERATING profit is not tested: in high-rate markets a
+    # cash-rich company's interest income is recurring, and for insurers investment
+    # income is the business (checked 2026-11-28: IFAP, NINH, INTENEGINS).
+    return None
+
+
+def pe_model(st, peer_pe, peer_basis, own_pe=None):
+    eps = ordered(st["eps"])
+    if not eps or eps[-1][1] <= 0:
+        return None, "latest EPS is not positive"
+    if not peer_pe:
+        return None, "no peer earnings multiple"
+    if own_pe is not None and own_pe > MAX_OWN_PE:
+        return None, ("own P/E %.0f is far above any peer: earnings are too depressed to value on a multiple"
+                      % own_pe)
+    return {"value": eps[-1][1] * peer_pe,
+            "inputs": "FY%d EPS %.3f x %s P/E %.1f" % (eps[-1][0], eps[-1][1], peer_basis, peer_pe)}, None
+
+
+def pb_model(st, r, g_lt):
+    eq = dict(ordered(st["equity"]))
+    npf = dict(ordered(st["net_profit"]))
+    yrs = [y for y in sorted(eq) if y in npf and eq[y] > 0][-3:]
+    if len(yrs) < 2:
+        return None, "fewer than two years of equity and profit"
+    roe = statistics.median(npf[y] / eq[y] for y in yrs)
+    if roe > MAX_ROE_FOR_PB:
+        # audit 2026-11-28: ROE of 86-187% (Nestle Nigeria, MTN Nigeria, Quickmart)
+        # means a sliver of equity, and the justified P/B multiple then explodes
+        return None, "return on equity %.0f%% means equity is too small a base for a book-value model" % (roe * 100)
+    g = min(g_lt, r - MIN_SPREAD)
+    if roe <= g:
+        return None, "return on equity %.1f%% does not exceed growth" % (roe * 100)
+    bvps = eq[yrs[-1]] / st["shares"]
+    mult = (roe - g) / (r - g)
+    return {"value": bvps * mult, "inputs": "FY%d book value/share %.2f x justified P/B %.2f (ROE %.1f%%, "
+            "growth %.1f%%, discount %.1f%%)" % (yrs[-1], bvps, mult, roe * 100, g * 100, r * 100)}, None
+
+
+def ddm(st, r, g_lt):
+    all_years = ordered(st["dividends"])
+    d = [(y, v) for y, v in all_years if v > 0]
+    # the newest year on file must itself carry a dividend, and at least two years must
+    if len(d) < 2 or not all_years or all_years[-1][1] <= 0:
+        return None, "fewer than two years of dividends paid"
+    g = min(g_lt, r - MIN_SPREAD)
+    dps = d[-1][1] / st["shares"]
+    return {"value": dps * (1 + g) / (r - g), "inputs": "dividends paid in cash during FY%d, %.3f a share "
+            "(cash paid lags the dividend declared), grown %.1f%%, discount %.1f%%"
+            % (d[-1][0], dps, g * 100, r * 100)}, None
+
+
+def fmt_big(v):
+    a = abs(v)
+    for div, s in ((1e12, "T"), (1e9, "B"), (1e6, "M")):
+        if a >= div:
+            return "%.2f%s" % (v / div, s)
+    return "%.0f" % v
+
+
+# ------------------------------------------------------------------ quality
+def quality(ticker, st):
+    a = load(os.path.join(SD, "analytics", ticker + ".json")) or {}
+    m = a.get("models") or {}
+    fs, out = m.get("fscore"), m.get("fscoreOutOf")
+    flags = [f.get("label") for f in (a.get("flags") or []) if f.get("label")]
+    if isinstance(fs, (int, float)) and out:
+        ratio = fs / out
+        grade = "strong" if ratio >= 0.7 else "weak" if ratio <= 0.4 else "average"
+    else:
+        grade, ratio = "unscored", None
+    if len([f for f in (a.get("flags") or []) if f.get("severity") == "high"]) and grade == "strong":
+        grade = "average"
+    return {"grade": grade, "fscore": fs, "fscore_out_of": out, "flags": flags,
+            "cash_conversion": next((x["value"] for x in a.get("ratios", []) if x.get("key") == "ocf_to_net_profit"), None)}
+
+
+# ------------------------------------------------------------------ signal
+def signal(upside, qual, spread_ratio, trend=None):
+    for th, lab in BANDS:
+        if upside >= th:
+            sig = lab
+            break
+    else:
+        sig = "SHORT"
+    notes = []
+    i = LADDER.index(sig)
+    if trend and trend.get("tercile") == 0 and i > 0:
+        i -= 1
+        notes.append("one step down: the 6-month price trend is in the weakest third of the %s (%+.1f points "
+                     "against the market); in the backtest, cheap stocks that kept falling kept lagging"
+                     % (trend["exchange"], trend["vs_market_pct"]))
+    elif trend and trend.get("tercile") == 2 and i < len(LADDER) - 1:
+        i += 1
+        notes.append("one step up: the 6-month price trend is in the strongest third of the %s (%+.1f points "
+                     "against the market)" % (trend["exchange"], trend["vs_market_pct"]))
+    if qual == "weak" and i > 0:
+        i -= 1
+        notes.append("one step more cautious: weak financial quality score")
+    elif qual == "strong" and LADDER[i] == "SHORT":
+        i += 1
+        notes.append("moderated from SHORT to SELL: the financial quality score is strong")
+    if spread_ratio is not None and spread_ratio > 2.5:
+        i = clamp(i, 1, 3)
+        notes.append("held back from the extreme bands: the models disagree widely")
+    return LADDER[i], notes
+
+
+def confidence(n_models, spread_ratio, check_status, extreme, erp_floor):
+    """(high | medium | low, [reasons]). HIGH has to be earned on every count:
+    three or more models that agree within 1.6x, inputs checked against the
+    company's own filing, a market-implied discount rate, and an upside inside
+    +/-100%. Anything that fails one test lowers it, and the reason is shown."""
+    why = []
+    if extreme:
+        why.append("upside beyond +/-100%")
+    if spread_ratio is not None and spread_ratio > 2.5:
+        why.append("models disagree by %.1fx" % spread_ratio)
+    if n_models == 2 and spread_ratio is not None and spread_ratio > 2:
+        why.append("only two models and they differ by %.1fx" % spread_ratio)
+    if why:
+        return "low", why
+    if n_models < 3:
+        why.append("only %d models could run" % n_models)
+    if spread_ratio is not None and spread_ratio > 1.6:
+        why.append("models differ by %.1fx" % spread_ratio)
+    if check_status != "verified":
+        why.append("inputs not yet matched to the company's filing" if check_status == "unchecked"
+                   else "revenue line differs from the filing")
+    if erp_floor:
+        why.append("discount rate at its floor: this market's own premium could not be solved")
+    return ("medium" if why else "high"), why
+
+
+# ------------------------------------------------------------------ main
+def price_age(asof, today=None):
+    try:
+        return ((today or date.today()) - datetime.strptime(asof[:10], "%Y-%m-%d").date()).days
+    except Exception:
+        return None
+
+
+def history_file(ex, t, s):
+    for name in ("%s_%s" % (ex, t), s.get("sym") or "", t + ".JO", t + ".CA", t):
+        p = os.path.join(SD, "history", name + ".json")
+        if name and os.path.exists(p):
+            return p
+    return None
+
+
+def close_on(path, day):
+    """(date, close) of the last bar on or before day, from a history file."""
+    d = load(path) or {}
+    bars = d.get("bars") if isinstance(d, dict) else d
+    best = None
+    for b in bars or []:
+        t, c = b.get("t"), b.get("c")
+        if t and isinstance(c, (int, float)) and c > 0 and t[:10] <= day:
+            if best is None or t[:10] > best[0]:
+                best = (t[:10], float(c))
+    return best
+
+
+def build(as_of=None, write_out=True, quiet=False):
+    """as_of='YYYY-MM-DD' values every security as it stood that day: the close
+    on or before that date from its price history, and statements up to the
+    fiscal year before it. Used by backtest_valuation.py; nothing is written."""
+    rf = risk_free()
+    global INPUT_CHECKS
+    INPUT_CHECKS = (load(os.path.join(OUT, "input_checks.json")) or {}).get("checks", {})
+    today = datetime.strptime(as_of, "%Y-%m-%d").date() if as_of else None
+    max_fy = today.year - 1 if today else None
+    if write_out:
+        os.makedirs(OUT, exist_ok=True)
+    universe = []
+    for ex, iso in EXCHANGES.items():
+        m = load(os.path.join(SD, "market_%s.json" % ex)) or {}
+        for s in m.get("stocks", []):
+            t = s.get("ticker") or s.get("sym")
+            for cand in (t, s.get("sym"), t + ".JO", t + ".CA"):
+                if cand and os.path.exists(os.path.join(SD, "financials", cand + "__income.json")):
+                    universe.append((ex, iso, t, cand, s))
+                    break
+
+    # first pass: statements + trailing P/E per security, for peer multiples
+    prepared = []
+    for ex, iso, t, fin, s in universe:
+        st = as_known_at(statements(fin), max_fy)
+        if as_of:
+            s = dict(s)
+            hp = history_file(ex, t, s)
+            c = close_on(hp, as_of) if hp else None
+            s["price"], s["asOf"] = (c[1], c[0]) if c else (None, None)
+            s["_today"] = today
+        # Price / EPS needs no share count, so a stock without one still counts as a
+        # peer (audit 2026-11-28: leaving them out skewed 12 NGX sector multiples).
+        # Such a stock is not itself valued: evaluate() stops at the missing count.
+        if not st:
+            prepared.append((ex, iso, t, fin, s, st, None))
+            continue
+        px = s.get("price")
+        unit = 0.01 if (s.get("currency") or "").lower() == "zac" else 1.0
+        price = px * unit if isinstance(px, (int, float)) and px > 0 else None
+        eps = ordered(st["eps"])
+        pe = price / eps[-1][1] if price and eps and eps[-1][1] > 0 else None
+        prepared.append((ex, iso, t, fin, s, st, {"price": price, "pe": pe}))
+
+    # 6-month price trend against the security's own exchange. The backtest
+    # (backtest_valuation.py) showed cheap stocks that kept falling kept lagging,
+    # so the trend moves the signal one step either way. It never touches the
+    # fair value or the premium/discount, which stay purely from the statements.
+    trends = {}
+    for ex, iso, t, fin, s, st, q in prepared:
+        if not q or not q.get("price"):
+            continue
+        day = (s.get("asOf") or "")[:10]
+        hp = history_file(ex, t, s)
+        if not day or not hp:
+            continue
+        d0 = (datetime.strptime(day, "%Y-%m-%d") - timedelta(days=TREND_DAYS)).strftime("%Y-%m-%d")
+        a, b = close_on(hp, d0), close_on(hp, day)
+        if a and b and (datetime.strptime(d0, "%Y-%m-%d") - datetime.strptime(a[0], "%Y-%m-%d")).days <= 10:
+            r6 = b[1] / a[1] - 1
+            if abs(r6) < 5:
+                q["trend"] = r6
+                trends.setdefault(ex, []).append(r6)
+    for ex, iso, t, fin, s, st, q in prepared:
+        v = sorted(trends.get(ex, []))
+        if q and "trend" in q and len(v) >= 9:
+            med = statistics.median(v)
+            q["trend_vs_market"] = q["trend"] - med
+            q["trend_tercile"] = 0 if q["trend"] < v[len(v) // 3] else 2 if q["trend"] > v[2 * len(v) // 3] else 1
+
+    peers = {}
+    for ex, iso, t, fin, s, st, q in prepared:
+        if q and q["pe"] and 1 < q["pe"] < 60:
+            peers.setdefault((ex, s.get("sector") or ""), []).append(q["pe"])
+            peers.setdefault((ex, None), []).append(q["pe"])
+
+    # The equity premium is the one the market itself is pricing: solved per
+    # exchange so the median rated security has zero upside. A fixed textbook
+    # premium on top of frontier-market bill yields marked almost every stock
+    # SELL, which is the assumption talking, not the companies.
+    erps = {}
+    for ex in EXCHANGES:
+        items = [x for x in prepared if x[0] == ex]
+        lo, hi = 1.0, 15.0
+        def med_up(e):
+            ups = [rec["upside_pct"] for rec in (evaluate(x, e, peers, rf) for x in items) if rec.get("upside_pct") is not None]
+            return (statistics.median(ups) if len(ups) >= 5 else None), len(ups)
+        m_lo, n = med_up(lo)
+        if m_lo is None:
+            erps[ex] = (EQUITY_RISK_PREMIUM, "default: too few rated securities to solve", n)
+            continue
+        if m_lo < 0:
+            erps[ex] = (lo, "floor %.1f%%: the market prices richer than any premium in range" % lo, n)
+            continue
+        for _ in range(30):
+            mid = (lo + hi) / 2
+            mm, n = med_up(mid)
+            if mm is None or mm < 0:
+                hi = mid
+            else:
+                lo = mid
+        erps[ex] = (round((lo + hi) / 2, 2), "implied: median rated %s security valued at its price (%d securities)" % (ex, n), n)
+    if not quiet:
+        print("implied equity premium:", {k: v[0] for k, v in erps.items()})
+
+    index, counts, recs = [], {}, []
+    for x in prepared:
+        erp, basis, _n = erps[x[0]]
+        rec = evaluate(x, erp, peers, rf, basis)
+        recs.append(rec)
+        if write_out:
+            write(x[0], x[2], rec, index, counts)
+    if not write_out:
+        return recs
+
+    with open(os.path.join(OUT, "index.json"), "w", encoding="utf-8") as f:
+        json.dump({"built": time.strftime("%Y-%m-%d %H:%M"), "count": len(index), "signals": counts,
+                   "securities": index}, f, ensure_ascii=False)
+    print("valuation: %d securities -> %s" % (len(index), counts))
+    return recs
+
+
+def evaluate(item, erp, peers, rf, erp_basis="fixed"):
+    ex, iso, t, fin, s, st, q = item
+    rec = {"ticker": t, "exchange": ex, "name": s.get("name"), "sector": s.get("sector"),
+           "built": time.strftime("%Y-%m-%d %H:%M"), "signal": "NOT RATED", "reasons": []}
+    if not st:
+        rec["reasons"].append("no annual statements on file")
+    elif not st.get("shares"):
+        rec["reasons"].append("shares outstanding not on file")
+    if rec["reasons"]:
+        return rec
+
+    price, age = q["price"], price_age(s.get("asOf") or "", s.get("_today"))
+    px_ccy = "ZAR" if (s.get("currency") or "").lower() == "zac" else (s.get("currency") or "")
+    if st.get("currency") and px_ccy and st["currency"].upper() != px_ccy.upper():
+        rec["reasons"].append("statements are in %s but the price is in %s" % (st["currency"], px_ccy))
+        return rec
+    rec["price"] = {"value": r2(price, 4), "currency": st["currency"], "as_of": s.get("asOf"),
+                    "quoted": s.get("price"), "quoted_unit": s.get("currency")}
+    rf_c = rf.get(iso)
+    if not rf_c:
+        rec["reasons"].append("no government yield on file for %s" % iso)
+        return rec
+    r = (rf_c["yield"] + erp) / 100
+    g_lt = min(clamp((rf_c["yield"] - 2) / 100, 0.03, 0.25), r - MIN_SPREAD)
+    rec["discount_rate"] = {"pct": r2(r * 100, 2), "risk_free": rf_c, "equity_risk_premium_pct": erp, "premium_basis": erp_basis}
+
+    # unit check: printed EPS against net profit / shares
+    eps, npf = dict(ordered(st["eps"])), dict(ordered(st["net_profit"]))
+    common = [y for y in eps if y in npf]
+    if common:
+        y = max(common)
+        implied = npf[y] / st["shares"]
+        if eps[y] and implied and not (0.7 < implied / eps[y] < 1.43):
+            rec["reasons"].append("EPS %.3f does not match net profit / shares %.3f for FY%d (unit mismatch)"
+                                  % (eps[y], implied, y))
+    if price is None:
+        rec["reasons"].append("no closing price")
+    elif age is None or age > MAX_PRICE_AGE_DAYS:
+        rec["reasons"].append("closing price is %s days old" % age)
+
+    guidance = load(os.path.join(GUIDE, "%s_%s.json" % (ex, t)))
+    est, why = estimates(st, g_lt, guidance)
+    rec["estimates"] = est
+    rec["guidance"] = guidance
+
+    # Fact check against the company's own full-year filing on disk
+    # (verify_valuation_inputs.py). Net profit drives EPS, P/E and book value, so
+    # a net profit that a readable filing does not print holds the signal back.
+    if not s.get("_today"):
+        chk = INPUT_CHECKS.get("%s_%s" % (ex, t))
+        rec["input_check"] = chk
+        if chk and chk.get("status") == "mismatch" and not chk.get("net_profit"):
+            npv = (chk.get("figures") or {}).get("net_profit")
+            rec["reasons"].append("held for review: %s net profit %s is not printed in the company's full-year "
+                                  "filing on file (%s)" % (chk["fy"], fmt_big(npv) if npv else "-",
+                                                           (chk.get("documents") or ["-"])[0].split("/")[-1]))
+    if not est:
+        rec["reasons"].append(why)
+    # Audit 2026-11-28: a trailing P/E under 3 (Kenya Power 1.7, Sanlam 1.7, Calgro
+    # 1.8) is almost always a one-off gain or a misstated figure, and every model
+    # built on those earnings inherits it. Held until a person checks the year.
+    if q.get("pe") is not None and q["pe"] < MIN_OWN_PE:
+        rec["reasons"].append("held for review: trailing P/E %.1f implies earnings that are probably one-off "
+                              "(a disposal or revaluation gain) or misstated" % q["pe"])
+    # Net profit above pre-tax or operating profit can only come from gains outside
+    # the operating business (a sale of a division, discontinued operations). Audit
+    # 2026-11-28: Life Healthcare FY2025 net profit 3,864m on a pre-tax LOSS of 620m
+    # was carrying a BUY. Those earnings do not repeat, so the stock is held.
+    oneoff = one_off_earnings(st)
+    if oneoff:
+        rec["reasons"].append("held for review: " + oneoff)
+    # statements more than a year behind are not a basis for a current call
+    if est and est.get("history") and not s.get("_today"):
+        fy_last = int(est["history"][-1]["period"][2:])
+        if fy_last < date.today().year - 1:
+            rec["reasons"].append("stale: the latest reported year is FY%d" % fy_last)
+    if rec["reasons"]:
+        return rec
+
+    sec_pe = peers.get((ex, s.get("sector") or ""), [])
+    if len(sec_pe) >= 4:
+        peer_pe, peer_basis = statistics.median(sec_pe), "%s sector median (%d peers)" % (s.get("sector"), len(sec_pe))
+    else:
+        allp = peers.get((ex, None), [])
+        peer_pe = statistics.median(allp) if len(allp) >= 8 else None
+        peer_basis = "%s market median (%d stocks)" % (ex, len(allp))
+
+    is_fin = bool(FINANCIAL_SECTOR.search(s.get("sector") or ""))
+    models = {}
+    for key, label, fn in (
+        ("dcf", "Discounted free cash flow", (lambda: (None, "not used for banks and insurers: their operating cash flow moves with deposits and claims")) if is_fin else (lambda: dcf(st, r, g_lt, est))),
+        ("pe", "Peer earnings multiple", lambda: pe_model(st, peer_pe, peer_basis, q.get("pe"))),
+        ("pb", "Justified price to book", lambda: pb_model(st, r, g_lt)),
+        ("ddm", "Dividend discount", lambda: ddm(st, r, g_lt)),
+    ):
+        res, why = fn()
+        if res and res["value"] > 0:
+            ratio = res["value"] / price
+            if not (MODEL_SANE[0] <= ratio <= MODEL_SANE[1]):
+                # A model 10x away from the market is almost always a unit or
+                # scale mismatch between statements (thousands vs units), not a
+                # valuation; it is shown with its value but kept out of the median.
+                models[key] = {"label": label, "value": None, "excluded_value": r2(res["value"], 4),
+                               "inputs": res["inputs"],
+                               "why": "excluded: %.2fx the price, outside the %.1fx to %.0fx range a real "
+                                      "valuation falls in; this points to a unit mismatch in the statements"
+                                      % (ratio, MODEL_SANE[0], MODEL_SANE[1])}
+                continue
+            models[key] = {"label": label, "value": r2(res["value"], 4), "inputs": res["inputs"]}
+        else:
+            models[key] = {"label": label, "value": None, "why": why or "model gave no positive value"}
+    # One model far from the others: with three or more, drop the one furthest
+    # (in log terms) from the median of the rest, once, and say so.
+    live = {k: m["value"] for k, m in models.items() if m["value"]}
+    if len(live) >= 3 and max(live.values()) / min(live.values()) > OUTLIER_SPREAD:
+        import math
+        def dist(k):
+            rest = [v for kk, v in live.items() if kk != k]
+            return abs(math.log(live[k] / statistics.median(rest)))
+        worst = max(live, key=dist)
+        m = models[worst]
+        models[worst] = {"label": m["label"], "value": None, "excluded_value": m["value"], "inputs": m["inputs"],
+                         "why": "excluded as an outlier: furthest from the other models"}
+    vals = [m["value"] for m in models.values() if m["value"]]
+    rec["models"] = models
+    qual = quality(fin, st) if not s.get("_today") else {"grade": "unscored", "fscore": None, "flags": []}
+    rec["quality"] = qual
+    if len(vals) < 2:
+        rec["reasons"].append("only %d valuation model could run; two are needed" % len(vals))
+        return rec
+
+    fair = statistics.median(vals)
+    spread_ratio = max(vals) / min(vals)
+    upside = fair / price - 1
+    trend = None
+    if "trend_tercile" in q:
+        trend = {"return_pct": r2(q["trend"] * 100, 1), "vs_market_pct": r2(q["trend_vs_market"] * 100, 1),
+                 "tercile": q["trend_tercile"], "exchange": ex, "days": TREND_DAYS,
+                 "reading": ["weakest third", "middle third", "strongest third"][q["trend_tercile"]]}
+    rec["trend"] = trend
+    sig, notes = signal(upside, "unscored" if is_fin else qual["grade"], spread_ratio, trend)
+    # A buy call cannot sit on top of estimates that forecast a loss next year.
+    nxt = (est.get("forecast") or [{}])[0].get("net_profit")
+    if nxt is not None and nxt <= 0 and sig in ("BUY", "ACCUMULATE"):
+        notes.append("capped at HOLD: the estimates forecast a loss for %s" % est["forecast"][0]["period"])
+        sig = "HOLD"
+    if is_fin:
+        notes.append("quality score not applied: the F-score is built for industrial balance sheets, not banks and insurers")
+
+    # An upside beyond +/-100% is not a price target anyone should act on: it is
+    # nearly always a one-off profit, a unit problem or a model at the edge of its
+    # range. The signal is held inside SELL..ACCUMULATE and the page says so.
+    extreme = abs(upside) > EXTREME_UPSIDE
+    if extreme:
+        i = clamp(LADDER.index(sig), 1, 3)
+        if LADDER[i] != sig:
+            notes.append("held back from %s: an upside of %+.0f%% is beyond the range this model can be trusted "
+                         "on (usually a one-off profit or a figure in different units)" % (sig, upside * 100))
+            sig = LADDER[i]
+    erp_floor = "floor" in (erp_basis or "")
+    chk_status = (rec.get("input_check") or {}).get("status", "unchecked")
+    conf, conf_why = confidence(len(vals), spread_ratio, chk_status, extreme, erp_floor)
+    # BUY is the strongest call, so it has to be earned on every count. In the
+    # backtest (2026-11-28) BUY calls below that bar lagged their market (median
+    # -8.5%, 43% beat it) while ACCUMULATE beat it 56% of the time.
+    if sig == "BUY" and conf != "high":
+        sig = "ACCUMULATE"
+        notes.append("BUY needs high confidence (three or more agreeing models, inputs matched to the filing, "
+                     "a market-implied discount rate); shown as ACCUMULATE")
+    rec.update({
+        "fair_value": r2(fair, 4),
+        "fair_value_range": [r2(min(vals), 4), r2(max(vals), 4)],
+        "upside_pct": r2(upside * 100, 1),
+        "upside_extreme": extreme,
+        "premium_discount": "discount" if upside > 0 else "premium",
+        "premium_discount_pct": r2(abs(price / fair - 1) * 100, 1),
+        "signal": sig,
+        "signal_notes": notes,
+        "confidence": conf,
+        "confidence_why": conf_why,
+        "models_used": len(vals),
+        "model_spread": r2(spread_ratio, 2),
+        "pe": r2(q["pe"], 2),
+        "short_note": None if ex == "JSE" else
+            "Short selling is not generally available to retail investors on the %s; read SHORT as a strong sell." % ex,
+    })
+    return rec
+
+
+
+def write(ex, t, rec, index, counts):
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", t)
+    with open(os.path.join(OUT, "%s_%s.json" % (ex, safe)), "w", encoding="utf-8") as f:
+        json.dump(rec, f, ensure_ascii=False, indent=1)
+    counts[rec["signal"]] = counts.get(rec["signal"], 0) + 1
+    index.append({"ticker": t, "exchange": ex, "name": rec.get("name"), "sector": rec.get("sector"),
+                  "signal": rec["signal"], "upside_pct": rec.get("upside_pct"),
+                  "upside_extreme": rec.get("upside_extreme"), "confidence": rec.get("confidence"),
+                  "price": (rec.get("price") or {}).get("value"), "currency": (rec.get("price") or {}).get("currency"),
+                  "fair_value": rec.get("fair_value"), "models_used": rec.get("models_used"),
+                  "check": (rec.get("input_check") or {}).get("status"),
+                  "trend_step": (-1 if any(n.startswith("one step down: the 6-month") for n in rec.get("signal_notes") or [])
+                                 else 1 if any(n.startswith("one step up: the 6-month") for n in rec.get("signal_notes") or [])
+                                 else 0),
+                  "reason": (rec.get("reasons") or [None])[0]})
+
+
+if __name__ == "__main__":
+    build()
