@@ -10,7 +10,7 @@
   holdings (localStorage mx_paper_v1, read only).
 -->
 <html lang="en">
-<head><script>(function(){var V='20261201210809';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261201210809';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261201214744';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261201214744';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -190,8 +190,35 @@
        browser tab. Text comes from /api/read, which strips the publisher's page. -->
   <div id="art" style="display:none"></div>
 </div>
-<script src="_fresh.js?v=20261201210809"></script>
+<script src="_fresh.js?v=20261201214744"></script>
 <script>
+  // WHICH BACKEND, resolved in ONE place.
+  //
+  // This used to be an IIFE assigned to `var API` two braces deep. openArticle
+  // is declared one brace deep in a different scope and could not see that
+  // binding, so clicking a headline threw "API is not defined" BEFORE any
+  // fetch was made. The panel had already written "Reading the story" into the
+  // body, the throw was uncaught, and nothing ever replaced it: the story sat
+  // on that line for ever and the twenty second timeout never ran, because no
+  // request had been started for it to cut.
+  //
+  // Declaring it at the top level of the script fixes the scope for every
+  // caller and keeps the host allowlist in a single copy, so the two cannot
+  // drift apart: a crafted ?api= can still only aim these reads at this
+  // origin, the terminal's own Render service, or localhost.
+  function mxApiBase(){
+    try {
+      var v = new URLSearchParams(location.search).get("api");
+      if (v){
+        var u = new URL(v, location.href);
+        if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+        if (u.origin === location.origin || u.hostname === "mutxri-terminal.onrender.com" ||
+            u.hostname === "localhost" || u.hostname === "127.0.0.1") return u.origin;
+        return "";
+      }
+    } catch(e){}
+    return "https://mutxri-terminal.onrender.com";
+  }
 (function(){
   "use strict";
   var CUR = "NSE";
@@ -966,19 +993,7 @@
   // Which backend: a ?api= handed in by the shell, checked against the known
   // hosts so a crafted link cannot aim these reads elsewhere; otherwise the
   // terminal's own Render service, the same default the shell uses.
-  var API = (function(){
-    try {
-      var v = new URLSearchParams(location.search).get("api");
-      if (v){
-        var u = new URL(v, location.href);
-        if (u.protocol !== "https:" && u.protocol !== "http:") return "";
-        if (u.origin === location.origin || u.hostname === "mutxri-terminal.onrender.com" ||
-            u.hostname === "localhost" || u.hostname === "127.0.0.1") return u.origin;
-        return "";
-      }
-    } catch(e){}
-    return "https://mutxri-terminal.onrender.com";
-  })();
+  var API = mxApiBase();
   var LIVE = { state: "off", since: 0, updated: 0, timer: null, first: true };
   var LIVE_MS = 60000;
   var SEEN = {};    // url and headline keys of every row already in the table
@@ -1448,7 +1463,7 @@
       '<div id="aBody"><p class="lead">Reading the story…</p></div>';
     document.getElementById('aBack').onclick = closeArticle;
 
-    var base = API || '';
+    var base = mxApiBase();
     if(!base){
       document.getElementById('aBody').innerHTML =
         '<div class="anote">The terminal backend is not reachable from this session, so the ' +
