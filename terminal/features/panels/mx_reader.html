@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<!--
+  MUTXRI TERMINAL - READER panel.
+  The story behind a headline, set inside the terminal instead of thrown out to a browser
+  tab. Publishers refuse framing (X-Frame-Options, CSP frame-ancestors), so the page
+  cannot be embedded: the text comes from the terminal's own /api/read, which fetches the
+  article and strips the furniture. When that endpoint cannot be reached the panel says
+  so and offers the original, rather than showing a blank frame and pretending.
+
+  Params: ?u=<encoded url>&t=<headline>&p=<publisher>&d=<date>
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MUTXRI TERMINAL - READER</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="canonical" href="https://mutxriterminal.com/">
+<style>
+  html{color-scheme:dark;scrollbar-width:thin;}
+  ::-webkit-scrollbar{width:8px;height:8px;}
+  ::-webkit-scrollbar-thumb{background:#2a2a2a;}
+  :root{
+    --bg:#121212;--bg2:#0a0a0a;--line:#1a1a1a;--line2:#262626;
+    --tx:#ececec;--tx2:#a8a8a8;--tx3:#6d6d6d;--acc:#33e29a;
+    --mono:'Oxygen Mono',ui-monospace,monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--mono);font-size:12px;}
+  .rd{padding:12px 16px 28px;max-width:74ch;}
+  .src{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;color:var(--tx3);
+       font-size:9.5px;letter-spacing:.10em;text-transform:uppercase;margin-bottom:8px;}
+  .src .p{color:var(--acc);}
+  h1{font-size:15px;line-height:1.42;font-weight:400;margin:0 0 10px 0;letter-spacing:.01em;}
+  .meta{color:var(--tx3);font-size:9.5px;margin:0 0 14px 0;}
+  p.body{font-size:12px;line-height:1.72;color:#dcdcdc;margin:0 0 12px 0;}
+  p.body:first-of-type{color:#f2f2f2;}
+  .note{color:var(--tx3);font-size:10px;line-height:1.6;border-left:2px solid var(--line2);
+        padding:6px 0 6px 10px;margin:12px 0;}
+  .note b{color:#e0b341;font-weight:400;}
+  a{color:var(--acc);text-decoration:none;}
+  a:hover{text-decoration:underline;}
+  .foot{margin-top:18px;padding-top:10px;border-top:1px solid var(--line);
+        color:var(--tx3);font-size:9.5px;display:flex;gap:12px;flex-wrap:wrap;}
+  iframe{width:100%;height:70vh;border:1px solid var(--line2);background:#000;}
+</style>
+</head>
+<body>
+<div class="rd" id="rd">
+  <div class="src" id="src"><span>reading</span></div>
+  <h1 id="title">Loading the story</h1>
+  <div id="body"></div>
+  <div class="foot" id="foot"></div>
+</div>
+<script>
+(function(){
+  'use strict';
+  var $ = function(id){ return document.getElementById(id); };
+  var Q = new URLSearchParams(location.search);
+  var U = Q.get('u') || '';
+  var T = Q.get('t') || '';
+  var P = Q.get('p') || '';
+  var D = Q.get('d') || '';
+  // the shell hands the story over in memory as well as in the address: a panel window
+  // is opened by id, and the article it should show is whatever the reader just clicked
+  if(!U){
+    try{
+      var pend = window.parent && window.parent.__mtReader;
+      if(pend && pend.u){ U = pend.u; T = T || pend.t || ''; P = P || pend.p || ''; D = D || pend.d || ''; }
+    }catch(e){}
+  }
+
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){
+      return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c];
+    });
+  }
+  function host(u){
+    try { return new URL(u).hostname.replace(/^www\./, ''); } catch(e) { return ''; }
+  }
+
+  $('title').textContent = T || host(U) || 'Reader';
+  $('src').innerHTML = (P ? '<span class="p">' + esc(P) + '</span>' : '<span class="p">' + esc(host(U)) + '</span>') +
+    (D ? '<span>' + esc(D) + '</span>' : '') +
+    '<a href="' + esc(U) + '" target="_blank" rel="nofollow noopener">original</a>';
+
+  // the terminal's own backend, as the shell hands it to a frame
+  var base = '';
+  try {
+    var p = window.parent;
+    if (p && p !== window && p.MX_API) {
+      base = (p.MX_API.frameBase ? p.MX_API.frameBase() : '') || p.MX_API.base || '';
+    }
+  } catch(e) {}
+
+  if(!U){
+    $('body').innerHTML = '<div class="note">No address was handed to the reader.</div>';
+    return;
+  }
+
+  function paragraphs(list){
+    var out = '';
+    list.forEach(function(x){ out += '<p class="body">' + esc(x) + '</p>'; });
+    return out;
+  }
+
+  function fallback(reason){
+    // The endpoint did not answer, so the text cannot be set here. Show the story in a
+    // frame where the publisher allows it, and say plainly what happened where it does not.
+    $('body').innerHTML =
+      '<div class="note">The terminal could not fetch this article: <b>' + esc(reason) + '</b>. ' +
+      'The publisher may block automated reads. The original is linked above.</div>' +
+      '<iframe src="' + esc(U) + '" referrerpolicy="no-referrer" loading="lazy"></iframe>';
+    $('foot').innerHTML = '<span>' + esc(host(U)) + '</span><span>shown in a frame where the publisher permits it</span>';
+  }
+
+  if(!base){
+    fallback('the terminal backend is not reachable from this session');
+    return;
+  }
+
+  var started = Date.now();
+  fetch(base + '/api/read?u=' + encodeURIComponent(U), {cache:'no-store'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(d && d.error && !(d.paras || []).length){
+        fallback(d.error);
+        return;
+      }
+      var list = (d && d.paras) || [];
+      if(!list.length){
+        fallback('the page returned no readable text');
+        return;
+      }
+      if(d.title && !T){ $('title').textContent = d.title; }
+      $('body').innerHTML = paragraphs(list);
+      $('foot').innerHTML = '<span>' + list.length + ' paragraphs, ' + (d.chars || 0).toLocaleString() +
+        ' characters</span><span>fetched in ' + ((Date.now() - started) / 1000).toFixed(1) + 's</span>' +
+        '<span>as published by ' + esc(host(U)) + '</span>';
+    })
+    .catch(function(e){ fallback('request failed'); });
+})();
+</script>
+</body>
+</html>
