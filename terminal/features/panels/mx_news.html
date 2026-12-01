@@ -10,7 +10,7 @@
   holdings (localStorage mx_paper_v1, read only).
 -->
 <html lang="en">
-<head><script>(function(){var V='20261201214815';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261201214815';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261201221417';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261201221417';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -190,7 +190,7 @@
        browser tab. Text comes from /api/read, which strips the publisher's page. -->
   <div id="art" style="display:none"></div>
 </div>
-<script src="_fresh.js?v=20261201214815"></script>
+<script src="_fresh.js?v=20261201221417"></script>
 <script>
   // WHICH BACKEND, resolved in ONE place.
   //
@@ -1463,6 +1463,31 @@
       '<div id="aBody"><p class="lead">Reading the story…</p></div>';
     document.getElementById('aBack').onclick = closeArticle;
 
+    // A GOOGLE NEWS LINK CANNOT BE READ, AND SAYING SO AT ONCE IS THE HONEST ANSWER.
+    //
+    // Google News /rss/articles/ links carry an encoded id that only Google's own
+    // page resolves, in the browser, after it loads. Fetched from a server the page
+    // comes back as a JavaScript shell with the publisher's address nowhere in it:
+    // 610,000 characters and the only host mentioned is angular.dev. The RSS feed
+    // these came from gives the publisher's HOME page, never the article. So there
+    // is no address to fetch, and no amount of retrying invents one.
+    //
+    // This used to spend twenty seconds on a request that could not succeed and
+    // then blame the fetch. It now says what the link is and sends the reader to
+    // the original, which does resolve in a browser tab because Google resolves it
+    // there. That is 2,534 of the 7,219 headlines on file.
+    var host = '';
+    try { host = new URL(url).hostname.replace(/^www\./, ''); } catch(e) { host = ''; }
+    if(host === 'news.google.com'){
+      document.getElementById('aBody').innerHTML =
+        '<div class="anote">This headline came through Google News, which hands out a ' +
+        'link only its own page can resolve, in a browser. There is no article address ' +
+        'behind it to fetch, so the terminal cannot set the text here. ' +
+        '<a href="' + artEsc(url) + '" target="_blank" rel="nofollow noopener">Open the ' +
+        'original</a>' + (pub ? ', published by ' + artEsc(pub) : '') + '.</div>';
+      return;
+    }
+
     var base = mxApiBase();
     if(!base){
       document.getElementById('aBody').innerHTML =
@@ -1511,9 +1536,15 @@
         if(ART !== url) return;
         var body = document.getElementById('aBody');
         if(!body) return;
-        body.innerHTML = '<div class="anote">The terminal could not fetch this story: <b>' +
-          artEsc((e && e.message) ? e.message : 'the request failed') +
-          '</b>. The original is linked above.</div>';
+        var msg = (e && e.message) ? e.message : 'the request failed';
+        // a publisher that answers 401 or 403 is refusing the terminal on purpose;
+        // that is its decision to make and the panel reports it as such rather than
+        // implying something broke here
+        var refused = /\b40[13]\b|forbidden/i.test(msg);
+        body.innerHTML = '<div class="anote">' + (refused
+          ? 'This publisher does not allow the terminal to fetch its stories. '
+          : 'The terminal could not fetch this story: <b>' + artEsc(msg) + '</b>. ')
+          + 'The original is linked above.</div>';
       });
   }
 
