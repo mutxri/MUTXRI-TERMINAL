@@ -39,6 +39,91 @@ _cache = {}
 _lock = threading.Lock()
 TTL = {"chart": 45, "quote": 240, "fx": 60, "news": 300}
 
+# ---- /api/read: a headline is read in the terminal, not in a browser tab ----
+# Publishers refuse framing (X-Frame-Options, CSP frame-ancestors), so a news page cannot
+# simply be embedded in a panel. This fetches it server side, keeps the article body and
+# hands back paragraphs the READER panel sets in the terminal's own type.
+_READ_STRIP = re.compile(r"<(script|style|noscript|iframe|form|svg|video|audio)[^>]*>.*?</\1>",
+                         re.S | re.I)
+_READ_BREAK = re.compile(r"</?(p|div|br|li|h[1-6]|tr|section|article|blockquote)[^>]*>", re.I)
+
+
+def _unescape(s):
+    import html as _h
+    return _h.unescape(s or "")
+
+
+def read_article(url, timeout=25):
+    if not re.match(r"^https?://", url or "", re.I):
+        return {"error": "not a web address"}
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA, "Accept": "text/html,application/xhtml+xml,*/*",
+        "Accept-Language": "en-US,en;q=0.9"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read(3_000_000)
+        charset = "utf-8"
+        m = re.search(r"charset=([\w-]+)", r.headers.get("Content-Type") or "", re.I)
+        if m:
+            charset = m.group(1)
+    page = raw.decode(charset, "replace")
+    title = ""
+    m = re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I)
+    if m:
+        title = _unescape(m.group(1)).strip()
+    body = page
+    for pat in (r"<article[^>]*>(.*?)</article>", r"<main[^>]*>(.*?)</main>"):
+        m = re.search(pat, body, re.S | re.I)
+        if m and len(m.group(1)) > 600:
+            body = m.group(1)
+            break
+    # the standfirst: publishers put the whole story's gist here even when the body is
+    # assembled by script, so it is worth carrying on its own
+    lead = ""
+    for pat in (r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']+)',
+                r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)'):
+        m = re.search(pat, page, re.I)
+        if m:
+            lead = _unescape(m.group(1)).strip()
+            break
+
+    def strip_paras(chunk):
+        chunk = _READ_STRIP.sub(" ", chunk)
+        chunk = _READ_BREAK.sub("\n", chunk)
+        chunk = re.sub(r"<[^>]+>", " ", chunk)
+        chunk = _unescape(chunk)
+        out = [" ".join(x.split()) for x in chunk.split("\n")]
+        return [x for x in out if len(x) >= 40]
+
+    paras = strip_paras(body)
+    # A body assembled by script leaves nothing in <p>: when the article element gives
+    # almost nothing, read the whole page instead of handing back one line and calling
+    # it the story.
+    if sum(len(x) for x in paras) < 400:
+        wide = strip_paras(page)
+        if sum(len(x) for x in wide) > sum(len(x) for x in paras):
+            paras = wide
+    # the page furniture a reader does not want set as if it were the story
+    chrome = re.compile(r"subscribe|sign in|log in|renew|cookie|advertisement|all rights reserved|"
+                        r"newsletter|download the app|follow us|share this|read more|related", re.I)
+    seen = set()
+    clean = []
+    for x in paras:
+        if len(x) > 4000:
+            continue
+        if chrome.search(x[:90]):
+            continue
+        k = x[:80].lower()
+        if k in seen or (title and k == title[:80].lower()):
+            continue
+        seen.add(k)
+        clean.append(x)
+    paras = clean
+    if lead and (not paras or lead[:60] not in paras[0]):
+        paras = [lead] + paras
+    return {"url": url, "title": title, "paras": paras[:120],
+            "chars": sum(len(x) for x in paras), "lead": lead}
+
+
 def cache_get(key):
     with _lock:
         e = _cache.get(key)
@@ -1312,6 +1397,18 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 self.json(live_news.live(q.get("ex", [""])[0], q.get("since", ["0"])[0],
                                          q.get("limit", ["250"])[0]))
+        elif path.path == "/api/read":
+            # the article behind a headline, stripped to readable paragraphs so the
+            # READER panel can set it inside the terminal
+            q = urllib.parse.parse_qs(path.query)
+            u = q.get("u", [""])[0]
+            if not u:
+                self.json({"error": "no address given"})
+            else:
+                try:
+                    self.json(read_article(u))
+                except Exception as e:
+                    self.json({"url": u, "error": str(e)[:200]})
         elif path.path == "/api/screener":
             q = urllib.parse.parse_qs(path.query)
             params = {k: v[0] if len(v) == 1 else v for k, v in q.items()}
