@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261202034119';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261202034119';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261202053347';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261202053347';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -2414,7 +2414,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261202034119"></script>
+<script src="tickerfix.js?v=20261202053347"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -4408,6 +4408,13 @@ window.MTZ = (function(){
                   let moved = false;
                   Object.keys(dp).forEach(function(k){
                     const want = dp[k], got = o[k] || {};
+                    // THE HOUSE PLAN IS FOR A DESK NOBODY HAS ARRANGED. Once the reader has
+                    // squared or stretched one of the quote tiles, this pair is no longer the
+                    // default arrangement, and forcing the default back is what made every
+                    // size change snap straight back (measured: asked for a 420x420 square,
+                    // read back 244x165). The mark travels in the record, so it survives a
+                    // reload; a RESET clears it with the rest of the arrangement.
+                    if(got.userGeom) return;
                     if(got.x === want.x && got.y === want.y && got.w === want.w && got.h === want.h) return;
                     o[k] = Object.assign({}, got, {x: want.x, y: want.y, w: want.w, h: want.h,
                                                    open: (got.open === undefined ? true : got.open)});
@@ -4754,6 +4761,9 @@ window.MTPanelWins = (function(){
       // The security a window was pinned to is part of the arrangement. Without
       // it a desk of five FOCUS windows comes back as five of the same company.
       if(w.pin) out[id].pin = String(w.pin);
+      // A box the reader sized or squared is theirs, and the record has to say so or
+      // the house plan below will put it back to the default tiles on the next change.
+      if(w.userGeom) out[id].userGeom = 1;
     });
     return out;
   }
@@ -4806,6 +4816,7 @@ window.MTPanelWins = (function(){
         // change and made the record churn on every visit.
         w.x = Number(s.x); w.y = Number(s.y); w.w = Number(s.w); w.h = Number(s.h);
         w.z = Number(s.z); w.geom = true;
+        if(s.userGeom) w.userGeom = true; else delete w.userGeom;
         if(s.open === true) live = true;
       }
       w.open = live;
@@ -5102,12 +5113,48 @@ window.MTPanelWins = (function(){
       w.x = 0; w.y = 0;
       w.w = Math.max(MIN_W, b.width);
       w.h = Math.max(MIN_H, b.height);
+      w.userGeom = true;
       // a filled window is the reader's own size, so the content pass must not
       // touch it, and it keeps its place when the workspace is resized
       try{ userSized[id] = true; }catch(e){}
     }
     w.z = ++zTop;
     w.geom = true;
+    render();
+    refitFrames();
+    save();
+    return true;
+  }
+
+  // SQUARE. A quote card is the one panel a reader may want as a square: ticker, price
+  // and change rotated into the centred column the panel already draws for a box taller
+  // than it is wide. The desk has no such box by default, so this sets one, and pressing
+  // it again puts back the exact rectangle the window had.
+  const squared = {};                    // id -> the rect to come back to
+  function squareWin(id){
+    const w = state[id];
+    if(!w || !w.open) return false;
+    w.userGeom = true;
+    const b = bbox();
+    if(squared[id]){
+      const r = squared[id];
+      w.x = r.x; w.y = r.y; w.w = r.w; w.h = r.h;
+      delete squared[id];
+      try{ userSized[id] = r.userSized; }catch(e){}
+      try{ delete w.tiled; }catch(e){}
+    }else{
+      squared[id] = {x: w.x, y: w.y, w: w.w, h: w.h, userSized: !!userSized[id]};
+      const room = Math.max(MIN_W, Math.min(Math.floor(b.width), Math.floor(b.height)));
+      const side = Math.max(MIN_W, Math.min(Math.max(w.w, w.h), room));
+      w.w = side;
+      w.h = side;
+      // the fit pass must not pull it back to the card's own height, and a size the
+      // reader asked for is theirs until they change it
+      w.tiled = true;
+      try{ userSized[id] = true; }catch(e){}
+      delete fitH[id];
+    }
+    w.z = ++zTop;
     render();
     refitFrames();
     save();
@@ -5559,7 +5606,18 @@ window.MTPanelWins = (function(){
     // heatmap, where there is more to see than fits. It is only the title-line
     // button that goes: FILL is still in this window's own menu, under the dots,
     // so the gesture is not taken away from anyone who wants it.
-    if(baseOf(id) !== 'focus') hd.appendChild(fill);
+    // THE SQUARE CONTROL, and on FOCUS in place of FILL: a quote card as a square is a
+    // shape worth having, whereas the whole desk as one 150px ticker is not.
+    const sqb = document.createElement('button');
+    sqb.type = 'button';
+    sqb.className = 'pw-fill pw-sq';
+    sqb.textContent = '\u25a2';
+    sqb.title = 'Square (press again to restore)';
+    sqb.setAttribute('aria-label', 'Make this window square');
+    sqb.addEventListener('mousedown', function(e){ e.stopPropagation(); });
+    sqb.addEventListener('click', function(e){ e.stopPropagation(); squareWin(id); });
+    if(baseOf(id) === 'focus') hd.appendChild(sqb);
+    else hd.appendChild(fill);
     hd.appendChild(pin);
     hd.appendChild(x);
     hd.addEventListener('mousedown', function(e){ drag(id, e, 'move'); });
@@ -5649,7 +5707,17 @@ window.MTPanelWins = (function(){
     ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se'].forEach(function(d){
       const h = document.createElement('div');
       h.className = 'pwrs pwrs-' + d;
-      h.addEventListener('mousedown', function(e){ userSized[id] = true; drag(id, e, 'resize', d); });
+      h.addEventListener('mousedown', function(e){
+        userSized[id] = true;
+        // A STRETCHED WINDOW KEEPS ITS HEIGHT. The content-fit pass rewrites h for any
+        // window that is not tiled, so a corner drag used to be undone on the next pass
+        // (measured: asked for 420x420, got 244x165 back). Marking it tiled is the same
+        // switch the fill and tile gestures use to say "this box is the reader's".
+        const st0 = state[id];
+        if(st0 && !st0.tiled){ st0.tiled = true; delete fitH[id]; }
+        if(st0) st0.userGeom = true;
+        drag(id, e, 'resize', d);
+      });
       sec.appendChild(h);
     });
     sec.addEventListener('mousedown', function(){ raise(id); }, true);
@@ -5985,6 +6053,7 @@ window.MTPanelWins = (function(){
     // A keyboard move or resize is not a pointer gesture, so nothing in the drag path
     // runs for it. This is the one call that does what a drag's end does: the state
     // model, the panel store and the workspace record all take the new geometry.
+    square: squareWin,
     placeGeometry: function(id, g){
       const w = state[id];
       if(!w) return false;
