@@ -8,7 +8,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261203004616';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261203004616';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261203021258';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261203021258';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Financials</title>
@@ -151,7 +151,7 @@
   </div>
 </div>
 
-<script src="_fresh.js?v=20261203004616"></script>
+<script src="_fresh.js?v=20261203021258"></script>
 <script>
 (function(){
   "use strict";
@@ -785,13 +785,37 @@
       var cap=mc.cap||null;
       var held=function(){ return '<span style="color:var(--tx3)" title="'+esc(mc.why||'')+'">n/a</span>'; };
       var row=function(l,v){ return '<div class="an-row"><span>'+l+'</span><span>'+v+'</span></div>'; };
+      // THE EARNINGS THESE SHARES ARE ENTITLED TO. A group's net profit line
+      // includes the minorities' share of its subsidiaries, but the market cap
+      // above buys only the parent's shares, so cap over net profit prices a
+      // company on earnings its holders never receive. The filing's own EPS is
+      // the attributable figure by definition, so where EPS times the share
+      // count behind the cap lands a little below the net profit row, that is
+      // the numerator. EABL filed FY2026 group profit of 18.23bn and EPS of
+      // 18.99; the EPS route is 15.02bn, the 82% belonging to EABL's own
+      // holders, and this panel printed 11.8x where the price over its own EPS
+      // row is 14.3x. A units error misses by a hundredfold and is left alone.
+      var shCap=Number(mc.sh)||Number(rec&&rec.sharesOutstanding)||0;
+      var earn=ni, earnTitle='';
+      if(ni!=null&&ni>0&&ep!=null&&ep>0&&shCap>0){
+        var attrib=shCap*ep, frac=attrib/ni;
+        if(frac>=0.40&&frac<0.995){
+          earn=attrib;
+          earnTitle='Earnings attributable to the parent: EPS '+ep.toFixed(2)+' x '
+            +shCap.toLocaleString('en-US')+' shares = '+fmtVal(attrib,cur)+', which is '
+            +(frac*100).toFixed(1)+'% of the group net profit on the row above. The '
+            +'remainder belongs to non-controlling interests in subsidiaries and is '
+            +'not earned by these shares.';
+        }
+      }
       var lbl=li<0?'':' &middot; '+esc(per[li]);
       var h='<h4>Multiples at the last close'+lbl+'</h4><div class="an-grid">';
       if(li<0){
         h+=row('Earnings basis','<span style="color:var(--tx3)">full-year figures only: choose Annual</span>');
       } else {
         h+=row('Market cap'+(cap?' &middot; close '+esc(mc.asOf):''), cap?('<span'+(mc.basis?' title="'+esc(mc.basis)+'"':'')+'>'+fmtVal(cap,cur)+'</span>'):held());
-        h+=row('P/E', cap?((ni!=null&&ni!==0)?'<span'+(ni<0?' style="color:var(--down,#f87171)" title="a loss year: the P/E is negative"':'')+'>'+(cap/ni).toFixed(1)+'x</span>':DASH):held());
+        h+=row('P/E', cap?((earn!=null&&earn!==0)?'<span'+(earn<0?' style="color:var(--down,#f87171)" title="a loss year: the P/E is negative"':(earnTitle?' title="'+esc(earnTitle)+'"':''))+'>'+(cap/earn).toFixed(1)+'x</span>':DASH):held());
+        if(earnTitle) h+=row('Earnings basis','<span style="color:var(--tx3)" title="'+esc(earnTitle)+'">attributable to the parent</span>');
         h+=row('P/S', cap?((rv!=null&&rv>0)?(cap/rv).toFixed(1)+'x':DASH):held());
         h+=row('EPS', ep==null?DASH:ep.toFixed(2));
         h+=row('Net margin', mg==null?DASH:mg.toFixed(1)+'%');
