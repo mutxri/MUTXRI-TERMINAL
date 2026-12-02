@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261202061607';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261202061607';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261202181327';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261202181327';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -2414,7 +2414,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261202061607"></script>
+<script src="tickerfix.js?v=20261202181327"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -9016,8 +9016,23 @@ function renderMarketStatic(rec, info, live){
   let divTxt = dash;
   if(Array.isArray(i.dividends) && i.dividends.length){
     const d = i.dividends;
-    const last = d[d.length-1];
+    // THE NEWEST DIVIDEND, NOT THE LAST ELEMENT. This read d[d.length-1], which
+    // is only the newest if the list runs oldest first. It runs NEWEST first, so
+    // the rail was showing each company's OLDEST recorded dividend as though it
+    // were the current one: Carbacid printed 0.70 against a 2.00 paid in 2025,
+    // and EABL printed a 2018 entry. The entry carrying the latest date wins,
+    // which is right whichever way the list is ordered.
+    let last = null, newest = '';
+    d.forEach(function(e){
+      if(typeof e !== 'object' || e === null) return;
+      const ds = Array.isArray(e.dates) ? e.dates : [];
+      let top = e.year ? String(e.year) : '';
+      ds.forEach(function(x){ if(String(x) > top) top = String(x); });
+      if(last === null || top > newest){ last = e; newest = top; }
+    });
+    if(last === null) last = d[0];
     divTxt = (typeof last === 'object' && last !== null) ? (last.year ? 'FY' + last.year : '') + ' ' + (last.amount != null ? last.amount : '') : String(d.length) + ' paid';
+    divTxt = String(divTxt).trim() || dash;
   }
   // The four counterparty categories are NOT printed here as a comma-joined list
   // of codes any more. They are drawn by mkPaintRel into the columns below, out of
