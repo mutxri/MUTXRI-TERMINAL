@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261205183227';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205183227';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205185508';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205185508';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -1248,6 +1248,18 @@ html{scrollbar-width:none;}
   .des-rng button.on{border-color:var(--acc);color:var(--acc);background:var(--mint-dim)}
   .des-chart{padding:2px 12px 8px}
   .des-chart svg{display:block;width:100%;height:132px}
+  /* THE LAST PRICE IS SET IN SCREEN SPACE, NOT INSIDE THE SVG. The sparkline
+     draws on a 1000x132 viewBox with preserveAspectRatio="none" so the line
+     fills whatever width the window gives it, which in the MARKET sheet is
+     about 250px: a horizontal squash to a quarter, at full height. The line
+     survives that because it carries vector-effect="non-scaling-stroke", but a
+     <text> does not, so the price was drawn four times too narrow and far too
+     tall - legible, but visibly mangled, which is what the owner saw. Setting
+     it as HTML over the chart means the glyphs are never scaled at all. */
+  .des-spark{position:relative}
+  .des-px{position:absolute;right:0;transform:translateY(-50%);
+    font-family:var(--mono);font-size:10px;line-height:1;color:#000;
+    padding:2px 5px;border-radius:2px;white-space:nowrap;pointer-events:none}
   .des-chart .msg{font-family:var(--mono);font-size:10px;color:var(--tx3);padding:6px 0}
   /* Two columns of rows, the way the news and the holders are set in the
      reference panel. auto-fit so a narrow window folds to one. */
@@ -2414,7 +2426,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261205183227"></script>
+<script src="tickerfix.js?v=20261205185508"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -8249,7 +8261,8 @@ function desChartSvg(bars, ccy){
   var up = isFinite(first) && last >= first;
   var col = up ? 'var(--acc)' : 'var(--down)';
   var lx = x(n - 1), ly = y(last);
-  return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" ' +
+  return '<div class="des-spark">' +
+    '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" ' +
     'aria-label="Published closes">' +
     '<defs><linearGradient id="desG" x1="0" x2="0" y1="0" y2="1">' +
       '<stop offset="0%" stop-color="' + col + '" stop-opacity=".30"/>' +
@@ -8259,10 +8272,14 @@ function desChartSvg(bars, ccy){
       'vector-effect="non-scaling-stroke" stroke-linejoin="round"/>' +
     '<line x1="0" y1="' + ly.toFixed(1) + '" x2="' + lx.toFixed(1) + '" y2="' + ly.toFixed(1) + '" ' +
       'stroke="' + col + '" stroke-width="1" stroke-dasharray="3 3" opacity=".45" vector-effect="non-scaling-stroke"/>' +
-    '<rect x="' + (lx + 4).toFixed(1) + '" y="' + (ly - 9).toFixed(1) + '" width="48" height="18" rx="2" fill="' + col + '"/>' +
-    '<text x="' + (lx + 28).toFixed(1) + '" y="' + (ly + 4).toFixed(1) + '" text-anchor="middle" ' +
-      'font-family="monospace" font-size="11" fill="#000">' + esc(last.toFixed(2)) + '</text>' +
-    '</svg>';
+    '</svg>' +
+    // The badge, in HTML, pinned to the right edge at the line's own height.
+    // top is a percentage of the viewBox so it tracks the close as the range
+    // changes, and translateY(-50%) centres it on the dashed level rather than
+    // hanging below it.
+    '<span class="des-px" style="top:' + ((ly / H) * 100).toFixed(2) + '%;background:' + col + '">' +
+      esc(last.toFixed(2)) + '</span>' +
+    '</div>';
 }
 function desDrawChart(key, bars, days){
   var host = document.getElementById('desChart');
@@ -8282,9 +8299,11 @@ function desDrawChart(key, bars, days){
   var btns = host.querySelectorAll('.des-rng button');
   for(var i = 0; i < btns.length; i++)
     btns[i].classList.toggle('on', Number(btns[i].dataset.d) === days);
-  var sub = host.querySelector('.des-sec .s');
-  if(sub && use.length)
-    sub.textContent = use[0].t + ' to ' + use[use.length - 1].t + ' \u00b7 ' + use.length + ' published sessions';
+  // The PRICE header used to carry "2008-06-09 to 2026-12-04 - 4624 published
+  // sessions" beside its title. Removed on the owner's instruction, 2026-12-05:
+  // the chart under it already shows the span it is drawing, the range buttons
+  // beside it already say which window is selected, and a session count is a
+  // fact about the archive rather than about the security.
 }
 function desFillChart(rec){
   var host = document.getElementById('desChart');
@@ -8294,7 +8313,7 @@ function desFillChart(rec){
                   (typeof currentEx !== 'undefined' ? currentEx : '') || '').toUpperCase();
   if(!sym || !ex) return;
   host.dataset.sym = sym;
-  host.innerHTML = '<div class="des-sec"><span class="t">PRICE</span><span class="s">reading the session archive...</span>' +
+  host.innerHTML = '<div class="des-sec"><span class="t">PRICE</span>' +
     '<span class="des-rng">' + DES_RANGES.map(function(r){
       return '<button type="button" data-d="' + r[1] + '">' + r[0] + '</button>'; }).join('') +
     '</span></div><div class="des-chart"></div>';
@@ -8305,8 +8324,6 @@ function desFillChart(rec){
     if(!bars.length){
       var b0 = cur.querySelector('.des-chart');
       if(b0) b0.innerHTML = '<div class="msg">No session archive on file for ' + esc(sym) + '.</div>';
-      var s0 = cur.querySelector('.des-sec .s');
-      if(s0) s0.textContent = '';
       return;
     }
     cur.__bars = bars;
