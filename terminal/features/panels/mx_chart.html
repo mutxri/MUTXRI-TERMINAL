@@ -1,0 +1,1787 @@
+<!DOCTYPE html>
+<!--
+  MUTXRI TERMINAL - CHART panel: the candlestick chart for ONE security, on its
+  own, with its own commands.
+
+  The chart renderer is the terminal's own: the same Lightweight Charts build the
+  heatmap draws with, the same ../../static_data/history/<KEY>.json bars, and the
+  same shared tools module ../../static_data/mx_chart_tools.js. Nothing here is a
+  second implementation of anything: the drawing tools and every indicator are
+  MXChartTools' own, and this panel only supplies the axis, the bars, the menus
+  and the command surface.
+
+  MXChartTools surface this panel calls (read from static_data/mx_chart_tools.js):
+    MXChartTools.attach({chart, series, host, key, bars, times, onChange}) -> handle
+       handle.setTool('none'|'trend'|'ray'|'hline'|'vline'|'zone'|'erase')
+       handle.toolName(), handle.redraw(), handle.removeById(id), handle.clearAll(),
+       handle.items(), handle.count(), handle.setContext({...}), handle.destroy()
+    MXChartTools.indicators = {sma, ema, bollinger, rsi, macd, volume, blankReason}
+    MXChartTools.loadInds() / .saveInds(obj)   (localStorage mt_chart_inds_v1)
+    MXChartTools.drawingsReadOnly() / .drawingsUnreadable()
+
+  INDICATORS ARE COMPUTED OVER THE WHOLE SERIES AND PROJECTED ONTO THE VISIBLE
+  BARS. A range button narrows which bars are drawn; it never narrows the series
+  the maths runs on. That is the fix a prior session made in the heatmap (the
+  full-series compute plus a time-keyed projection), and it is preserved here: a
+  length 50 average keeps its value on a 5 bar view when 282 bars exist, because
+  the window is filled from the bars the file actually holds.
+
+  HONESTY: a bar that is not in the file is not drawn. An indicator whose window
+  the series cannot fill plots nothing at all and says why, using the module's own
+  blankReason. A security with no history says so rather than drawing an empty
+  frame. The quote strip shows the market file's own last price with its as-of
+  date, and shows no price, no percent and no change when the row has no current
+  quote.
+
+  Vanilla JS, Godel tokens (mint #33e29a on black, Oxygen Mono, uppercase labels),
+  no provider credits, no injected LIVE/EOD badges, no build step.
+-->
+<html lang="en">
+<head><script>(function(){var V='20261206005723';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261206005723';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MUTXRI TERMINAL - CHART</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="canonical" href="https://mutxriterminal.com/">
+<link href="https://fonts.googleapis.com/css2?family=Oxygen+Mono&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  html{color-scheme:dark;scrollbar-width:none;}
+  ::-webkit-scrollbar{width:0;height:0;}
+
+  :root{
+    --bg:#121212;--bg2:#0a0a0a;--bg3:#141414;--bg4:#1f1f1f;
+    --line:#1a1a1a;--line2:#262626;--tx:#f0f0f0;--tx2:#9a9a9a;--tx3:#6a6a6a;
+    --up:#33e29a;--down:#f87171;--acc:#33e29a;--warn:#e0a340;
+    --mono:'Oxygen Mono',ui-monospace,monospace;--ui:'Inter',system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;}
+  /* THE CHART TAKES WHAT IS LEFT, AND THE CHROME TAKES WHAT IT NEEDS
+     (2026-12-05). The panel used to lay itself out at its natural height and
+     give the chart a FIXED 360px below 700px wide, so in a shrunk window the
+     head, two control rows and the legend were drawn at full size first and the
+     candles got whatever remained, which at 520x430 was a sliver. A chart panel
+     that cannot show its chart is not a chart panel. The page is now a
+     height-BOUNDED column: every strip is fixed and thin, the chart is the only
+     thing that flexes, and it absorbs the rest. This is how TradingView
+     behaves when its pane is dragged small, and it is the behaviour asked for. */
+  html,body{height:100%;}
+  body{margin:0;background:transparent;color:var(--tx);font-family:var(--ui);font-size:13px;padding:0;
+    overflow:hidden;}
+
+  /* the shell already draws this panel's window chrome and border, so the panel
+     must NOT draw a second frame inside it - that reads as one panel nested
+     inside another. Fill the shell's window instead. */
+  .ch{max-width:none;margin:0;border:0;background:transparent;
+    height:100%;display:flex;flex-direction:column;min-height:0;}
+  .ch-bar{display:flex;align-items:center;gap:14px;padding:9px 14px;border-bottom:1px solid var(--line2);
+    flex-wrap:wrap;flex:0 0 auto;}
+  .ch-t2{font-size:12px;letter-spacing:.08em;color:var(--tx2);text-transform:uppercase;white-space:nowrap;flex:0 0 auto;}
+  .ch-t2 b{color:var(--acc);font-weight:700;}
+  .ch-sw{position:relative;flex:1 1 200px;min-width:160px;}
+  .ch-sw input{width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--line2);
+    color:var(--tx);font-family:var(--mono);font-size:11px;letter-spacing:.04em;padding:6px 9px;
+    border-radius:3px;outline:none;}
+  .ch-sw input:focus{border-color:var(--acc);}
+  .ch-sw input::placeholder{color:var(--tx3);}
+  .ch-sug{display:none;position:absolute;left:0;right:0;top:calc(100% + 2px);z-index:60;
+    background:var(--bg3);border:1px solid var(--line2);border-radius:3px;max-height:280px;overflow-y:auto;}
+  .ch-sug.on{display:block;}
+  .ch-sug .r{font-family:var(--mono);font-size:11px;color:var(--tx2);padding:6px 9px;cursor:pointer;
+    display:flex;gap:8px;align-items:baseline;}
+  .ch-sug .r:hover,.ch-sug .r.sel{background:var(--bg4);color:var(--acc);}
+  .ch-sug .r b{color:var(--acc);min-width:62px;display:inline-block;}
+  .ch-sug .r span{color:var(--tx3);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .ch-sug .none{padding:8px 9px;color:var(--tx3);font-family:var(--mono);font-size:10px;}
+  .ch-sym{display:flex;align-items:baseline;gap:9px;min-width:0;}
+  .ch-sym .tk{font-family:var(--mono);font-size:16px;font-weight:700;color:var(--tx);letter-spacing:.02em;}
+  .ch-sym .nm{font-size:11px;color:var(--tx2);white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;max-width:280px;letter-spacing:.02em;}
+  .ch-quote{display:flex;align-items:baseline;gap:14px;margin-left:auto;font-family:var(--mono);flex-wrap:wrap;}
+  .ch-quote .q{display:flex;align-items:baseline;gap:6px;}
+  .ch-quote .k{font-size:9px;letter-spacing:.1em;color:var(--tx3);text-transform:uppercase;}
+  .ch-quote .v{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;}
+  .ch-quote .v.big{font-size:22px;}
+  .ch-quote .v.sm{font-size:11px;font-weight:400;color:var(--tx2);}
+  .up{color:var(--up);} .down{color:var(--down);} .flat{color:var(--tx2);} .nofig{color:var(--tx3);} .warn{color:var(--warn);}
+
+  /* the owner's layout: a toolbar row, then a left tool rail beside the chart */
+  /* One thin row that never wraps. The word-labels ("series", "range",
+     "scale") are gone: a chart's toolbar is read by its controls, not by
+     captions over them, and three captions cost a line of a short pane. */
+  /* THE TOOLBAR MUST NOT CLIP. It used to be a nowrap scroller, and overflow-x
+     on a flex row clips on BOTH axes: every menu hanging off it was laid out
+     correctly, opened correctly, and then cut off at the toolbar's own 26px
+     height, so the series list and the indicator list both opened invisibly.
+     It wraps to a second line instead when the pane is narrow. */
+  .ch-toolbar{display:flex;align-items:center;gap:10px;padding:5px 10px;border-bottom:1px solid var(--line);
+    flex-wrap:wrap;row-gap:4px;overflow:visible;flex:0 0 auto;}
+  .grp{display:flex;gap:3px;align-items:center;flex:0 0 auto;}
+  .gl{display:none;}
+  /* the drawing count is a status read-out, not a control: it goes first when
+     width runs out */
+  .ch-dc{margin-left:auto;cursor:default;white-space:nowrap;}
+  .tb{font-family:var(--mono);font-size:10px;color:var(--tx3);background:var(--bg2);border:1px solid var(--line2);
+    padding:3px 9px;border-radius:2px;cursor:pointer;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;}
+  .tb:hover{color:var(--tx2);border-color:var(--tx3);}
+  .tb.on{color:var(--acc);border-color:var(--acc);}
+  .tb[disabled]{opacity:.4;cursor:default;}
+  .tb.warnb{color:var(--warn);border-color:var(--warn);}
+  .ch-menu{position:relative;}
+  /* a menu is free to cover the chart, and must never be taller than the pane:
+     in a 300px-tall pane the twelve-row series list would otherwise run off the
+     bottom with no way to reach the last few */
+  .ch-menu .panel{display:none;position:absolute;z-index:30;top:26px;left:0;min-width:230px;background:var(--bg2);
+    border:1px solid var(--line2);border-radius:2px;padding:8px 10px;
+    max-height:calc(100vh - 74px);overflow-y:auto;scrollbar-width:thin;}
+  .ch-menu.open .panel{display:block;}
+  .ch-menu .row{display:flex;align-items:center;gap:8px;padding:3px 0;font-family:var(--mono);font-size:10px;color:var(--tx2);}
+  .ch-menu .row input[type=checkbox]{accent-color:#33e29a;}
+  .ch-menu .row input[type=number]{width:56px;background:var(--bg);border:1px solid var(--line2);color:var(--tx);
+    font-family:var(--mono);font-size:10px;padding:2px 4px;}
+  .ch-menu .row .lk{margin-left:auto;color:var(--tx3);font-size:9px;}
+  .ch-menu .hdr{font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:var(--acc);text-transform:uppercase;
+    padding:2px 0 6px;border-bottom:1px solid var(--line);margin-bottom:5px;}
+  .ch-menu .note{font-family:var(--mono);font-size:9px;color:var(--tx3);line-height:1.6;padding-top:6px;border-top:1px solid var(--line);margin-top:5px;}
+  /* the series menu: a list of marks, each with the glyph it draws */
+  .ch-menu .panel.opts{min-width:172px;padding:5px;}
+  .ch-menu .opt{display:flex;align-items:center;gap:8px;width:100%;text-align:left;
+    background:transparent;border:0;border-radius:2px;cursor:pointer;color:var(--tx2);
+    font-family:var(--mono);font-size:10px;padding:4px 6px;white-space:nowrap;}
+  .ch-menu .opt:hover{background:var(--bg);color:var(--tx);}
+  .ch-menu .opt.on{background:var(--bg);color:var(--acc);}
+  .ch-menu .opt .g{flex:0 0 14px;display:flex;align-items:center;justify-content:center;}
+  .ch-menu .opt .g svg{width:14px;height:14px;display:block;}
+  .ch-menu .sep{height:1px;background:var(--line);margin:4px 2px;}
+  /* THE TWO TOOLBAR BUTTONS ARE SMALLER THAN A GENERAL .tb. They sit alone on a
+     strip of their own, where a 10px label with 9px of padding each side read as
+     the heaviest thing on the panel. */
+  .ch-toolbar .tb{font-size:9px;padding:2px 6px;letter-spacing:.04em;}
+  .ch-toolbar{gap:6px;padding:4px 10px;}
+  .car{margin-left:4px;font-size:7px;opacity:.7;}
+  /* THE CALENDAR OPENS UPWARD, because it hangs off the strip at the FOOT of
+     the panel: a menu with top:26px there would be drawn below the pane. */
+  .ch-up .panel{top:auto;bottom:22px;left:0;min-width:188px;padding:7px 8px;}
+  .ch-bottom .tb.cal{display:inline-flex;align-items:center;padding:2px 4px;}
+  .ch-bottom .tb.cal svg{width:12px;height:12px;display:block;}
+  #calPanel .row{display:flex;align-items:center;gap:6px;padding:2px 0;}
+  #calPanel .cl{font-family:var(--mono);font-size:9px;color:var(--tx3);width:30px;
+    letter-spacing:.06em;text-transform:uppercase;}
+  #calPanel input[type=date]{flex:1 1 auto;min-width:0;background:var(--bg);border:1px solid var(--line2);
+    color:var(--tx);font-family:var(--mono);font-size:10px;padding:2px 4px;border-radius:2px;
+    color-scheme:dark;}
+  #calPanel .calact{justify-content:flex-end;gap:4px;padding-top:5px;}
+  #calPanel .calact .tb{border-color:var(--line2);padding:2px 7px;}
+  /* the picker SAYS what it will draw before you press apply, and says why it
+     will not when the dates name a window the archive has no sessions in */
+  .calnote{font-family:var(--mono);font-size:9px;color:var(--tx3);line-height:1.5;
+    padding:4px 0 1px;letter-spacing:.02em;white-space:normal;}
+  .calnote.bad{color:var(--warn);}
+  #tyBtn{display:inline-flex;align-items:center;}
+
+  /* THE RANGE STRIP IS A FOOTNOTE, NOT A SECOND TOOLBAR. It carried seven
+     boxed uppercase buttons, three scale buttons and FULLSCREEN, each in its
+     own bordered chip, and the row took as much weight as the chart's own
+     chrome. The reference terminal sets the same control as small lowercase
+     text with only the SELECTED one marked. Borders come off, the type comes
+     down, and the only thing that draws the eye is the range you are on. */
+  /* THE RANGE STRIP IS A FOOTNOTE, NOT A SECOND TOOLBAR. Seven boxed uppercase
+     chips with borders read as heavy as the toolbar above the chart, for a row
+     you touch once. Lowercase, borderless, longest range first like the
+     reference, and only the selected one marked. */
+  .ch-bottom .tb{background:transparent;border-color:transparent;padding:2px 5px;
+    font-size:9.5px;letter-spacing:.02em;text-transform:lowercase;}
+  .ch-bottom .tb:hover{color:var(--tx);background:var(--bg2);}
+  .ch-bottom .tb.on{color:var(--acc);border-color:var(--acc);background:transparent;}
+  .ch-bottom .grp{gap:1px;}
+  .ch-bottom .grp + .grp{border-left:1px solid var(--line2);padding-left:7px;margin-left:3px;}
+
+  .ch-body{display:flex;align-items:stretch;background:#000;flex:1 1 auto;min-height:0;}
+  /* THE RAIL IS NEVER HIDDEN AND NEVER CLIPPED. It is a column, so it costs
+     WIDTH, not height, and a short pane is not a reason to take the drawing
+     tools away: a rail that scrolls beats a rail that is gone. It therefore
+     scrolls at every size, with the scrollbar itself suppressed so the column
+     stays 86px (or 28px) wide rather than giving 15px of it to a gutter. */
+  /* THE RAIL IS NEVER HIDDEN AND NEVER SCROLLED OUT OF REACH. It is a column,
+     so it costs WIDTH, and width is the cheap axis in this panel: the chart
+     gives up 28px without noticing, where height is what the candles are made
+     of. So when the pane is too SHORT to stand all seventeen tools in one
+     column, the rail WRAPS into a second column rather than hiding (which took
+     the tools away outright) or scrolling (which left six of them below a fold
+     with no scrollbar to say so, in a 28px gutter nobody would think to drag).
+     align-content:flex-start keeps the columns packed left instead of spread. */
+  .ch-rail{flex:0 0 auto;min-width:86px;max-width:190px;border-right:1px solid var(--line2);
+    padding:6px 5px;display:flex;flex-direction:column;flex-wrap:wrap;align-content:flex-start;
+    align-items:stretch;gap:4px;min-height:0;overflow:hidden;}
+  .ch-rail .rt{width:76px;}
+  .ch-rail .sep{width:76px;}
+  .rt{display:flex;align-items:center;gap:6px;background:var(--bg2);
+    border:1px solid var(--line2);border-radius:2px;cursor:pointer;color:var(--tx3);font-family:var(--mono);
+    font-size:9px;letter-spacing:.04em;padding:4px 5px;text-align:left;white-space:nowrap;}
+  /* THE RAIL'S GLYPHS ARE DRAWN, NOT TYPED. Every tool used to be a character
+     off the keyboard: a backslash for the trendline, a pipe for the vertical,
+     a capital F for the fib ladder. At 10px in a 28px column they read as
+     punctuation, not as tools, and the rail did not look like a chart's
+     drawing rail at all. Each one is now an inline SVG on currentColor, so it
+     inherits the hover, the armed and the disabled states the buttons already
+     had and needs no extra rules. */
+  .rt .g{flex:0 0 14px;display:flex;align-items:center;justify-content:center;}
+  .rt .g svg{width:14px;height:14px;display:block;}
+  .rt:hover{color:var(--tx2);border-color:var(--tx3);}
+  .rt.on{color:var(--acc);border-color:var(--acc);}
+  .rt[disabled]{opacity:.35;cursor:default;}
+  .ch-rail .sep{height:1px;background:var(--line2);margin:3px 0;}
+  .ch-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;min-height:0;}
+  .ch-chart{position:relative;width:100%;flex:1 1 auto;min-height:0;height:auto;background:#000;}
+  /* the bar under the crosshair: its date, its four prices and the change from
+     the bar before it. TradingView paints this at the top-left of the pane and
+     so does this panel. */
+  .ch-ohlc{position:absolute;left:8px;top:6px;z-index:7;pointer-events:none;display:none;
+    font-family:var(--mono);font-size:10px;color:var(--tx2);letter-spacing:.03em;
+    background:rgba(0,0,0,.6);padding:2px 6px;border-radius:2px;white-space:nowrap;}
+  .ch-ohlc.on{display:block;}
+  .ch-ohlc b{color:var(--tx);font-weight:400;}
+  /* TradingView's bottom strip: the ranges on the left, the scale switches on
+     the right, one line. It used to be a nowrap scroller, and overflow-x clips
+     on BOTH axes, so the calendar's popover would have opened invisibly exactly
+     as the series and indicator menus did off the toolbar. It wraps instead. */
+  .ch-bottom{display:flex;align-items:center;gap:4px;padding:3px 8px;border-top:1px solid var(--line2);
+    flex-wrap:wrap;row-gap:2px;overflow:visible;flex:0 0 auto;}
+  .ch-bottom .grp:last-child{margin-left:auto;}
+  .ch-legend{font-family:var(--mono);font-size:10px;color:var(--tx3);padding:6px 12px;border-top:1px solid var(--line);
+    line-height:1.8;letter-spacing:.02em;flex:0 0 auto;max-height:84px;overflow-y:auto;scrollbar-width:none;}
+  .ch-legend::-webkit-scrollbar{display:none;}
+  .ch-legend b{color:var(--tx2);font-weight:400;}
+  .ch-legend .warn{color:var(--warn);}
+  .ch-empty{padding:26px 20px;font-family:var(--mono);font-size:11px;color:var(--tx2);line-height:1.9;}
+  .ch-empty .np{color:var(--warn);font-size:15px;letter-spacing:.04em;padding-bottom:8px;}
+  /* the identity and the quote are already painted and the bars are still being
+     read: a quiet line, not a warning, because nothing is wrong */
+  .ch-pend{padding:26px 20px;font-family:var(--mono);font-size:11px;color:var(--tx2);letter-spacing:.04em;}
+  @media (max-width:700px){
+    /* NO FIXED HEIGHT. This used to be height:360px, which is what squeezed the
+       candles out: in a 430px-tall pane the chrome was drawn at full size and
+       then asked for 360 more. The chart flexes instead, so it is whatever the
+       pane has left after four thin strips. */
+    /* the name is the only identity left on the bar, so it shrinks rather than
+       disappearing the way it did when the ticker badge stood beside it */
+    .ch-sym .nm{max-width:40vw;font-size:10px;}
+    /* the head loses what is not the price: the panel title and the search box
+       are reachable from the shell, the ticker and the quote are not */
+    .ch-bar{gap:8px;padding:6px 10px;}
+    .ch-t2{display:none;}
+    .ch-sw{flex:1 1 90px;min-width:90px;}
+    .ch-quote{gap:8px;}
+    .ch-quote .v.big{font-size:16px;}
+    .ch-dc{display:none;}
+    /* THE RAIL STAYS A RAIL, AND LOSES ITS WORDS INSTEAD.
+       It used to become a wrapping row above the chart. Seventeen labelled
+       buttons wrap onto two lines, which is 64px of a panel that only has
+       about 380 to give the chart, and it put a third of the window between
+       the reader and the price. Narrow screens are short, not thin: the rail
+       keeps its column beside the chart and drops the labels, costing 28px of
+       width rather than 64px of height. Every tool keeps its glyph and its
+       title, so nothing becomes unreachable, and the separators stay so the
+       groups still read. */
+    .ch-body{flex-direction:row;}
+    .ch-rail{flex:0 0 auto;min-width:28px;max-width:84px;flex-direction:column;flex-wrap:wrap;
+      align-content:flex-start;align-items:stretch;border-right:1px solid var(--line2);
+      border-bottom:0;padding:4px 3px;gap:3px;overflow:hidden;}
+    .ch-rail .rt{width:22px;}
+    .ch-rail .sep{width:22px;}
+    .ch-rail .n{display:none;}
+    /* seventeen tools and three separators have to fit the chart's own height
+       without scrolling, or the last four (undo, redo, erase, clear) sit below
+       the fold of a 28px-wide column, which is a bad place to go looking for
+       anything. At these sizes the column measures about 335px against the
+       chart's 360. */
+    .rt{justify-content:center;padding:2px 1px;gap:0;font-size:10px;line-height:1.2;}
+    .rt .g{flex:0 0 auto;}
+    .rt .g svg{width:15px;height:15px;}
+    .ch-rail{gap:1px;}
+    .ch-rail .sep{display:block;margin:1px 0;}
+  }
+  /* A SHORT PANE SHEDS EVERYTHING THAT IS NOT THE CHART, EXCEPT THE RAIL. The
+     legend is a paragraph of provenance: worth reading on a full window, and
+     the first thing to go when the candles are down to a few hundred pixels.
+     The drawing rail is never shed. It was, briefly, below 340px of height,
+     and that was the wrong trade: hiding a column to buy height buys nothing,
+     and a reader who shrinks the panel to draw on it then has nothing to draw
+     with. It scrolls instead. */
+  @media (max-height:560px){
+    .ch-legend{display:none;}
+  }
+  @media (max-height:440px){
+    .ch-bar{padding:5px 10px;}
+    .ch-quote .v.big{font-size:15px;}
+    .ch-toolbar{padding:3px 10px;}
+    .ch-bottom{padding:3px 10px;}
+  }
+  /* A SHORT PANE LOSES PADDING, NOT CONTROLS. The toolbar used to be hidden
+     outright below 340px, which was survivable while the series type was three
+     buttons duplicated nowhere, and is not now that it is the only way to pick
+     a series at all. It keeps its two buttons and gives up its padding; the
+     menu it opens covers the chart, which is what a menu is for. */
+  @media (max-height:340px){
+    .ch-toolbar{padding:2px 6px;gap:6px;row-gap:2px;}
+    .ch-toolbar .tb{padding:2px 6px;}
+    .rt{padding:1px;}
+  }
+</style>
+</head>
+<body>
+
+<div class="ch" id="ch">
+  <div class="ch-bar">
+    <span class="ch-t2"><b>CHART</b> &middot; <span id="chEx">-</span></span>
+    <div class="ch-sw">
+      <input id="chQ" type="text" autocomplete="off" spellcheck="false"
+             placeholder="SEARCH A SECURITY" aria-label="Search a security">
+      <div class="ch-sug" id="chSug"></div>
+    </div>
+    <!-- NO TICKER BADGE (owner, 2026-12-05): "the stock ticker should not be
+         showing in the chart panel". The security is chosen in the shell and
+         named in the search box beside this; a 16px SCOM repeated here was a
+         second label for something already labelled. The company NAME stays,
+         quietly, so the panel still says what it is plotting. -->
+    <div class="ch-sym">
+      <span class="nm" id="chName"></span>
+    </div>
+    <div class="ch-quote" id="chQuote"></div>
+  </div>
+
+  <div class="ch-toolbar">
+    <!-- SERIES TYPE IS A MENU, NOT A ROW OF BUTTONS. Three buttons fitted; the
+         eleven the chart can actually draw would not, and in a shrunk pane they
+         were the first thing to push the candles off the panel. One button that
+         names the current type, and a list under it, the way every charting
+         terminal does it. Each entry carries a small drawn glyph of the mark it
+         plots, so the list reads at a glance. -->
+    <div class="grp ch-menu" id="tyMenu">
+      <button class="tb" id="tyBtn" type="button" title="Series type">
+        <span id="tyLabel">candles</span><span class="car">&#9662;</span></button>
+      <div class="panel opts" id="tyPanel">
+        <button class="opt" data-ty="bars" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 2.5v11M5 5h-2.5M5 9.5h2.5M11 4v9M11 6h-2.5M11 11h2.5"/></svg></span>Bars</button>
+        <button class="opt" data-ty="candle" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 1.5v2.5M5 11v3.5M11 2.5v2M11 11.5v2"/><rect x="2.8" y="4" width="4.4" height="7" fill="currentColor"/><rect x="8.8" y="4.5" width="4.4" height="7"/></svg></span>Candles</button>
+        <button class="opt" data-ty="hollow" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 1.5v2.5M5 11v3.5M11 2.5v2M11 11.5v2"/><rect x="2.8" y="4" width="4.4" height="7"/><rect x="8.8" y="4.5" width="4.4" height="7"/></svg></span>Hollow candles</button>
+        <button class="opt" data-ty="hlc" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 2.5v11M5 9.5h2.5M11 4v9M11 11h2.5"/></svg></span>HLC bars</button>
+        <div class="sep"></div>
+        <button class="opt" data-ty="line" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 11.5 5.5 6.5 9 9.5 14.5 3"/></svg></span>Line</button>
+        <button class="opt" data-ty="linemk" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 11.5 5.5 6.5 9 9.5 14.5 3"/><circle cx="5.5" cy="6.5" r="1.5" fill="currentColor"/><circle cx="9" cy="9.5" r="1.5" fill="currentColor"/></svg></span>Line with markers</button>
+        <button class="opt" data-ty="step" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 12h4V7.5h4V4h5"/></svg></span>Step line</button>
+        <div class="sep"></div>
+        <button class="opt" data-ty="area" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 12 5.5 7 9 10 14.5 3.5V13h-13z" fill="currentColor" fill-opacity=".3" stroke="none"/><path d="M1.5 12 5.5 7 9 10 14.5 3.5"/></svg></span>Area</button>
+        <button class="opt" data-ty="baseline" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 8h13" stroke-dasharray="2 2" opacity=".6"/><path d="M1.5 11 5 5.5 9 10 14.5 4"/></svg></span>Baseline</button>
+        <button class="opt" data-ty="columns" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2" y="7" width="2.6" height="7" fill="currentColor"/><rect x="6.1" y="4" width="2.6" height="10" fill="currentColor"/><rect x="10.2" y="9" width="2.6" height="5" fill="currentColor"/></svg></span>Columns</button>
+        <div class="sep"></div>
+        <button class="opt" data-ty="heikin" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 2v2.5M5 11.5v2.5M11 3v2M11 11v2"/><rect x="3" y="4.5" width="4" height="7" fill="currentColor"/><rect x="9" y="5" width="4" height="6" fill="currentColor" fill-opacity=".35"/></svg></span>Heikin Ashi</button>
+      </div>
+    </div>
+    <!-- The range buttons used to be repeated here AND in the bottom strip, and
+         "clear all" / the drawing count were repeated here AND in the left rail.
+         Two copies of the same control is congestion, not convenience: in a
+         shrunk pane they cost a whole row each and pushed the candles off the
+         panel. Range lives in the bottom strip, where TradingView keeps it;
+         clear, undo and redo live in the rail with the other drawing tools. -->
+    <div class="grp ch-menu" id="indMenu">
+      <button class="tb" id="indBtn" type="button">indicators</button>
+      <div class="panel" id="indPanel">
+        <div class="hdr">indicators</div>
+        <div class="row"><label><input type="checkbox" data-ind="sma" id="ckSma"> SMA</label>
+          <span class="lk">length</span><input type="number" id="lenSma" min="2" max="500" step="1" value="20"></div>
+        <div class="row"><label><input type="checkbox" data-ind="ema" id="ckEma"> EMA</label>
+          <span class="lk">length</span><input type="number" id="lenEma" min="2" max="500" step="1" value="20"></div>
+        <div class="row"><label><input type="checkbox" data-ind="bb" id="ckBb"> BOLLINGER BANDS (20, 2)</label></div>
+        <div class="row"><label><input type="checkbox" data-ind="vol" id="ckVol"> VOLUME PANE</label></div>
+        <div class="row"><label><input type="checkbox" data-ind="rsi" id="ckRsi"> RSI (14)</label></div>
+        <div class="row"><label><input type="checkbox" data-ind="macd" id="ckMacd"> MACD (12, 26, 9)</label></div>
+      </div>
+    </div>
+    <span class="tb ch-dc" id="drawCount" style="cursor:default;">0 DRAWINGS</span>
+  </div>
+
+  <div class="ch-body">
+    <!-- Each glyph below is an inline SVG drawn on a 16x16 grid, stroked in
+         currentColor so it picks up the button's own hover / armed / disabled
+         colour with no extra CSS. The shape says what the tool draws: the
+         trendline carries a handle at each end, the ray one handle and an open
+         end, the fib ladder shows its uneven rungs. -->
+    <div class="ch-rail" id="chRail">
+      <button class="rt" data-tool="none" title="CROSSHAIR" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5v4M8 10.5v4M1.5 8h4M10.5 8h4"/><circle cx="8" cy="8" r="2.1"/></svg></span><span class="n">CROSSHAIR</span></button>
+      <div class="sep"></div>
+      <button class="rt" data-tool="trend" title="TRENDLINE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 12 4"/><circle cx="3" cy="13" r="1.7"/><circle cx="13" cy="3" r="1.7"/></svg></span><span class="n">TRENDLINE</span></button>
+      <button class="rt" data-tool="ray" title="RAY" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 14.5 1.5"/><circle cx="3" cy="13" r="1.7"/></svg></span><span class="n">RAY</span></button>
+      <button class="rt" data-tool="hline" title="H-LINE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 8h4.3M10.7 8H15"/><circle cx="8" cy="8" r="1.7"/></svg></span><span class="n">H-LINE</span></button>
+      <button class="rt" data-tool="vline" title="V-LINE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1v4.3M8 10.7V15"/><circle cx="8" cy="8" r="1.7"/></svg></span><span class="n">V-LINE</span></button>
+      <button class="rt" data-tool="zone" title="ZONE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="4.2" width="11.6" height="7.6" rx="1"/><path d="M2.2 8h11.6" opacity=".45"/></svg></span><span class="n">ZONE</span></button>
+      <div class="sep"></div>
+      <!-- The three a reader of a chart reaches for that this had no answer to:
+           the retracement ladder between a high and a low, the distance between
+           two points, and a note pinned to a bar. -->
+      <button class="rt" data-tool="fib" title="FIB RETRACEMENT" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M1.5 2.5h13M1.5 6h13M1.5 8.6h13M1.5 13.5h13"/></svg></span><span class="n">FIB</span></button>
+      <button class="rt" data-tool="measure" title="MEASURE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.3" y="5.3" width="13.4" height="5.4" rx="1"/><path d="M4.4 5.3v2M7 5.3v3.1M9.6 5.3v2M12.2 5.3v3.1"/></svg></span><span class="n">MEASURE</span></button>
+      <button class="rt" data-tool="text" title="NOTE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 3.4h10.4M8 3.4v9.2M6 12.6h4"/></svg></span><span class="n">NOTE</span></button>
+      <button class="rt" data-tool="brush" title="BRUSH" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12.9l.8-2.6 6.8-6.8 1.9 1.9-6.8 6.8z"/><path d="M9.9 4.2 11.8 6.1"/><path d="M2 14.4c1.6.5 2.6-.2 3-1.5"/></svg></span><span class="n">BRUSH</span></button>
+      <div class="sep"></div>
+      <!-- Modes, not tools: each one changes what the drawing tools DO, so they
+           stay armed alongside whichever tool is selected. -->
+      <button class="rt" id="railMagnet" title="MAGNET: snap to the bar's open, high, low or close" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 13.2V7.6a4.4 4.4 0 0 1 8.8 0v5.6"/><path d="M3.6 10.1h3.5M12.4 10.1H8.9"/><path d="M3.6 13.2h3.5M12.4 13.2H8.9"/></svg></span><span class="n">MAGNET</span></button>
+      <button class="rt" id="railLock" title="LOCK: drawings cannot be moved or erased" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6.9" width="10" height="7.1" rx="1.2"/><path d="M5.4 6.9V4.8a2.6 2.6 0 0 1 5.2 0v2.1"/></svg></span><span class="n">LOCK</span></button>
+      <button class="rt" id="railHide" title="HIDE: keep the drawings, stop painting them" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.3 8S4.1 3.6 8 3.6 14.7 8 14.7 8 11.9 12.4 8 12.4 1.3 8 1.3 8z"/><circle cx="8" cy="8" r="1.9"/><path d="M2.6 13.4 13.4 2.6"/></svg></span><span class="n">HIDE</span></button>
+      <div class="sep"></div>
+      <button class="rt" id="railUndo" title="UNDO" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 3.4 2.2 6.8l3.4 3.4"/><path d="M2.2 6.8h7a3.9 3.9 0 0 1 3.9 3.9v1.9"/></svg></span><span class="n">UNDO</span></button>
+      <button class="rt" id="railRedo" title="REDO" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M10.4 3.4l3.4 3.4-3.4 3.4"/><path d="M13.8 6.8h-7a3.9 3.9 0 0 0-3.9 3.9v1.9"/></svg></span><span class="n">REDO</span></button>
+      <div class="sep"></div>
+      <button class="rt" data-tool="erase" title="ERASE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 13.6h6.9"/><path d="M10.4 2.9 14 6.5 8.5 12H4.9L2.3 9.4z"/><path d="M5.8 7.5 9.4 11.1"/></svg></span><span class="n">ERASE</span></button>
+      <button class="rt" id="railClear" title="CLEAR ALL" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 4.3h11.6"/><path d="M4.4 4.3 5 14h6l.6-9.7"/><path d="M6.3 4.3V2.6h3.4v1.7"/></svg></span><span class="n">CLEAR ALL</span></button>
+    </div>
+    <div class="ch-main">
+      <div class="ch-chart" id="chChart"></div>
+    </div>
+  </div>
+
+  <div class="ch-bottom">
+    <div class="grp">
+      <span class="gl">range</span>
+      <button class="tb" data-rng="ALL" type="button">all</button>
+      <button class="tb" data-rng="5Y" type="button">5y</button>
+      <button class="tb" data-rng="1Y" type="button">1y</button>
+      <button class="tb on" data-rng="6M" type="button">6m</button>
+      <button class="tb" data-rng="3M" type="button">3m</button>
+      <button class="tb" data-rng="1M" type="button">1m</button>
+      <button class="tb" data-rng="5D" type="button">5d</button>
+      <div class="ch-menu ch-up" id="calMenu">
+        <button class="tb cal" id="calBtn" type="button" title="Custom date range" aria-label="Custom date range">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.2" y="3.4" width="11.6" height="10.4" rx="1.2"></rect>
+            <path d="M2.2 6.4h11.6M5.4 2.2v2.4M10.6 2.2v2.4"></path>
+          </svg>
+        </button>
+        <div class="panel cal" id="calPanel">
+          <div class="row"><span class="cl">from</span><input type="date" id="calFrom"></div>
+          <div class="row"><span class="cl">to</span><input type="date" id="calTo"></div>
+          <div class="calnote" id="calNote">-</div>
+          <div class="row calact">
+            <button class="tb" id="calApply" type="button">apply</button>
+            <button class="tb" id="calClear" type="button">clear</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="grp">
+      <span class="gl">scale</span>
+      <button class="tb" id="scPct" type="button">%</button>
+      <button class="tb" id="scLog" type="button">log</button>
+      <button class="tb on" id="scAuto" type="button">auto</button>
+    </div>
+  </div>
+
+  <div class="ch-legend" id="chLegend">-</div>
+</div>
+
+<script src="_fresh.js?v=20261206005723"></script>
+<script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
+<!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
+<script src="../../static_data/mx_chart_tools.js?v=20261206005723"></script>
+<script>
+// The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
+// checkout has not copied it there yet, so fall back to the tracked source that
+// sits beside this panel. Without either copy the panel still runs: it disables
+// the toolbar and says on the legend line that the module did not load, rather
+// than presenting buttons that cannot do anything.
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261206005723"><\/script>'); }
+</script>
+<script>
+(function () {
+  "use strict";
+  var BASE = "../../static_data/";
+  var Q = new URLSearchParams(location.search);
+  var EX = (Q.get("ex") || "JSE").toUpperCase();
+  var SYM = (Q.get("sym") || Q.get("symbol") || "").trim();
+  var STALE_DAYS = 5;
+  var PCT_TOL = 0.02;
+
+  var TYPE = "candle";
+  var RANGE = "6M";
+  // the custom window, as two YYYY-MM-DD strings, used only while RANGE is
+  // "CUSTOM". Kept as strings because that is what a published bar's `t` is:
+  // comparing them lexically is comparing them chronologically, with no
+  // timezone to get wrong on the way.
+  var CUSTOM = null;
+  var BARS = [];            // the whole published daily series, oldest first
+  var FALLBACK = [];        // the monthly aggregate, used only when no daily series exists
+  var HISTKEY = "";         // the history key that loaded: also the drawings key
+  var MONTHLY_ONLY = false;
+  var BOARD = null, STOCK = null, HASVOL = false;
+  var WITHHELD = false, WITHHOLD_REASON = "";   // the snapshot declined to call this a session price
+  var CHART = null, SERIES = null, TA = null;
+  var OHLC_EL = null;       // the crosshair readout painted inside the chart box
+  var PLOTTED = 0;          // candle points actually handed to setData
+  var INDS = {sma:false, smaLen:20, ema:false, emaLen:20, bb:false, vol:true, rsi:false, macd:false};
+  var IND_KEYS = ["sma","ema","bb","vol","rsi","macd"];
+  var SCALE = {pct:false, log:false};   // auto is the resting state
+
+  function $(id){ return document.getElementById(id); }
+  function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]; }); }
+  function num(v){ if(v === null || v === undefined || v === "") return null; var n = Number(v); return isNaN(n) ? null : n; }
+  function fmtPx(a){ return Number(a).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2}); }
+  function get(u){ return fetch(u, {cache:"default"}).then(function(r){
+    if(!r.ok) throw new Error(String(r.status)); return r.json(); }); }
+  function TAAPI(){ return (window.MXChartTools && window.MXChartTools.indicators) || null; }
+
+  // A session date out of either shape the tree uses: "2026-10-09" or the NSE
+  // board's stamp "NSE 12/10/2026 17:04 GMT+3 (closed)".
+  function asDate(s){
+    if(s == null) return null;
+    var t = String(s).trim();
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+    if(m) return {iso: t, ms: Date.parse(t + "T00:00:00Z")};
+    m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(t);
+    if(m){ var iso = m[3] + "-" + m[2] + "-" + m[1]; return {iso: iso, ms: Date.parse(iso + "T00:00:00Z")}; }
+    return null;
+  }
+  function todayMs(){ var d = new Date(); return Date.parse(new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString()); }
+
+  // ---- bars ------------------------------------------------------------------
+  // The archive is keyed per exchange: NSE/NGX are EX_<bare ticker>, the JSE is
+  // <bare>.JO, the EGX is either the bare ticker or the ISIN. The market row's own
+  // sym IS a file key on the JSE/EGX, so its forms are tried first.
+  function histKeys(){
+    var out = [], bare = String(SYM).toUpperCase().split(".")[0];
+    function add(k){ k = String(k == null ? "" : k).replace(/\//g, "_").toUpperCase(); if(k && out.indexOf(k) < 0) out.push(k); }
+    if(EX === "NSE" || EX === "NGX"){ add(EX + "_" + bare); return out; }
+    if(STOCK){ add(STOCK.sym); add(STOCK.ticker); }
+    add(SYM);
+    var sfx = EX === "JSE" ? ".JO" : (EX === "EGX" ? ".CA" : "");
+    if(sfx) add(bare + sfx);
+    add(bare);
+    return out;
+  }
+  function fetchKey(k, suffix){
+    return get(BASE + "history/" + encodeURIComponent(k) + (suffix || "") + ".json")
+      .then(function(d){ return (d && d.bars && d.bars.length) ? d : null; });
+  }
+  function loadHistory(){
+    var keys = histKeys(), i = 0;
+    function next(){
+      if(i >= keys.length) return Promise.resolve(null);
+      var k = keys[i++];
+      return fetchKey(k, "").then(function(d){
+        if(!d) return next();
+        HISTKEY = k; MONTHLY_ONLY = false; return d;
+      }).catch(next);
+    }
+    return next().then(function(d){
+      if(d) return d;
+      // no daily series: the monthly aggregate is the only published history, and
+      // the legend says so rather than letting it pass for a daily series
+      var j = 0;
+      function nextMax(){
+        if(j >= keys.length) return null;
+        var k = keys[j++];
+        return fetchKey(k, ".max").then(function(m){
+          if(!m) return nextMax();
+          HISTKEY = k + ".max"; MONTHLY_ONLY = true; return m;
+        }).catch(nextMax);
+      }
+      return nextMax();
+    });
+  }
+
+  // ---- indicator maths over the WHOLE series, projected onto the visible bars --
+  function indStack(visible){
+    var I = TAAPI();
+    var src = BARS.length ? BARS : visible;
+    if(!I) return {missing:true, full:src.length, shown:visible.length};
+    var n = src.length;
+    var closes = src.map(function(b){ var c = num(b.c); return c == null ? NaN : c; });
+    var pos = null;
+    function project(arr){
+      if(!arr) return null;
+      if(!pos){ pos = {}; for(var i = 0; i < n; i++) pos[String(src[i].t)] = i; }
+      return visible.map(function(b){ var k = pos[String(b.t)]; return (k == null) ? null : arr[k]; });
+    }
+    var smaLen = Math.max(2, Math.min(500, Math.round(INDS.smaLen) || 20));
+    var emaLen = Math.max(2, Math.min(500, Math.round(INDS.emaLen) || 20));
+    var bb = I.bollinger(closes, 20, 2);
+    var mac = I.macd(closes, 12, 26, 9);
+    return {
+      missing:false, full:n, shown:visible.length, smaLen:smaLen, emaLen:emaLen,
+      sma: project(I.sma(closes, smaLen)),
+      ema: project(I.ema(closes, emaLen)),
+      bb: {upper: project(bb.upper), middle: project(bb.middle), lower: project(bb.lower)},
+      rsi: project(I.rsi(closes, 14)),
+      macd: {line: project(mac.line), signal: project(mac.signal), hist: project(mac.hist)},
+      vol: project(I.volume(src))
+    };
+  }
+  function lastValue(arr){
+    if(!arr) return null;
+    for(var i = arr.length - 1; i >= 0; i--){ if(arr[i] != null && isFinite(arr[i])) return arr[i]; }
+    return null;
+  }
+
+  // ---- ranges ----------------------------------------------------------------
+  // ONE table, and mx_heatmap.html's cpBarsForRange() carries the SAME numbers
+  // with the SAME names. One security has one chart of record, so a range name
+  // has to mean the same window in the CHART panel and in the centre view: 6M is
+  // 126 bars in both, not 126 here and 130 there, or the two views disagree about
+  // where the series starts and the candles do not line up. 1D and 1W are the
+  // centre view's names, 5D is this panel's; all three are 5 bars, because with
+  // EOD bars a week IS five sessions. 10Y is the centre view's long range, 5Y is
+  // this panel's. Change a number here and change it there in the same commit.
+  var RANGE_BARS = {"1D":5, "5D":5, "1W":5, "1M":21, "3M":63, "6M":126, "1Y":252, "5Y":1260, "10Y":2600};
+  function visibleBars(){
+    var src = BARS.length ? BARS : FALLBACK;
+    if(!src.length) return [];
+    if(RANGE === "ALL") return src;
+    if(RANGE === "CUSTOM"){
+      if(!CUSTOM) return src;
+      return src.filter(function(b){
+        var t = String(b.t);
+        return t >= CUSTOM.from && t <= CUSTOM.to;
+      });
+    }
+    var n = RANGE_BARS[RANGE] || 126;
+    var v = src.slice(-n);
+    return v.length ? v : src.slice(-1);   // one real bar still draws as one honest candle
+  }
+
+  // ---- quote strip (market_<EX>.json, with its own as-of) ---------------------
+  function renderQuote(){
+    // NO QUOTE STRIP ON THE CHART (owner, 2026-11-03): "remove the ticker price off
+    // chart panel". The bar keeps the panel name, the exchange and the ticker; the
+    // price is on the FOCUS card only. The element stays so nothing else breaks.
+    var box = $("chQuote");
+    if(box){ box.innerHTML = ""; }
+    return;
+    if(!SYM){ box.innerHTML = ""; return; }
+    // A selection handed over by the shell carries its own row and the board
+    // session it was priced at, so the strip is drawn from that row before any
+    // snapshot request has answered (see __mtApplySelection below).
+    var boardAsOf = (BOARD && BOARD.asOf) || SEL_ASOF || null;
+    if(!BOARD && !STOCK){ box.innerHTML = '<span class="v sm warn">no quote source</span>'; return; }
+    var row = STOCK;
+    if(WITHHELD){
+      var asO = row && row.asOf ? row.asOf : "not stated";
+      box.innerHTML = '<span class="q"><span class="k">last</span><span class="v warn">no price</span></span>' +
+        '<span class="q"><span class="k">as of</span><span class="v sm">' + esc(asO) + '</span></span>' +
+        '<span class="q"><span class="k">reason</span><span class="v sm warn" title="' + esc(WITHHOLD_REASON) + '">' +
+        esc(String(WITHHOLD_REASON).slice(0, 96)) + '</span></span>';
+      return;
+    }
+    if(!row || num(row.price) == null){
+      box.innerHTML = '<span class="q"><span class="k">last</span><span class="v nofig">no current quote</span></span>' +
+        (row && row.asOf ? '<span class="q"><span class="k">as of</span><span class="v sm">' + esc(row.asOf) + '</span></span>' : '') ;
+      return;
+    }
+    var px = num(row.price), prev = num(row.prevClose), pct = num(row.chgPct);
+    var dir = pct == null ? "nofig" : (pct > 0 ? "up" : (pct < 0 ? "down" : "flat"));
+    var level = null;
+    if(prev != null && pct != null && prev !== 0 && Math.abs(((px - prev) / prev * 100.0) - pct) <= PCT_TOL)
+      level = Math.round((px - prev) * 100) / 100;
+    var vol = num(String(row.volume == null ? "" : row.volume).replace(/,/g, ""));
+    var h = [];
+    h.push('<span class="q"><span class="k">last</span><span class="v big ' + dir + '">' + esc(fmtPx(px)) + '</span>' +
+      (row.currency ? '<span class="v sm">' + esc(row.currency) + '</span>' : '') + '</span>');
+    h.push('<span class="q"><span class="k">chg</span><span class="v ' + dir + '">' +
+      (level == null ? "not stated" : esc((level >= 0 ? "+" : "") + fmtPx(level))) + '</span></span>');
+    h.push('<span class="q"><span class="k">chg %</span><span class="v ' + dir + '">' +
+      (pct == null ? "not stated" : esc((pct >= 0 ? "+" : "") + pct.toFixed(2) + "%")) + '</span></span>');
+    h.push('<span class="q"><span class="k">vol</span><span class="v sm">' +
+      (vol == null ? "not stated" : esc(vol.toLocaleString("en-US"))) + '</span></span>');
+    var asD = asDate(row.asOf), bd = asDate(boardAsOf);
+    var lag = (asD && bd) ? Math.round((bd.ms - asD.ms) / 86400000) : null;
+    var stale = (lag != null && lag > STALE_DAYS);
+    h.push('<span class="q"><span class="k">as of</span><span class="v sm' + (stale ? " warn" : "") + '">' +
+      esc(row.asOf || "not stated") +
+      (stale ? esc(" stale " + lag + "d (board " + bd.iso + ")") : "") + '</span></span>');
+    box.innerHTML = h.join("");
+  }
+
+  // ---- chart -----------------------------------------------------------------
+  function destroyChart(){
+    if(TA){ try{ TA.destroy(); }catch(e){} TA = null; }
+    if(CHART){ try{ CHART.remove(); }catch(e){} CHART = null; }
+    SERIES = null;
+    PLOTTED = 0;
+    OHLC_EL = null;
+    var box = $("chChart");
+    if(box) box.innerHTML = "";
+  }
+  // The bar under the crosshair, as a figure: the session, its four prices and
+  // the change from the session before it. Hidden while the pointer is off the
+  // pane, so the pane is never carrying a stale readout.
+  function wireCrosshair(box, mapped){
+    var el = document.createElement("div");
+    el.className = "ch-ohlc";
+    box.appendChild(el);
+    OHLC_EL = el;
+    try{
+      CHART.subscribeCrosshairMove(function(param){
+        if(!OHLC_EL) return;
+        if(!param || !param.time || !param.point || param.point.x < 0 || param.point.y < 0){
+          OHLC_EL.className = "ch-ohlc"; OHLC_EL.textContent = ""; return;
+        }
+        var d = param.seriesData ? param.seriesData.get(SERIES) : null;
+        var t = String(param.time);
+        if(d && d.open !== undefined && d.high !== undefined && d.low !== undefined && d.close !== undefined){
+          var idx = -1;
+          for(var i = 0; i < mapped.length; i++){ if(String(mapped[i].time) === t){ idx = i; break; } }
+          var prev = (idx > 0) ? num(mapped[idx - 1].close) : null;
+          var c = num(d.close);
+          var pc = (prev != null && prev !== 0 && c != null) ? ((c - prev) / prev * 100.0) : null;
+          var dir = pc == null ? "nofig" : (pc > 0 ? "up" : (pc < 0 ? "down" : "flat"));
+          OHLC_EL.innerHTML = "<b>" + esc(t) + "</b> O <b>" + esc(fmtPx(d.open)) + "</b>" +
+            " H <b>" + esc(fmtPx(d.high)) + "</b> L <b>" + esc(fmtPx(d.low)) + "</b>" +
+            " C <b>" + esc(fmtPx(d.close)) + "</b>" +
+            (pc == null ? "" : ' <span class="' + dir + '">' + esc((pc >= 0 ? "+" : "") + pc.toFixed(2) + "%") + "</span>");
+        } else if(d && d.value !== undefined && isFinite(Number(d.value))){
+          OHLC_EL.innerHTML = "<b>" + esc(t) + "</b> <b>" + esc(fmtPx(d.value)) + "</b>";
+        } else {
+          OHLC_EL.className = "ch-ohlc"; OHLC_EL.textContent = ""; return;
+        }
+        OHLC_EL.className = "ch-ohlc on";
+      });
+    }catch(e){}
+  }
+  function applyScale(){
+    if(!CHART) return;
+    var mode = SCALE.log ? 1 : (SCALE.pct ? 2 : 0);
+    try{ CHART.priceScale("right").applyOptions({mode: mode}); }catch(e){}
+    try{ if(SERIES) SERIES.priceScale().applyOptions({mode: mode}); }catch(e){}
+    $("scPct").classList.toggle("on", SCALE.pct);
+    $("scLog").classList.toggle("on", SCALE.log);
+    $("scAuto").classList.toggle("on", !SCALE.pct && !SCALE.log);
+  }
+  function paintType(){
+    var label = null;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ty]"), function(b){
+      var on = b.getAttribute("data-ty") === TYPE;
+      b.classList.toggle("on", on);
+      // the menu button names the type that is plotted, so the chart says what
+      // it is without the list being open
+      if(on) label = (b.textContent || "").trim();
+    });
+    var el = $("tyLabel");
+    if(el && label) el.textContent = label.toLowerCase();
+  }
+  // the ticker badge was removed from the bar; these writes are kept behind a
+  // guard so a later change that puts it back needs no other edit
+  function setTkr(v){ var e = $("chTkr"); if(e) e.textContent = v; }
+
+  function paintRange(){
+    Array.prototype.forEach.call(document.querySelectorAll("[data-rng]"), function(b){
+      b.classList.toggle("on", b.getAttribute("data-rng") === RANGE);
+    });
+    var cb = $("calBtn");
+    if(cb){
+      var on = (RANGE === "CUSTOM" && !!CUSTOM);
+      cb.classList.toggle("on", on);
+      cb.setAttribute("title", on ? ("Custom range: " + CUSTOM.from + " to " + CUSTOM.to)
+                                  : "Custom date range");
+    }
+  }
+
+  // ---- the calendar ----------------------------------------------------------
+  // It is bounded by the archive, not by today: the inputs cannot be dragged
+  // past the first and last published session, and the note under them counts
+  // the sessions the chosen window actually holds BEFORE apply is pressed. A
+  // picker that cheerfully accepts 1994 and then blanks the chart is a picker
+  // that makes the user doubt the data rather than the dates.
+  function calBounds(){
+    var src = BARS.length ? BARS : FALLBACK;
+    if(!src.length) return null;
+    return {first: String(src[0].t).slice(0, 10), last: String(src[src.length - 1].t).slice(0, 10)};
+  }
+  function calCount(from, to){
+    var src = BARS.length ? BARS : FALLBACK;
+    var n = 0;
+    for(var i = 0; i < src.length; i++){
+      var t = String(src[i].t);
+      if(t >= from && t <= to) n++;
+    }
+    return n;
+  }
+  function calNote(){
+    var note = $("calNote"), f = $("calFrom"), t = $("calTo");
+    if(!note || !f || !t) return 0;
+    var from = f.value, to = t.value;
+    if(!from || !to){ note.className = "calnote"; note.textContent = "pick a first and a last day"; return 0; }
+    if(from > to){ note.className = "calnote bad"; note.textContent = "the first day is after the last day"; return 0; }
+    var n = calCount(from, to);
+    if(!n){
+      note.className = "calnote bad";
+      note.textContent = "no published sessions in that window";
+      return 0;
+    }
+    note.className = "calnote";
+    note.textContent = n + (n === 1 ? " published session" : " published sessions");
+    return n;
+  }
+  function calSeed(){
+    var b = calBounds(), f = $("calFrom"), t = $("calTo");
+    if(!b || !f || !t) return;
+    f.min = t.min = b.first;
+    f.max = t.max = b.last;
+    if(CUSTOM){ f.value = CUSTOM.from; t.value = CUSTOM.to; }
+    else {
+      // seed with what is on screen, so the picker opens on the view you are
+      // already looking at rather than on an empty pair of boxes
+      var v = visibleBars();
+      f.value = v.length ? String(v[0].t).slice(0, 10) : b.first;
+      t.value = v.length ? String(v[v.length - 1].t).slice(0, 10) : b.last;
+    }
+    calNote();
+  }
+
+  function render(){
+    if(!SYM){ setTkr("no security"); renderEmpty("NO SECURITY SELECTED", ""); return; }
+    if(WITHHELD){
+      // The snapshot states outright that the stored value is not a session
+      // price. Drawing the archive's bars for it would put that value on a price
+      // axis, so nothing is drawn. The reason is the file's own field, so it is
+      // the one thing carried into the state.
+      renderEmpty("NO PRICE", WITHHOLD_REASON ? String(WITHHOLD_REASON) : "");
+      return;
+    }
+    if(!BARS.length && !FALLBACK.length){
+      if(!BOARD) renderEmpty("NO MARKET SNAPSHOT", "");
+      else renderEmpty("NO PRICE HISTORY", "");
+      return;
+    }
+    var bars = visibleBars();
+    var box = $("chChart");
+    destroyChart();
+    box.innerHTML = "";
+    var MINT = "#33e29a", RED = "#f87171";
+    var mapped = bars.map(function(b){
+      return {time: b.t, open: num(b.o), high: num(b.h), low: num(b.l), close: num(b.c), value: num(b.c), volume: num(b.v)};
+    });
+    if(!mapped.length){ renderEmpty("NO BARS IN RANGE", ""); return; }
+    HASVOL = bars.some(function(b){ var v = num(b.v); return v != null && v > 0; });
+    var IND = indStack(bars);
+    var w = Math.max(box.clientWidth || 900, 260);
+    // The floor used to be 220. In a short pane the box is smaller than that,
+    // so the canvas was drawn taller than the space it had and the bottom of
+    // the chart - the axis, and the last few bars' feet - was clipped away.
+    // Match the box instead, down to a height where candles still read.
+    var h = Math.max(box.clientHeight || 520, 80);
+    try{
+      CHART = LightweightCharts.createChart(box, {
+        layout:{background:{color:"transparent"},textColor:"#9a9a9a",fontFamily:"Oxygen Mono, monospace",fontSize:10},
+        grid:{vertLines:{color:"rgba(38,38,38,.5)"},horzLines:{color:"rgba(38,38,38,.5)"}},
+        rightPriceScale:{borderColor:"#262626"},
+        // maxBarSpacing caps how fat a candle may get. fitContent spreads
+        // whatever is in view across the full width, so a window holding one or
+        // two sessions - which the calendar now makes easy to ask for - drew a
+        // single candle as a 330px green slab. The bars stay bars; the view
+        // simply stops short of the right edge when there are few of them.
+        timeScale:{borderColor:"#262626",timeVisible:false,rightOffset:1,barSpacing:9,
+                   minBarSpacing:0.001,maxBarSpacing:24},
+        crosshair:{mode:1},
+        handleScroll:true,
+        handleScale:true,
+        localization:{priceFormatter:function(p){ return p >= 1000 ? p.toLocaleString(undefined,{maximumFractionDigits:0}) : p.toFixed(2); }},
+        width:w, height:h
+      });
+    }catch(e){
+      renderEmpty("CHART ENGINE UNAVAILABLE", "");
+      return;
+    }
+
+    // The two shapes every series below is built from. A bar missing any of its
+    // four prices is not drawn: a candle built out of a missing open or high is
+    // an invented bar, and a line point built out of a missing close is a line
+    // through a day that never printed.
+    function ohlc(){
+      return mapped.map(function(b){
+        return {time:b.time, open:b.open, high:b.high, low:b.low, close:b.close};
+      }).filter(function(p){
+        return p.open != null && p.high != null && p.low != null && p.close != null;
+      });
+    }
+    function closes(){
+      return mapped.filter(function(p){ return p.close != null; })
+                   .map(function(p){ return {time:p.time, value:p.close}; });
+    }
+    // Heikin Ashi, by its definition and nothing else:
+    //   close = (O+H+L+C)/4
+    //   open  = (previous HA open + previous HA close)/2, seeded (O+C)/2
+    //   high  = max(H, HA open, HA close)    low = min(L, HA open, HA close)
+    function heikin(src){
+      var out = [], po = null, pc = null;
+      for(var i = 0; i < src.length; i++){
+        var b = src[i];
+        var hc = (b.open + b.high + b.low + b.close) / 4;
+        var ho = (po === null) ? (b.open + b.close) / 2 : (po + pc) / 2;
+        out.push({time:b.time, open:ho, close:hc,
+                  high: Math.max(b.high, ho, hc), low: Math.min(b.low, ho, hc)});
+        po = ho; pc = hc;
+      }
+      return out;
+    }
+
+    if(TYPE === "candle"){
+      SERIES = CHART.addSeries(LightweightCharts.CandlestickSeries, {
+        upColor:MINT, downColor:RED, borderUpColor:MINT, borderDownColor:RED,
+        wickUpColor:MINT, wickDownColor:RED,
+        // the level at the last price, drawn dashed with its label on the right axis
+        priceLineVisible:true, priceLineColor:MINT, priceLineWidth:1, priceLineStyle:2
+      });
+      var candlePts = ohlc();
+      PLOTTED = candlePts.length;
+      SERIES.setData(candlePts);
+    } else if(TYPE === "hollow" || TYPE === "heikin"){
+      // HOLLOW CANDLES leave the up body empty and fill the down body, so a
+      // rising bar reads as an outline. HEIKIN ASHI is the same mark over
+      // averaged bars: HA close is the bar's own mean, HA open the mean of the
+      // previous HA bar. It is a SMOOTHING, not a price: the first bar has no
+      // previous HA bar, so it is seeded from the real open and close, and the
+      // legend keeps naming the real close, because that is the traded figure.
+      var src = ohlc();
+      if(TYPE === "heikin") src = heikin(src);
+      SERIES = CHART.addSeries(LightweightCharts.CandlestickSeries, {
+        upColor: TYPE === "hollow" ? "rgba(0,0,0,0)" : MINT, downColor:RED,
+        borderUpColor:MINT, borderDownColor:RED, wickUpColor:MINT, wickDownColor:RED,
+        priceLineVisible:true, priceLineColor:MINT, priceLineWidth:1, priceLineStyle:2
+      });
+      PLOTTED = src.length;
+      SERIES.setData(src);
+    } else if(TYPE === "bars" || TYPE === "hlc"){
+      // HLC bars are the same mark with the OPEN tick hidden, which is what
+      // makes them HLC rather than OHLC. Nothing is invented either way.
+      SERIES = CHART.addSeries(LightweightCharts.BarSeries, {
+        upColor:MINT, downColor:RED, openVisible: TYPE === "bars", thinBars:true,
+        priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      var barPts = ohlc();
+      PLOTTED = barPts.length;
+      SERIES.setData(barPts);
+    } else if(TYPE === "area"){
+      SERIES = CHART.addSeries(LightweightCharts.AreaSeries, {
+        lineColor:MINT, topColor:"rgba(51,226,154,.25)", bottomColor:"rgba(51,226,154,0)",
+        lineWidth:2, priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      var areaPts = closes();
+      PLOTTED = areaPts.length;
+      SERIES.setData(areaPts);
+    } else if(TYPE === "baseline"){
+      // The baseline is the FIRST close in the window, so the shading says
+      // "above or below where this range started". A zero baseline would shade
+      // the whole chart on any security that has never traded negative.
+      var basePts = closes();
+      var base = basePts.length ? basePts[0].value : 0;
+      SERIES = CHART.addSeries(LightweightCharts.BaselineSeries, {
+        baseValue:{type:"price", price:base},
+        topLineColor:MINT, topFillColor1:"rgba(51,226,154,.28)", topFillColor2:"rgba(51,226,154,0)",
+        bottomLineColor:RED, bottomFillColor1:"rgba(248,113,113,0)", bottomFillColor2:"rgba(248,113,113,.28)",
+        lineWidth:2, priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      PLOTTED = basePts.length;
+      SERIES.setData(basePts);
+    } else if(TYPE === "columns"){
+      SERIES = CHART.addSeries(LightweightCharts.HistogramSeries, {
+        color:MINT, priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      var colPts = closes().map(function(p, i, a){
+        var prev = i ? a[i - 1].value : p.value;
+        return {time:p.time, value:p.value, color: p.value < prev ? RED : MINT};
+      });
+      PLOTTED = colPts.length;
+      SERIES.setData(colPts);
+    } else if(TYPE === "step" || TYPE === "linemk"){
+      SERIES = CHART.addSeries(LightweightCharts.LineSeries, {
+        color:MINT, lineWidth:2,
+        lineType: TYPE === "step" ? 1 : 0,          // 1 = with steps
+        pointMarkersVisible: TYPE === "linemk",
+        priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      var stepPts = closes();
+      PLOTTED = stepPts.length;
+      SERIES.setData(stepPts);
+    } else {
+      SERIES = CHART.addSeries(LightweightCharts.LineSeries, {
+        color:MINT, lineWidth:2, priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      var linePts = closes();
+      PLOTTED = linePts.length;
+      SERIES.setData(linePts);
+    }
+
+    // overlay indicators: addLine drops every null, so a window the series cannot
+    // fill plots NOTHING rather than a line started from missing bars
+    function addLine(valsArr, color, width, style){
+      if(!valsArr) return null;
+      var s = CHART.addSeries(LightweightCharts.LineSeries, {
+        color:color, lineWidth:width||1, lineStyle:style||0,
+        priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false
+      });
+      var data = [];
+      for(var i = 0; i < mapped.length; i++){
+        var v = valsArr[i];
+        if(v == null || !isFinite(v)) continue;
+        data.push({time: mapped[i].time, value: v});
+      }
+      s.setData(data);
+      return s;
+    }
+    if(!IND.missing){
+      if(INDS.sma) addLine(IND.sma, "#1ecfb0", 1);
+      if(INDS.ema) addLine(IND.ema, "#33e29a", 1, 2);
+      if(INDS.bb){
+        addLine(IND.bb.upper, "#1ecfb0", 1, 2);
+        addLine(IND.bb.middle, "#9a9a9a", 1);
+        addLine(IND.bb.lower, "#1ecfb0", 1, 2);
+      }
+    }
+    // subpanes: volume, then any oscillator, each in its own pane below the price
+    var paneIdx = 1;
+    if(INDS.vol && HASVOL){
+      var vp = CHART.addSeries(LightweightCharts.HistogramSeries, {priceFormat:{type:"volume"}}, paneIdx++);
+      var vdata = [];
+      for(var vi = 0; vi < mapped.length; vi++){
+        var vv = IND.missing ? null : IND.vol[vi];
+        if(vv == null || !isFinite(vv)) continue;    // no published volume: plot nothing, never a zero
+        vdata.push({time: mapped[vi].time, value: vv,
+          color: (num(bars[vi].c) != null && num(bars[vi].o) != null && Number(bars[vi].c) >= Number(bars[vi].o))
+            ? "rgba(51,226,154,.45)" : "rgba(248,113,113,.45)"});
+      }
+      vp.setData(vdata);
+    }
+    if(INDS.rsi && !IND.missing){
+      var rp = CHART.addSeries(LightweightCharts.LineSeries, {color:"#1ecfb0", lineWidth:1,
+        priceLineVisible:false, lastValueVisible:true, crosshairMarkerVisible:false}, paneIdx++);
+      rp.setData(mapped.map(function(b, i){ return {time:b.time, value: IND.rsi[i]}; })
+        .filter(function(p){ return p.value != null && isFinite(p.value); }));
+    }
+    if(INDS.macd && !IND.missing){
+      var mp = paneIdx++;
+      var hl = CHART.addSeries(LightweightCharts.HistogramSeries, {priceLineVisible:false, lastValueVisible:false}, mp);
+      hl.setData(mapped.map(function(b, i){ return {time:b.time, value: IND.macd.hist[i]}; })
+        .filter(function(p){ return p.value != null && isFinite(p.value); }));
+      var ml = CHART.addSeries(LightweightCharts.LineSeries, {color:"#1ecfb0", lineWidth:1,
+        priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false}, mp);
+      ml.setData(mapped.map(function(b, i){ return {time:b.time, value: IND.macd.line[i]}; })
+        .filter(function(p){ return p.value != null && isFinite(p.value); }));
+      var ms = CHART.addSeries(LightweightCharts.LineSeries, {color:"#e0a340", lineWidth:1,
+        priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false}, mp);
+      ms.setData(mapped.map(function(b, i){ return {time:b.time, value: IND.macd.signal[i]}; })
+        .filter(function(p){ return p.value != null && isFinite(p.value); }));
+    }
+    try{ CHART.timeScale().fitContent(); }catch(e){}
+    applyScale();
+    wireCrosshair(box, mapped);
+    attachTools(bars, IND);
+    paintLegend(bars, IND);
+
+    // SIZE THE CANVAS BITMAPS. Passing width and height to createChart() sets
+    // the canvases' CSS size but leaves their BITMAPS at the html default of
+    // 300x150: measured here on 2026-12-05, a chart displayed at 936x600 was
+    // being painted into 300x150 and stretched, a 3.1x upscale, which is why
+    // the price badge and the axis figures looked soft. It corrected itself the
+    // moment the reader dragged the panel, because that path calls
+    // applyOptions() again - so the defect was invisible to anyone who resized
+    // and permanent for anyone who did not.
+    //
+    // Re-applying the same size once, after the series and the extra panes
+    // exist, is what binds the bitmaps. Two frames, because the first frame can
+    // still be measuring: the second reads a settled box. requestAnimationFrame
+    // rather than a timeout so it lands before the reader sees a painted frame.
+    var sizeOnce = function(){
+      try{
+        if(!CHART) return;
+        var bb = $("chChart"); if(!bb) return;
+        CHART.applyOptions({width:  Math.max(bb.clientWidth  || 900, 260),
+                            height: Math.max(bb.clientHeight || 520, 80)});
+      }catch(e){}
+    };
+    if(typeof requestAnimationFrame === "function"){
+      requestAnimationFrame(function(){ requestAnimationFrame(sizeOnce); });
+    } else {
+      setTimeout(sizeOnce, 0);
+    }
+  }
+
+  // A panel with nothing to draw states the state and stops: the title, and a
+  // reason only where the reason is a value the file itself carries. It does not
+  // name the key it tried, describe what the archive holds, or tell the reader
+  // where to click.
+  function renderEmpty(title, state){
+    destroyChart();
+    var box = $("chChart");
+    box.innerHTML = '<div class="ch-empty"><div class="np">' + esc(title) + '</div>' +
+      (state ? '<div>' + esc(state) + '</div>' : '') + '</div>';
+    $("chLegend").innerHTML = esc(title) + (state ? " &middot; " + esc(state) : "");
+  }
+
+  // ---- drawing tools: MXChartTools does the work, this panel wires it --------
+  // The rail carries the tool NAMES. The badge carries the drawing count. What
+  // is not on screen is an instruction for operating either: a reader who picks
+  // up the trendline tool has the whole chart to drag on, and the module's own
+  // Escape handler is the documented way out.
+  function attachTools(bars, IND){
+    var host = $("chChart");
+    if(!(window.MXChartTools && window.MXChartTools.attach && CHART && SERIES && host && bars.length)){
+      paintTools(); return;
+    }
+    // The time domain the anchors are indexed against is the WHOLE active series,
+    // so a line drawn on a 1Y view stays on its own bars after switching to 5D.
+    var full = (BARS.length ? BARS : FALLBACK);
+    var times = ((full && full.length >= bars.length) ? full : bars).map(function(b){ return String(b.t); });
+    try{
+      TA = window.MXChartTools.attach({
+        chart: CHART, series: SERIES, host: host,
+        key: HISTKEY || (EX + ":" + String(SYM).toUpperCase()),
+        bars: bars, times: times,
+        onChange: function(){ paintTools(); }
+      });
+    }catch(e){ TA = null; }
+    paintTools();
+  }
+  function paintTools(){
+    var t = TA ? TA.toolName() : "none";
+    Array.prototype.forEach.call(document.querySelectorAll("[data-tool]"), function(b){
+      b.classList.toggle("on", b.getAttribute("data-tool") === t);
+    });
+    var n = TA ? TA.count() : 0;
+    var box = $("drawCount");
+    var words = n + (n === 1 ? " DRAWING" : " DRAWINGS");
+    if(!window.MXChartTools){
+      words = "TOOLS UNAVAILABLE";
+      box.classList.add("warnb");
+    } else {
+      box.classList.remove("warnb");
+      if(TA && window.MXChartTools.drawingsReadOnly && window.MXChartTools.drawingsReadOnly()){
+        words = n + (n === 1 ? " DRAWING" : " DRAWINGS") + ", NOT SAVED";
+      }
+    }
+    box.textContent = words;
+    box.title = words;
+    var dead = !window.MXChartTools;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-tool],#railClear,#railUndo,#railRedo,#railMagnet,#railLock,#railHide"), function(b){
+      b.disabled = dead;
+    });
+    // A mode's button carries its own state, so the rail shows at a glance what
+    // is armed without the reader having to try a tool to find out.
+    if(TA && TA.magnetOn){
+      var m = $("railMagnet"), l = $("railLock"), hd = $("railHide");
+      if(m) m.classList.toggle("on", TA.magnetOn());
+      if(l) l.classList.toggle("on", TA.lockedOn());
+      if(hd) hd.classList.toggle("on", TA.hiddenOn());
+    }
+    // UNDO AND REDO SHOW WHETHER THEY HAVE ANYTHING TO DO. A control that is
+    // always live and does nothing teaches a reader to stop trusting it.
+    if(TA && TA.canUndo){
+      var u = $("railUndo"), r = $("railRedo");
+      if(u) u.disabled = dead || !TA.canUndo();
+      if(r) r.disabled = dead || !TA.canRedo();
+    }
+  }
+  function setTool(name){
+    if(!TA) return;
+    TA.setTool(name);
+    paintTools();
+  }
+  function clearDrawings(){
+    if(!TA) return;
+    TA.clearAll();
+    paintTools();
+  }
+
+  // ---- legend: the figures in view and the state of every window ------------
+  // A legend line carries the data, not an account of the panel. The history
+  // key, the word "published", the account of what the volume pane is coloured
+  // by and the note about Escape were all documentation; they were also the only
+  // place the reader met an internal record key, so they are gone. What is left
+  // is the as-of date, the bar counts, and the indicator lengths with their
+  // values. An indicator the series cannot fill states that and nothing else.
+  function paintLegend(bars, IND){
+    var parts = [], warn = [];
+    var src = BARS.length ? BARS : FALLBACK;
+    parts.push("bars <b>" + bars.length + "</b>/<b>" + src.length + "</b>");
+    var lastT = src.length ? String(src[src.length - 1].t) : null;
+    if(lastT) parts.push("last bar <b>" + esc(lastT) + "</b>");
+    if(MONTHLY_ONLY) warn.push("MONTHLY BARS");
+    var I = TAAPI();
+    if(!window.MXChartTools) warn.push("DRAWING TOOLS UNAVAILABLE");
+    if(!I){
+      if(INDS.sma || INDS.ema || INDS.bb || INDS.rsi || INDS.macd) warn.push("INDICATORS UNAVAILABLE");
+    } else {
+      if(INDS.sma){
+        var v = lastValue(IND.sma);
+        if(v == null) warn.push("SMA(" + IND.smaLen + "): NOT PLOTTED");
+        else parts.push("SMA(" + IND.smaLen + ") <b>" + v.toFixed(2) + "</b>");
+      }
+      if(INDS.ema){
+        var ve = lastValue(IND.ema);
+        if(ve == null) warn.push("EMA(" + IND.emaLen + "): NOT PLOTTED");
+        else parts.push("EMA(" + IND.emaLen + ") <b>" + ve.toFixed(2) + "</b>");
+      }
+      if(INDS.bb){
+        var vb = lastValue(IND.bb.middle);
+        if(vb == null) warn.push("BOLLINGER(20): NOT PLOTTED");
+        else parts.push("BB(20,2) mid <b>" + vb.toFixed(2) + "</b>");
+      }
+      if(INDS.rsi){
+        var vr = lastValue(IND.rsi);
+        if(vr == null) warn.push("RSI(14): NOT PLOTTED");
+        else parts.push("RSI(14) <b>" + vr.toFixed(1) + "</b>");
+      }
+      if(INDS.macd){
+        var vm = lastValue(IND.macd.line);
+        if(vm == null) warn.push("MACD(12,26,9): NOT PLOTTED");
+        else parts.push("MACD line <b>" + vm.toFixed(4) + "</b>");
+      }
+      if(INDS.vol && !HASVOL) warn.push("VOLUME: NOT PLOTTED");
+    }
+    // staleness is a figure about the bars, so it stays: the date is the last
+    // bar already listed above and the count is how many days behind it is
+    if(lastT){
+      var d = asDate(lastT);
+      if(d){
+        var age = Math.round((todayMs() - d.ms) / 86400000);
+        if(age > STALE_DAYS) warn.push("stale " + age + "d");
+      }
+    }
+    $("chLegend").innerHTML = parts.join(" &middot; ") +
+      warn.map(function(x){ return '<div class="warn">' + esc(x) + "</div>"; }).join("");
+  }
+
+  // ---- indicator menu --------------------------------------------------------
+  function loadIndState(){
+    try{
+      var I = window.MXChartTools && window.MXChartTools.loadInds && window.MXChartTools.loadInds();
+      if(!I) return;
+      IND_KEYS.forEach(function(k){ if(I[k] != null) INDS[k] = !!I[k]; });
+      ["smaLen","emaLen"].forEach(function(k){
+        var n = Math.round(Number(I[k]));
+        if(isFinite(n) && n >= 2 && n <= 500) INDS[k] = n;
+      });
+    }catch(e){}
+  }
+  function saveIndState(){
+    if(!(window.MXChartTools && window.MXChartTools.saveInds)) return;
+    window.MXChartTools.saveInds({sma:!!INDS.sma, smaLen:INDS.smaLen, ema:!!INDS.ema, emaLen:INDS.emaLen,
+      bb:!!INDS.bb, vol:!!INDS.vol, rsi:!!INDS.rsi, macd:!!INDS.macd});
+  }
+  function paintIndMenu(){
+    $("ckSma").checked = !!INDS.sma; $("ckEma").checked = !!INDS.ema;
+    $("ckBb").checked = !!INDS.bb; $("ckVol").checked = !!INDS.vol;
+    $("ckRsi").checked = !!INDS.rsi; $("ckMacd").checked = !!INDS.macd;
+    $("lenSma").value = INDS.smaLen; $("lenEma").value = INDS.emaLen;
+  }
+
+  // ---- boot ------------------------------------------------------------------
+  function matchRow(rows, sym){
+    var s = String(sym).toUpperCase(), bare = s.split(".")[0];
+    function exact(r){ return String(r.sym || "").toUpperCase() === s || String(r.ticker || "").toUpperCase() === s; }
+    function bareSame(r){
+      return String(r.sym || "").toUpperCase().split(".")[0] === bare ||
+             String(r.ticker || "").toUpperCase().split(".")[0] === bare;
+    }
+    for(var i = 0; i < rows.length; i++){ if(exact(rows[i])) return rows[i]; }
+    for(var j = 0; j < rows.length; j++){ if(bareSame(rows[j])) return rows[j]; }
+    return null;
+  }
+
+  function wire(){
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ty]"), function(b){
+      b.addEventListener("click", function(){
+        TYPE = b.getAttribute("data-ty");
+        var m = $("tyMenu"); if(m) m.classList.remove("open");   // picking closes the list
+        paintType(); render();
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-rng]"), function(b){
+      b.addEventListener("click", function(){
+        RANGE = b.getAttribute("data-rng");
+        CUSTOM = null;                       // a named range replaces the window
+        var cm = $("calMenu"); if(cm) cm.classList.remove("open");
+        paintRange(); render();
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-tool]"), function(b){
+      b.addEventListener("click", function(){ setTool(b.getAttribute("data-tool")); });
+    });
+    $("railMagnet").addEventListener("click", function(){ if(TA && TA.setMagnet){ TA.setMagnet(!TA.magnetOn()); paintTools(); } });
+    $("railLock").addEventListener("click", function(){ if(TA && TA.setLocked){ TA.setLocked(!TA.lockedOn()); paintTools(); } });
+    $("railHide").addEventListener("click", function(){ if(TA && TA.setHidden){ TA.setHidden(!TA.hiddenOn()); paintTools(); } });
+    $("railUndo").addEventListener("click", function(){ if(TA && TA.undo){ TA.undo(); paintTools(); } });
+    $("railRedo").addEventListener("click", function(){ if(TA && TA.redo){ TA.redo(); paintTools(); } });
+    // The shortcuts every chart has. They are bound on the panel, not the
+    // document, so they cannot fight the terminal's own keys when another
+    // window has the reader's attention.
+    document.addEventListener("keydown", function(e){
+      if(!TA) return;
+      var mod = e.ctrlKey || e.metaKey;
+      if(!mod) return;
+      var k = String(e.key || "").toLowerCase();
+      if(k === "z" && !e.shiftKey){ e.preventDefault(); if(TA.undo){ TA.undo(); paintTools(); } }
+      else if((k === "y") || (k === "z" && e.shiftKey)){ e.preventDefault(); if(TA.redo){ TA.redo(); paintTools(); } }
+    });
+    $("railClear").addEventListener("click", clearDrawings);
+    $("indBtn").addEventListener("click", function(){
+      $("indMenu").classList.toggle("open");
+      $("tyMenu").classList.remove("open");          // one list open at a time
+    });
+    $("tyBtn").addEventListener("click", function(){
+      $("tyMenu").classList.toggle("open");
+      $("indMenu").classList.remove("open");
+      $("calMenu").classList.remove("open");
+    });
+    $("calBtn").addEventListener("click", function(){
+      var open = $("calMenu").classList.toggle("open");
+      $("indMenu").classList.remove("open");
+      $("tyMenu").classList.remove("open");
+      if(open) calSeed();
+    });
+    $("calFrom").addEventListener("change", calNote);
+    $("calTo").addEventListener("change", calNote);
+    $("calFrom").addEventListener("input", calNote);
+    $("calTo").addEventListener("input", calNote);
+    $("calApply").addEventListener("click", function(){
+      // REFUSE RATHER THAN BLANK. If the window holds no published session the
+      // chart would go empty and look broken; the note already says so, and the
+      // apply simply does not take.
+      if(!calNote()) return;
+      CUSTOM = {from: $("calFrom").value, to: $("calTo").value};
+      RANGE = "CUSTOM";
+      $("calMenu").classList.remove("open");
+      paintRange(); render();
+    });
+    $("calClear").addEventListener("click", function(){
+      CUSTOM = null;
+      RANGE = "6M";
+      $("calMenu").classList.remove("open");
+      paintRange(); render();
+    });
+    document.addEventListener("click", function(e){
+      if(!$("indMenu").contains(e.target)) $("indMenu").classList.remove("open");
+      if(!$("tyMenu").contains(e.target)) $("tyMenu").classList.remove("open");
+      if(!$("calMenu").contains(e.target)) $("calMenu").classList.remove("open");
+    });
+    document.addEventListener("keydown", function(e){
+      if(e.key !== "Escape") return;
+      $("indMenu").classList.remove("open");
+      $("tyMenu").classList.remove("open");
+      $("calMenu").classList.remove("open");
+    });
+    IND_KEYS.forEach(function(k){
+      var el = $("ck" + k.charAt(0).toUpperCase() + k.slice(1));
+      if(el) el.addEventListener("change", function(){ INDS[k] = !!el.checked; saveIndState(); render(); });
+    });
+    $("lenSma").addEventListener("change", function(){ INDS.smaLen = Math.max(2, Math.min(500, Math.round(Number(this.value) || 20))); saveIndState(); paintIndMenu(); render(); });
+    $("lenEma").addEventListener("change", function(){ INDS.emaLen = Math.max(2, Math.min(500, Math.round(Number(this.value) || 20))); saveIndState(); paintIndMenu(); render(); });
+    $("scPct").addEventListener("click", function(){ SCALE.pct = !SCALE.pct; SCALE.log = false; applyScale(); });
+    $("scLog").addEventListener("click", function(){ SCALE.log = !SCALE.log; SCALE.pct = false; applyScale(); });
+    $("scAuto").addEventListener("click", function(){ SCALE.pct = false; SCALE.log = false; applyScale(); try{ CHART.priceScale("right").applyOptions({autoScale:true}); }catch(e){} });
+    // The fullscreen button was removed from the strip (owner, 2026-12-05). The
+    // RESIZE handler below stays: the pane can still be resized by the shell, and
+    // a browser can still go fullscreen by its own key, so the canvas must still
+    // be re-measured when it happens.
+    document.addEventListener("fullscreenchange", function(){
+      setTimeout(function(){
+        try{
+          if(!CHART) return;
+          var b = $("chChart");
+          CHART.applyOptions({width: Math.max(b.clientWidth || 900, 260), height: Math.max(b.clientHeight || 520, 80)});
+          applyScale();
+        }catch(e){}
+      }, 140);
+    });
+    // Escape releases an armed tool (the module also listens, in the capture phase;
+    // this keeps the rail in step when the module's own handler runs first)
+    document.addEventListener("keydown", function(e){ if(e.key === "Escape") paintTools(); });
+    var rt;
+    function fitChart(){
+      try{
+        if(!CHART) return;
+        var b = $("chChart"); if(!b) return;
+        CHART.applyOptions({width:  Math.max(b.clientWidth  || 900, 260),
+                            height: Math.max(b.clientHeight || 420, 80)});
+        applyScale();
+      }catch(e){}
+    }
+    window.addEventListener("resize", function(){ clearTimeout(rt); rt = setTimeout(fitChart, 80); });
+    // the pane resizes when the reader drags the window, which fires no window resize:
+    // watch the element itself so the chart reflows the way a TradingView pane does
+    if(typeof ResizeObserver === "function"){
+      var seen = {w: 0, h: 0};
+      var ro = new ResizeObserver(function(){
+        var b = $("chChart"); if(!b) return;
+        var w = b.clientWidth, h = b.clientHeight;
+        if(Math.abs(w - seen.w) < 2 && Math.abs(h - seen.h) < 2) return;
+        seen.w = w; seen.h = h;
+        clearTimeout(rt); rt = setTimeout(fitChart, 60);
+      });
+      try{ ro.observe($("chChart")); }catch(e){}
+    }
+    setTimeout(fitChart, 220);
+  }
+
+  // the proof surface: what the panel believes, readable from the DOM
+  window.__mtChartState = function(){
+    var mode = null;
+    try{ mode = CHART.priceScale("right").options().mode; }catch(e){}
+    var v = visibleBars();
+    var lastB = v.length ? v[v.length - 1] : null;
+    return {
+      tools: !!window.MXChartTools,
+      indicatorNames: window.MXChartTools ? Object.keys(window.MXChartTools.indicators || {}) : [],
+      type: TYPE, range: RANGE, priceScaleMode: mode,
+      customFrom: CUSTOM ? CUSTOM.from : null,
+      customTo: CUSTOM ? CUSTOM.to : null,
+      barsInView: v.length, barsPublished: (BARS.length ? BARS.length : FALLBACK.length),
+      barsPlotted: PLOTTED,
+      rangeBars: RANGE_BARS[RANGE] || null,
+      rangeTable: RANGE_BARS,
+      histKey: HISTKEY, monthlyOnly: MONTHLY_ONLY,
+      sym: SYM, applied: APPLIED, pending: PENDING,
+      firstBar: v.length ? String(v[0].t) : null,
+      lastBar: lastB ? String(lastB.t) : null,
+      lastOhlc: lastB ? {t: String(lastB.t), o: num(lastB.o), h: num(lastB.h), l: num(lastB.l), c: num(lastB.c)} : null,
+      seriesPlotted: !!(SERIES && typeof SERIES.options === "function"),
+      tool: TA ? TA.toolName() : null, drawings: TA ? TA.count() : null,
+      drawingsItems: TA ? TA.items() : null, inds: INDS,
+      crosshair: OHLC_EL && OHLC_EL.className.indexOf("on") >= 0 ? OHLC_EL.textContent : null
+    };
+  };
+  window.__mtSetLen = function(k, n){ INDS[k] = n; saveIndState(); paintIndMenu(); render(); };
+  window.__mtSetTool = setTool;
+  window.__mtRender = render;
+
+  // ---- load one security ------------------------------------------------------
+  // Every value this panel shows for a security lives in the module state above
+  // (SYM, BOARD, STOCK, BARS, FALLBACK, HISTKEY, WITHHELD), and THIS function is
+  // the only place that fills it. That is the whole point: a panel that loads a
+  // security once in init() and then only swaps SYM shows the first security
+  // forever. chShow() did exactly that - it set SYM and called loadHistory() but
+  // threw the resolved history away, so BARS stayed the bars of the security the
+  // panel opened with, STOCK stayed its market row, and the ticker, the name,
+  // the quote strip and the drawn candles all kept it while the legend (which
+  // reads HISTKEY) moved on. Every selection has to clear this state and refill
+  // it, then draw once.
+  var LOAD_SEQ = 0;    // a slower earlier load must never repaint over a later pick
+  function boardLoad(){
+    if(BOARD) return Promise.resolve(BOARD);   // the exchange cannot change for this panel
+    return get(BASE + "market_" + encodeURIComponent(EX) + ".json")
+      .then(function(b){ return b || null; })
+      .catch(function(){ return null; });      // an unreadable snapshot stays a stated state
+  }
+  function loadFor(sym){
+    var want = String(sym == null ? "" : sym).trim().toUpperCase();
+    var seq = ++LOAD_SEQ;
+    SYM = want;
+    // Clear every per-security value BEFORE the fetch, so a load that fails lands
+    // on an empty frame naming THIS security rather than on the previous
+    // security's bars. Nothing here is invented: an empty chart says no history
+    // was read, it does not draw the last security again.
+    BARS = []; FALLBACK = []; HISTKEY = ""; MONTHLY_ONLY = false;
+    // A custom window belongs to the security it was drawn for. Carrying it to
+    // the next one silently shows an empty chart for anything listed later than
+    // those dates, which reads as missing data rather than as a stale filter.
+    if(RANGE === "CUSTOM"){ CUSTOM = null; RANGE = "6M"; paintRange(); }
+    STOCK = null; WITHHELD = false; WITHHOLD_REASON = ""; HASVOL = false;
+    if(!want){
+      setTkr("no security");
+      $("chName").textContent = "";
+      renderQuote(); render();
+      return Promise.resolve();
+    }
+    setTkr(want);
+    $("chName").textContent = "";
+    renderQuote();
+    return boardLoad().then(function(board){
+      if(seq !== LOAD_SEQ) return null;
+      BOARD = board;
+      STOCK = BOARD ? matchRow(BOARD.stocks || [], want) : null;
+      WITHHELD = !!(STOCK && (STOCK.priceWithheld || STOCK.asOfWithheld || STOCK.withhold_reason));
+      WITHHOLD_REASON = STOCK && (STOCK.withhold_reason || STOCK.priceNote)
+        ? String(STOCK.withhold_reason || STOCK.priceNote) : "";
+      if(STOCK){
+        setTkr(String(STOCK.ticker || STOCK.sym || want).toUpperCase());
+        $("chName").textContent = (STOCK.name || "") + (STOCK.sector ? " \u00b7 " + STOCK.sector : "");
+      }
+      renderQuote();
+      return loadHistory();
+    }).then(function(hist){
+      if(seq !== LOAD_SEQ) return null;
+      if(hist && hist.bars && hist.bars.length){
+        BARS = hist.bars.map(function(b){
+          return {t: b.t, o: num(b.o), h: num(b.h), l: num(b.l), c: num(b.c), v: num(b.v)};
+        }).filter(function(b){ return b.t != null && num(b.c) != null; });
+        if(MONTHLY_ONLY){ FALLBACK = BARS; BARS = []; }
+      }
+      render();
+    }).catch(function(){
+      if(seq !== LOAD_SEQ) return null;
+      render();
+      renderEmpty("NO PRICE HISTORY", "");
+    });
+  }
+
+  // ---- the selection handed over by the shell --------------------------------
+  // THE NAME AND THE QUOTE DO NOT WAIT FOR A REQUEST. The shell holds this
+  // security's row already (its listing carries the snapshot's price), so it
+  // hands the row over with the selection and this panel paints the identity,
+  // the price and the change in the same task as the click: no document load,
+  // no empty frame and no request between the click and the ticker. The bars are
+  // read afterwards, and a reply that lands after a newer selection is dropped,
+  // so this frame can never end up drawing the previous security.
+  var PENDING = false;      // identity painted, the bars are still being read
+  var SEL_ASOF = null;      // the board session the shell's payload was priced at
+  var APPLIED = null;       // the security this document has already painted
+
+  function rowFromSel(sel){
+    var r = (sel && sel.row) ? sel.row : null;
+    if(!r) return null;
+    return {
+      sym: r.sym, ticker: r.ticker || r.sym, name: r.name || "",
+      price: (r.price == null ? null : r.price),
+      chgPct: (r.chgPct == null ? null : r.chgPct),
+      prevClose: (r.prevClose == null ? null : r.prevClose),
+      currency: r.currency || "",
+      asOf: r.asOf || (sel && sel.asOf) || "",
+      priceWithheld: !!r.priceWithheld,
+      withhold_reason: r.withhold_reason || ""
+    };
+  }
+  function tkOf(row, sym){
+    return String((row && (row.ticker || row.sym)) || sym || "").toUpperCase();
+  }
+  // the identity is painted and the bars are still arriving: the frame says so
+  // instead of keeping the previous security's candles on screen
+  function renderPending(sym){
+    PENDING = true;
+    destroyChart();
+    var box = $("chChart");
+    if(box) box.innerHTML = '<div class="ch-pend">READING THE PRICE HISTORY</div>';
+    var lg = $("chLegend");
+    if(lg) lg.innerHTML = esc(tkOf(STOCK, sym)) + " &middot; the price history is being read";
+  }
+  // a security this exchange's snapshot does not carry: named, and no chart
+  function renderAbsentSym(sym){
+    destroyChart();
+    PENDING = false;
+    var box = $("chChart");
+    if(box) box.innerHTML = '<div class="ch-empty"><div class="np">NOT IN THE SNAPSHOT</div>' +
+      '<div>' + esc(tkOf(null, sym)) + ' is not carried by the ' + esc(EX) + ' market snapshot.</div></div>';
+    $("chLegend").innerHTML = esc(tkOf(null, sym)) + " &middot; not in the " + esc(EX) + " snapshot";
+  }
+  // the identity and the quote, painted from the payload and from the snapshot
+  // this panel has already read. Nothing on this path is fetched.
+  function paintSel(sym, row){
+    setTkr(tkOf(row, sym));
+    $("chName").textContent = row && row.name ? String(row.name) : "";
+    renderQuote();
+  }
+  // The shell calls this directly (same origin), so the paint lands in the task
+  // that ran the click. It answers false only when this document cannot show the
+  // security at all (another exchange), which tells the shell to re-point it.
+  window.__mtApplySelection = function(sel){
+    if(!sel || !sel.sym) return false;
+    if(String(sel.ex || EX).toUpperCase() !== EX) return false;
+    var want = String(sel.sym).toUpperCase();
+    var seq = ++LOAD_SEQ;
+    SYM = want;
+    if(RANGE === "CUSTOM"){ CUSTOM = null; RANGE = "6M"; paintRange(); }
+    SEL_ASOF = sel.asOf || null;
+    // the snapshot this panel already holds answers for the new security with no
+    // request at all; the payload row is the fallback when it does not
+    STOCK = BOARD ? matchRow(BOARD.stocks || [], want) : null;
+    var row = STOCK || rowFromSel(sel);
+    // the payload row IS this security's quote row until the snapshot answers, so
+    // a frame that has not read the board yet still paints the price, not "no
+    // quote source" (this is the path a panel opened after a selection takes)
+    if(!STOCK && row) STOCK = row;
+    WITHHELD = !!(row && (row.priceWithheld || row.asOfWithheld || row.withhold_reason));
+    WITHHOLD_REASON = row && (row.withhold_reason || row.priceNote)
+      ? String(row.withhold_reason || row.priceNote) : "";
+    // the previous security's bars are gone BEFORE any request, so nothing left
+    // on this frame can be read as the new security's chart
+    BARS = []; FALLBACK = []; HISTKEY = ""; MONTHLY_ONLY = false; HASVOL = false;
+    APPLIED = want;
+    paintSel(want, row);
+    if(sel.absent){ renderAbsentSym(want); return true; }
+    // a security whose price the exchange withheld gets no price line at all, so
+    // there is no history to wait for
+    if(WITHHELD){ render(); return true; }
+    renderPending(want);
+    boardLoad().then(function(board){
+      if(seq !== LOAD_SEQ) return null;
+      if(board){
+        BOARD = board;
+        var b = matchRow(BOARD.stocks || [], want);
+        if(b){
+          // the snapshot carries the volume and the session date the payload
+          // does not, so the strip is completed from it now that it is in hand
+          STOCK = b; row = b;
+          WITHHELD = !!(b.priceWithheld || b.asOfWithheld || b.withhold_reason);
+          WITHHOLD_REASON = (b.withhold_reason || b.priceNote) ? String(b.withhold_reason || b.priceNote) : "";
+          paintSel(want, b);
+          if(WITHHELD){ render(); return null; }
+        }
+      }
+      return loadHistory();
+    }).then(function(hist){
+      if(seq !== LOAD_SEQ) return;
+      PENDING = false;
+      if(hist && hist.bars && hist.bars.length){
+        BARS = hist.bars.map(function(b){
+          return {t: b.t, o: num(b.o), h: num(b.h), l: num(b.l), c: num(b.c), v: num(b.v)};
+        }).filter(function(b){ return b.t != null && num(b.c) != null; });
+        if(MONTHLY_ONLY){ FALLBACK = BARS; BARS = []; }
+      }
+      render();
+    }).catch(function(){
+      if(seq !== LOAD_SEQ) return;
+      PENDING = false;
+      render();
+    });
+    return true;
+  };
+  if(window.addEventListener){
+    window.addEventListener("message", function(ev){
+      if(!ev || ev.origin !== location.origin) return;
+      var d = ev.data;
+      if(d && d.__mt === "selection") window.__mtApplySelection(d);
+    });
+  }
+  // A PANEL OPENED AFTER A SELECTION SHOWS THAT SECURITY AT ONCE. The shell's
+  // selection is the truth here, so a frame built without ?sym= adopts it rather
+  // than reading the exchange default first and being handed the selection on top.
+  function seedFromShell(){
+    try{
+      var p = window.parent;
+      if(!p || p === window || !p.__mtSelection) return false;
+      var sel = p.__mtSelection;
+      if(String(sel.ex || EX).toUpperCase() !== EX) return false;
+      if(SYM && String(sel.sym || "").toUpperCase() !== String(SYM).toUpperCase()) return false;
+      return window.__mtApplySelection(sel) === true;
+    }catch(e){ return false; }
+  }
+  // tell the shell this document is ready to be handed the selection
+  function announceReady(){
+    try{
+      if(window.parent && window.parent !== window) window.parent.postMessage({__mt: "sel-ready"}, location.origin);
+    }catch(e){}
+  }
+
+  function init(){
+    $("chEx").textContent = EX;
+    loadIndState();
+    paintType(); paintRange(); paintIndMenu();
+    wire();
+    if(!window.MXChartTools) paintTools();
+    // this frame can take a selection in place; the shell asks before re-pointing
+    try{ document.__mtSelAck = true; }catch(e){}
+    if(APPLIED){ announceReady(); return; }   // already handed one while parsing
+    if(seedFromShell()){ announceReady(); return; }
+    loadFor(SYM);
+    announceReady();
+  }
+
+  // SEARCH: type a ticker or a company name, pick a row, and the chart reloads for
+  // that security. It reads the SAME market file the panel already reads, so a
+  // suggestion is always a security this exchange lists; a name that matches
+  // nothing says so rather than being guessed at.
+  var CH_ROWS = null, CH_AT = -1;
+  function chRows(){
+    if(CH_ROWS) return Promise.resolve(CH_ROWS);
+    return get(BASE + "market_" + encodeURIComponent(EX) + ".json").then(function(b){
+      var rows = (b && (b.stocks || b.rows || b.securities || b.listings)) || [];
+      CH_ROWS = rows.filter(function(r){ return r && (r.sym || r.ticker); });
+      return CH_ROWS;
+    }).catch(function(){ CH_ROWS = []; return CH_ROWS; });
+  }
+  function chClose(){ var s = $("chSug"); if(s){ s.className = "ch-sug"; s.innerHTML = ""; } CH_AT = -1; }
+  // Picking a suggestion RELOADS the panel for that security: the same path the
+  // panel takes at boot, so the market row, the ticker, the name, the quote
+  // strip, the history key, the bars and the drawing all change
+  // together. It must not just set SYM and re-render: that redrew the security
+  // the panel opened with (see loadFor above).
+  function chShow(sym){
+    var s = String(sym || "").trim().toUpperCase();
+    if(!s) return;
+    loadFor(s);
+  }
+  function chPaint(list, q){
+    var box = $("chSug");
+    if(!box) return;
+    if(!list.length){
+      box.innerHTML = '<div class="none">NO ' + esc(EX) + ' SECURITY MATCHES "' + esc(q) + '"</div>';
+      box.className = "ch-sug on"; return;
+    }
+    box.innerHTML = list.slice(0, 12).map(function(r, i){
+      var t = String(r.ticker || r.sym || "").replace(/\.JO$/, "");
+      return '<div class="r' + (i === CH_AT ? " sel" : "") + '" data-sym="' + esc(r.sym || r.ticker) + '">' +
+        '<b>' + esc(t) + '</b><span>' + esc(r.name || "") + '</span></div>';
+    }).join("");
+    box.className = "ch-sug on";
+    Array.prototype.forEach.call(box.querySelectorAll(".r"), function(el){
+      el.addEventListener("mousedown", function(ev){
+        ev.preventDefault();
+        chShow(el.getAttribute("data-sym"));
+        $("chQ").value = String(el.getAttribute("data-sym") || "").replace(/\.JO$/, "");
+        chClose();
+      });
+    });
+  }
+  function chFilter(q){
+    if(!CH_ROWS) return [];
+    var s = q.trim().toUpperCase();
+    if(!s) return [];
+    var starts = [], has = [];
+    CH_ROWS.forEach(function(r){
+      var t = String(r.ticker || r.sym || "").toUpperCase().replace(/\.JO$/, "");
+      var n = String(r.name || "").toUpperCase();
+      if(t.indexOf(s) === 0) starts.push(r);
+      else if(t.indexOf(s) >= 0 || n.indexOf(s) >= 0) has.push(r);
+    });
+    return starts.concat(has);
+  }
+  function wireSearch(){
+    var q = $("chQ");
+    if(!q) return;
+    chRows();
+    q.addEventListener("focus", function(){ chRows(); });
+    q.addEventListener("input", function(){
+      var v = q.value; CH_AT = -1;
+      if(!v.trim()){ chClose(); return; }
+      if(!CH_ROWS){ chRows().then(function(){ chPaint(chFilter(v), v); }); return; }
+      chPaint(chFilter(v), v);
+    });
+    q.addEventListener("keydown", function(ev){
+      var box = $("chSug"), items = box ? box.querySelectorAll(".r") : [];
+      if(ev.key === "Escape"){ q.value = ""; chClose(); return; }
+      if(ev.key === "ArrowDown" && items.length){
+        CH_AT = Math.min(CH_AT + 1, items.length - 1); chPaint(chFilter(q.value), q.value);
+        ev.preventDefault(); return;
+      }
+      if(ev.key === "ArrowUp" && items.length){
+        CH_AT = Math.max(CH_AT - 1, 0); chPaint(chFilter(q.value), q.value);
+        ev.preventDefault(); return;
+      }
+      if(ev.key === "Enter"){
+        if(CH_AT >= 0 && items[CH_AT]){ items[CH_AT].dispatchEvent(new Event("mousedown")); return; }
+        var list = chFilter(q.value);
+        if(list.length){ chShow(list[0].sym || list[0].ticker); q.value = String(list[0].ticker || list[0].sym || "").replace(/\.JO$/, ""); chClose(); }
+        else if(q.value.trim()){ chShow(q.value.trim()); chClose(); }
+      }
+    });
+    document.addEventListener("click", function(ev){
+      var box = $("chSug");
+      if(box && box.className.indexOf("on") >= 0 && !box.contains(ev.target) && ev.target !== q) chClose();
+    });
+  }
+
+  if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+  if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", wireSearch);
+  else wireSearch();
+})();
+</script>
+</body>
+</html>
