@@ -8,7 +8,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261206013543';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261206013543';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261206021920';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261206021920';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Financials</title>
@@ -151,7 +151,7 @@
   </div>
 </div>
 
-<script src="_fresh.js?v=20261206013543"></script>
+<script src="_fresh.js?v=20261206021920"></script>
 <script>
 (function(){
   "use strict";
@@ -331,6 +331,14 @@
   netChangeInCash:["net change in cash","net increase in cash","net decrease in cash","net increase/(decrease) in cash","net (decrease)/increase in cash","net increase/(decrease) in cash and cash equivalents","increase/(decrease) in cash and cash equivalents","net movement in cash and cash equivalents","net (decrease)/increase in cash and cash equivalents","net increase in cash resources","net increase in cash and cash equivalents","net increase in cash and cash equivalents during the year"]
   };
 
+  // What a cost row below zero actually is, said in the issuer's own terms.
+  var COST_SAYS={costOfSales:"A credit to cost of sales",
+                 operatingExpenses:"A net credit in operating expenses",
+                 netFinanceCosts:"Net finance INCOME",
+                 taxExpense:"A tax CREDIT"};
+  var FLIP_NOTE="This file stores the row with the opposite sign to the heading, "
+    + "and the sign shown is the one its own profit arithmetic proves.";
+
   var DASH="-";
   function fmtMoney(v,cur){
     if(v===null||v===undefined||isNaN(v))return DASH;
@@ -424,7 +432,15 @@
 
     var sch=SCHEMA[state.statement];
     var per=(rec&&rec.periods&&rec.periods.length)?rec.periods:["Latest"];
-    var vals=(rec&&rec.values)||{};
+    // A FRESH map every render. This used to be the record's own values object,
+    // and the period filter below writes the trimmed columns back into it, so a
+    // second render of the same record (clicking a row to plot it, or switching
+    // to YoY %) would have re-filtered already-filtered arrays and slid every
+    // number one column across. No statement file on the site ships a values
+    // object today, so the panel has never actually done it, but the record is
+    // deliberately kept and re-rendered, so the copy closes it for good.
+    var vals={}, _rv=(rec&&rec.values)||null;
+    if(_rv) Object.keys(_rv).forEach(function(k){ vals[k]=_rv[k]; });
     var derivedSet={}, derivedFrom={}, dcell={}, dform={};
     // per-CELL derived markers: a row can carry filed values for some
     // periods and a computed value for others, so mark the cell, not the
@@ -449,6 +465,58 @@
         }
       });
     }
+
+    // ---- THE COST ROWS, PUT ON ONE CONVENTION ---------------------------
+    // Statement files keep the issuer's own typography. Most print a cost as a
+    // positive magnitude under a heading that already says it is a cost ("Cost
+    // of Sales 12.4B"); some print it bracketed and the farm stores that as a
+    // negative. Measured across the 1,618 income statements on file: operating
+    // expenses are negative in 337 cells and positive in 6,558, income tax
+    // negative in 665 and positive in 6,065. Rendering whatever sign the file
+    // happened to hold put one quantity on screen two ways, and since red here
+    // means only "this number is negative", it painted one bank's operating
+    // expenses red and a brewer's plain for the same thing.
+    //
+    // On Net Finance Costs it was worse than untidy, because there the sign
+    // carries meaning rather than style: a NEGATIVE net finance COST is net
+    // finance INCOME. 109 files tie their own profit-before-tax only if that
+    // row is read as income, so the panel was printing the opposite of the
+    // label on all of them, and painting the good news red.
+    //
+    // The file settles its own convention arithmetically: every cost row sits
+    // inside an identity that holds on exactly one sign. Where the figures on
+    // file prove which, this follows the proof. Where they cannot (a bank files
+    // no gross profit, so nothing pins its operating expenses), a row that is
+    // negative in EVERY period on file is a typographer's bracket and not four
+    // straight years of refunds, so it is shown as the magnitude. A sign that
+    // VARIES across the periods is real movement and is left exactly as filed.
+    var COST_IDENTITY={costOfSales:["revenue","grossProfit"],
+                       operatingExpenses:["grossProfit","operatingProfit"],
+                       netFinanceCosts:["operatingProfit","profitBeforeTax"],
+                       taxExpense:["profitBeforeTax","netProfit"]};
+    var signFlipped={};
+    Object.keys(COST_IDENTITY).forEach(function(key){
+      var series=vals[key]; if(!series||!series.length) return;
+      var top=vals[COST_IDENTITY[key][0]]||[], bot=vals[COST_IDENTITY[key][1]]||[];
+      var ties=function(a,b){ return Math.abs(a-b)<=Math.max(Math.abs(a),Math.abs(b),1)*0.015; };
+      var minus=0,plus=0,neg=0,real=0,i,c,t,b;
+      for(i=0;i<series.length;i++){
+        c=series[i];
+        if(typeof c!=="number"||!isFinite(c)||c===0) continue;
+        real++; if(c<0) neg++;
+        t=top[i]; b=bot[i];
+        if(typeof t!=="number"||!isFinite(t)||typeof b!=="number"||!isFinite(b)) continue;
+        if(ties(t-c,b)) minus++;
+        if(ties(t+c,b)) plus++;
+      }
+      if(!real) return;
+      var flip=(plus>minus) || (minus===0 && plus===0 && neg===real);
+      if(!flip) return;
+      signFlipped[key]=true;
+      vals[key]=series.map(function(x){
+        return (typeof x==="number"&&isFinite(x))?-x:x; });
+    });
+
     // The PERIOD control chooses the basis here, on the columns themselves.
     var keepIdx = periodKeep(per, state.period);
     if(keepIdx.length && keepIdx.length !== per.length){
@@ -687,9 +755,25 @@
         else if(key==="debtToEquity"){ disp=(v==null||isNaN(v)?DASH:(+v).toFixed(2)+"x"); }
         else { disp=fmtMoney(v,cur); }
         var neg=(typeof v==="number"&&v<0)?' class="neg"':'';
+        var sgn='';
+        // Red on this table means one thing: the number is below zero. That
+        // reads as bad news, which is right for revenue and for profit and
+        // exactly backwards on a COST row, where a figure below zero is the
+        // company receiving rather than paying. Those rows are never painted
+        // red; they say in words which of the two they are.
+        if(COST_IDENTITY[key] && typeof v==="number" && isFinite(v) && v!==0){
+          neg='';
+          sgn=' title="'+esc(v<0
+            ? (COST_SAYS[key]||'A credit')+' of '+fmtMoney(-v,cur)+'. The row is filed'
+              + ' as a cost, so a figure below zero is money coming in, and it ADDS to'
+              + ' the profit on the line beneath.'
+              + (signFlipped[key]?' '+FLIP_NOTE:'')
+            : 'A cost of '+fmtMoney(v,cur)+', deducted on the way to the profit on the'
+              + ' line beneath.'+(signFlipped[key]?' '+FLIP_NOTE:''))+'"';
+        }
         var dc=dcell[key], isDCell=(dc&&dc.indexOf&&dc.indexOf(c)>=0);
         var dm=isDCell?(' <span title="'+esc(dform[key]||"computed from filed values")+'" style="color:var(--tx3);font-style:italic">&#8776;</span>'):'';
-        h+='<td'+neg+'>'+esc(disp)+dm+'</td>';
+        h+='<td'+neg+sgn+'>'+esc(disp)+dm+'</td>';
       }
       h+='</tr>';
     }
