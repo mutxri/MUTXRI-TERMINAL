@@ -76,7 +76,7 @@ def _clean(m, me_email):
     }
 
 
-def send(me_email, me_name, me_username, to_handle, text, image=""):
+def send(me_email, me_name, me_username, to_handle, text, image="", owner=False):
     text = str(text or "").strip()
     if not text and not image:
         return {"ok": False, "error": "message is empty"}
@@ -97,8 +97,15 @@ def send(me_email, me_name, me_username, to_handle, text, image=""):
     if not room:
         return {"ok": False, "error": "this conversation could not be addressed"}
 
+    # owner is threaded through so the owner's OWN direct messages keep the
+    # privileges their account has in the room; it used to be hardcoded False,
+    # which the new link gate in chat_room.post would have turned into "the
+    # owner cannot send a link to anybody". allow_image keeps a DM attachment
+    # working for everyone, which the room's image gate would otherwise have
+    # taken away from a feature nobody asked to remove.
     res = chat_room.post(me_email, me_name, text, room, "", me_username,
-                         "", False, image, extra={"dmTo": other_email})
+                         "", bool(owner), image, extra={"dmTo": other_email},
+                         allow_image=True)
     if not res.get("ok"):
         return res
     return {"ok": True, "message": _clean(res.get("message") or {}, me_email),
