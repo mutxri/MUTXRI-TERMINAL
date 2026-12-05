@@ -14,7 +14,7 @@
   levy is worse than a zero the reader can see. Every rate is a field either way.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261205200709';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205200709';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205203102';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205203102';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - CALC</title>
@@ -77,6 +77,14 @@
     color:var(--tx);font:inherit;font-size:11px;text-align:right;padding:3px 5px;border-radius:2px;}
   .fld input:focus{outline:none;border-color:var(--acc);}
   .fld .u{color:var(--tx3);font-size:9.5px;width:26px;text-align:left;}
+  .fld select{flex:0 0 118px;min-width:0;background:var(--bg2);border:1px solid var(--line2);
+    color:var(--tx);font:inherit;font-size:10px;padding:2px 4px;border-radius:2px;}
+  .fld select:focus{outline:none;border-color:var(--acc);}
+  .fld select[disabled]{opacity:.45;}
+  .grid.tx{margin-top:4px;}
+  /* what the two switches changed, said in words next to them */
+  .txwhy{color:var(--tx3);font-size:9.5px;line-height:1.5;margin:5px 0 0;}
+  .txwhy b{color:var(--tx2);font-weight:400;}
 
   h2{font-size:9.5px;letter-spacing:.14em;color:var(--tx3);text-transform:uppercase;
      margin:13px 0 3px;font-weight:600;}
@@ -155,6 +163,12 @@
 
   <details class="dx" id="dxRates">
     <summary><span class="sm-t">Costs and tax</span><span class="sm-v" id="assumeLine">reading the published schedule</span></summary>
+    <div class="grid tx">
+      <div class="fld"><label for="who">Taxpayer</label>
+        <select id="who"><option value="res">Resident</option><option value="non">Non-resident</option></select></div>
+      <div class="fld"><label for="where">Sold</label>
+        <select id="where"><option value="on">On the exchange</option><option value="off">Off the exchange</option></select></div>
+    </div>
     <div class="grid">
       <div class="fld"><label for="brok">Brokerage</label><input id="brok" type="number" min="0" step="0.01" value="0"><span class="u">%</span></div>
       <div class="fld"><label for="flat" title="One flat rate in place of the published brokerage and levies">One flat rate</label><input id="flat" type="number" min="0" step="0.01" value="0"><span class="u">%</span></div>
@@ -162,6 +176,7 @@
       <div class="fld"><label for="dtax">Tax on dividends</label><input id="dtax" type="number" min="0" step="0.01" value="0"><span class="u">%</span></div>
       <div class="fld"><label for="gtax">Tax on the gain</label><input id="gtax" type="number" min="0" step="0.01" value="0"><span class="u">%</span></div>
     </div>
+    <p class="txwhy" id="txWhy"></p>
     <p class="note" id="rateNote">reading the published broker schedule</p>
   </details>
 
@@ -216,13 +231,111 @@
   }
   function clear(tbl){ tbl.innerHTML = ''; }
 
+  // ---- the statutory rates, from the two switches -----------------------------
+  // The switches do not do arithmetic of their own: they write into the two tax
+  // fields the panel already had, so there is one calculation and the reader can
+  // still overtype either rate. A rate this file has no figure for is left alone
+  // and the switch says why, rather than defaulting quietly to zero.
+  function taxRates(){
+    var t = market().taxes || {};
+    var who = ($('who') || {}).value || 'res';
+    var where = ($('where') || {}).value || 'on';
+    var div = (who === 'non') ? t.dividendWithholdingNonResident : t.dividendWithholding;
+    var gain = (where === 'off') ? t.capitalGainsOffExchange : t.capitalGainsOnListedShares;
+    return {
+      div: (div == null ? null : div),
+      gain: (gain == null ? null : gain),
+      who: who, where: where,
+      divKnown: div != null, gainKnown: gain != null
+    };
+  }
+  // A TYPED RATE IS THE READER'S, AND IS NOT OVERWRITTEN. This cannot be decided
+  // by an input listener: the generic listener that calls draw() is registered
+  // first, so draw() re-applied the statutory rate on the very first keystroke
+  // and the typed figure vanished as it was entered. The panel instead remembers
+  // the last value IT wrote, and treats any difference as the reader's own.
+  var TAX_TOUCHED = {dtax: false, gtax: false};
+  var TAX_SET = {dtax: null, gtax: null};
+  function setRate(k, v){
+    var el = $(k); if(!el) return;
+    el.value = v; TAX_SET[k] = String(v);
+  }
+  function mine(k){
+    if(TAX_TOUCHED[k]) return true;
+    var el = $(k);
+    return !!(el && TAX_SET[k] !== null && el.value !== TAX_SET[k]);
+  }
+  function applyTaxRates(force){
+    var r = taxRates();
+    // On a forced apply - a change of market or of switch - a rate this file has
+    // no figure for goes to zero rather than keeping the LAST market's rate. The
+    // alternative was Kenya's 15% sitting in the field while the panel said no
+    // South African rate was on file, which is the worst of both.
+    if(force || !mine('dtax')) setRate('dtax', r.divKnown ? r.div : 0);
+    if(force || !mine('gtax')) setRate('gtax', r.gainKnown ? r.gain : 0);
+    var m = market();
+    var bits = [];
+    bits.push(r.divKnown
+      ? ('a ' + (r.who === 'non' ? 'non-resident' : 'resident') + ' is withheld ' + r.div + '% on dividends')
+      : ('no dividend rate for a ' + (r.who === 'non' ? 'non-resident' : 'resident') + ' is on file for this market'));
+    bits.push(r.gainKnown
+      ? (r.where === 'off'
+          ? ('a transfer off the exchange is charged ' + r.gain + '% on the net gain')
+          : (r.gain ? ('a sale on the exchange is charged ' + r.gain + '% on the gain')
+                    : 'a sale on the exchange is exempt from capital gains tax'))
+      : 'no capital gains rate for this market is on file');
+    var el = $('txWhy');
+    if(el) el.textContent = bits.join('; ') + '.' +
+      (m.taxes && m.taxes.taxSource ? ' Rates from ' + m.taxes.taxSource + '. Both can be overtyped.' : '');
+    // AN OPTION WITH NO RATE BEHIND IT IS NOT OFFERED. Only the NSE has both
+    // sides of each switch on file. Leaving "Non-resident" selectable on a market
+    // whose non-resident rate is unknown would show the RESIDENT rate under a
+    // non-resident label, which is worse than not offering the choice.
+    var tx = m.taxes || {};
+    function gate(sel, val, known, why){
+      var el = $(sel); if(!el) return;
+      var opt = el.querySelector('option[value="' + val + '"]');
+      if(!opt) return;
+      opt.disabled = !known;
+      opt.title = known ? '' : why;
+      if(!known && el.value === val){
+        // move off a dead option only if there is a live one to move to; a market
+        // where NEITHER side has a rate on file keeps its selection and the whole
+        // switch is disabled below, rather than throwing on a null option
+        var live = el.querySelector('option:not([disabled])');
+        if(live) el.value = live.value;
+      }
+    }
+    gate('who', 'non', tx.dividendWithholdingNonResident != null,
+         'no non-resident dividend rate is on file for this market');
+    gate('who', 'res', tx.dividendWithholding != null,
+         'no resident dividend rate is on file for this market');
+    gate('where', 'off', tx.capitalGainsOffExchange != null,
+         'no off-exchange capital gains rate is on file for this market');
+    gate('where', 'on', tx.capitalGainsOnListedShares != null,
+         'no on-exchange capital gains treatment is on file for this market');
+    [['who', 'dividendWithholding', 'dividendWithholdingNonResident'],
+     ['where', 'capitalGainsOnListedShares', 'capitalGainsOffExchange']].forEach(function(g){
+      var el = $(g[0]);
+      if(el) el.disabled = (tx[g[1]] == null && tx[g[2]] == null);
+    });
+  }
+
   // ---- the schedule for the selected market ----
   function market(){
     return (FEES && FEES.markets && FEES.markets[X]) ? FEES.markets[X]
       : {currency: 'KES', levies: [], taxes: {}, note: 'no schedule is loaded for this market'};
   }
-  function tierFor(consideration){
-    var lev = market().levies || [];
+  // A LEVY CAN BELONG TO ONE SIDE OF THE TRADE. Every levy used to be charged on
+  // both the buy and the sell, which is right for the Kenyan levies and wrong for
+  // South Africa's securities transfer tax: SARS makes the JSE member liable and
+  // the member collects it from the PURCHASER, so charging it again on the way
+  // out would invent a cost the seller never pays. A levy with no "side" is
+  // charged on both, so nothing already on file changes.
+  function tierFor(consideration, side){
+    var lev = (market().levies || []).filter(function(l){
+      return !l.side || l.side === side;
+    });
     var levyPct = lev.reduce(function(s, l){ return s + (l.pct || 0); }, 0);
     var flat = n('flat');
     if(flat > 0){
@@ -251,7 +364,7 @@
   // a reader cannot be shown two arithmetics for the same trade.
   function calc(qty, buyPx, sellPx, days, dpx, dtax, gtax, other){
     var bcons = round2(qty * buyPx), scons = round2(qty * sellPx);
-    var bt = tierFor(bcons), st = tierFor(scons);
+    var bt = tierFor(bcons, 'buy'), st = tierFor(scons, 'sell');
     var bfee = round2(bcons * bt.total / 100), sfee = round2(scons * st.total / 100);
     var out = round2(bcons + bfee + other);
     var gross = round2(scons - bcons);
@@ -351,9 +464,12 @@
 
     // what each fold holds, said on the fold itself
     var t = m.taxes || {};
+    var who = ($('who') || {}).value === 'non' ? 'non-resident' : 'resident';
+    var where = ($('where') || {}).value === 'off' ? 'off the exchange' : 'on the exchange';
     $('assumeLine').textContent = c.bt.total.toFixed(2) + '% to buy, ' + c.st.total.toFixed(2) +
       '% to sell, ' + (dtax*100).toFixed(2) + '% on dividends, ' + (gtax*100).toFixed(2) + '% on the gain' +
-      (other ? ', ' + money(other, cur) + ' other' : '');
+      (other ? ', ' + money(other, cur) + ' other' : '') + '; ' + who + ', ' + where;
+    applyTaxRates(false);
     $('costLine').textContent = money(c.out, cur) + ' out, ' + money(c.scons - c.sfee - other, cur) + ' back';
     $('retLine').textContent = 'gross ' + money(c.gross, cur) +
       (c.dgross ? ', dividends ' + money(c.dnet, cur) : '') +
@@ -374,7 +490,7 @@
   function remember(){
     try{
       var o = {};
-      ['qty','cash','buy','sell','days','brok','flat','div','dtax','gtax','other'].forEach(function(k){ if($(k)) o[k] = $(k).value; });
+      ['qty','cash','buy','sell','days','brok','flat','div','dtax','gtax','other','who','where'].forEach(function(k){ if($(k)) o[k] = $(k).value; });
       localStorage.setItem(KEY, JSON.stringify({ex: X, sym: SEL, f: o, u: 2}));
     }catch(e){}
   }
@@ -398,7 +514,7 @@
     if(cash <= 0) return;
     var buy = n('buy');
     if(buy <= 0) return;
-    var t = tierFor(cash);
+    var t = tierFor(cash, 'buy');
     var qty = Math.floor(cash / (buy * (1 + t.total/100)));
     $('qty').value = qty;
     draw();
@@ -455,11 +571,12 @@
     var url = 'static_data/market_' + X + '.json';
     fetch('../../' + url, {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(d){
       BOARD = {rows: (d.stocks || d.rows || []).slice(), asOf: d.asOf || ''};
-      if(!RESTORED){
-        var t = market().taxes || {};
-        $('dtax').value = (t.dividendWithholding != null ? t.dividendWithholding : 0);
-        $('gtax').value = (t.capitalGainsOnListedShares != null ? t.capitalGainsOnListedShares : 0);
-      }
+      // a change of market is a change of tax law: the reader's typed rates do
+      // not carry from the NSE to the JSE, so the switches are re-applied in force
+      TAX_TOUCHED.dtax = TAX_TOUCHED.gtax = false;
+      TAX_SET.dtax = TAX_SET.gtax = null;
+      if(!RESTORED) applyTaxRates(true);
+      else applyTaxRates(false);
       fillPicker();
     }).catch(function(){
       BOARD = {rows: [], asOf: ''};
@@ -485,6 +602,16 @@
   }
 
   document.querySelectorAll('input').forEach(function(i){ i.addEventListener('input', draw); });
+  ['dtax','gtax'].forEach(function(k){
+    $(k).addEventListener('input', function(){ TAX_TOUCHED[k] = true; });
+  }, true);
+  ['who','where'].forEach(function(k){
+    $(k).addEventListener('change', function(){
+      TAX_TOUCHED.dtax = TAX_TOUCHED.gtax = false;   // the switch is the newer instruction
+      TAX_SET.dtax = TAX_SET.gtax = null;
+      applyTaxRates(true); draw();
+    });
+  });
   $('cash').addEventListener('input', fromCash);
   $('q').addEventListener('input', function(){ fillPicker(); });
   $('sym').addEventListener('change', function(){ pick($('sym').value); });
