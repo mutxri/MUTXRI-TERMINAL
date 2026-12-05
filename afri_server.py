@@ -1928,7 +1928,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.json({"ok": False, "error": "chat unavailable"})
                 return
             if action not in ("chat_send", "chat_history", "chat_delete",
-                              "chat_react", "chat_users"):
+                              "chat_users"):
                 self.send_error(404)
                 return
             if rate_limited(real_ip(self), action):
@@ -1959,12 +1959,6 @@ class Handler(SimpleHTTPRequestHandler):
                                             data.get("after", 0), data.get("limit", 60))
                     out["me"] = chat_room._handle(who.get("email"), who.get("name"), who.get("username"))
                     self.json(out)
-                elif action == "chat_react":
-                    # any signed-in reader may react; the handle is taken from
-                    # the session so a caller cannot react as somebody else
-                    self.json(chat_room.react(data.get("id", ""), who.get("email"),
-                                              who.get("name"), who.get("username"),
-                                              data.get("emoji", "")))
                 elif action == "chat_users":
                     # the people finder. me_email is passed so the searcher is
                     # left out of their own results; the answer carries handles
