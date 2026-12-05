@@ -8,7 +8,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261205153544';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205153544';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205164541';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205164541';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Financials</title>
@@ -151,7 +151,7 @@
   </div>
 </div>
 
-<script src="_fresh.js?v=20261205153544"></script>
+<script src="_fresh.js?v=20261205164541"></script>
 <script>
 (function(){
   "use strict";
@@ -752,11 +752,36 @@
       if(!sh) mine={why:'no share count on file for this company'};
       else if(rec.currency&&ccy&&String(rec.currency).toUpperCase()!==ccy)
         mine={why:'the statements are in '+rec.currency+' and the board price is in '+ccy};
-      else return {cap:px*sh, asOf:asOf, sh:sh};
-      // The analytics store carries a dated cap built the same way, with the
-      // share count derived from filed net profit / EPS where none is on file
-      // and converted into the statements' currency at a dated fx rate.
-      return analyticsCap().then(function(ac){ return ac || mine; });
+      else mine={cap:px*sh, asOf:asOf, sh:sh};
+      // ONE CAP, COMPUTED IN ONE PLACE (audit F7, and the part of F1 left open).
+      // This panel used to build its own cap and consult the analytics store
+      // only when its own route failed, so FINANCIALS and COMPARE could print
+      // different multiples for the SAME security on the SAME day: the panel
+      // showed KNRE at P/E 5.7x on 2026-12-05 where the store held 5.77. Same
+      // method, different price moment, two sources of truth in the product.
+      //
+      // The store is the published, audited cap: it carries marketCapPriceAsOf
+      // and marketCapBasis, its share count falls back to filed net profit /
+      // EPS where none is on file, it converts into the statements' currency at
+      // a dated fx rate, and mx_compare.html reads it directly. So the store's
+      // cap is now PREFERRED whenever it stands on a close at least as recent
+      // as the one this panel would otherwise use. In the normal case the two
+      // dates are the same, the figures are identical by construction, and a
+      // disagreement is impossible.
+      //
+      // The local board route is kept for the only two cases the store cannot
+      // cover: a store entry staler than today's board, and a security the
+      // store holds no cap for. The share count travelling with a store cap is
+      // the one IMPLIED by that cap at the board price, not the file's own, so
+      // the attributable-earnings maths below stays consistent with the cap it
+      // is dividing.
+      return analyticsCap().then(function(ac){
+        if(!ac) return mine;
+        if(mine.cap && String(ac.asOf||"") < String(mine.asOf||"")) return mine;
+        var implied = (px>0) ? Math.round(ac.cap/px) : 0;
+        return {cap:ac.cap, asOf:ac.asOf, basis:ac.basis,
+                sh:(implied>0?implied:sh), from:'store'};
+      });
     });
   }
   function analyticsCap(){

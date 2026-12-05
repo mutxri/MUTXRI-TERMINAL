@@ -37,7 +37,7 @@
   no provider credits, no injected LIVE/EOD badges, no build step.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261205153544';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205153544';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205164541';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205164541';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - CHART</title>
@@ -55,13 +55,26 @@
     --mono:'Oxygen Mono',ui-monospace,monospace;--ui:'Inter',system-ui,sans-serif;
   }
   *{box-sizing:border-box;}
-  body{margin:0;background:transparent;color:var(--tx);font-family:var(--ui);font-size:13px;padding:0;}
+  /* THE CHART TAKES WHAT IS LEFT, AND THE CHROME TAKES WHAT IT NEEDS
+     (2026-12-05). The panel used to lay itself out at its natural height and
+     give the chart a FIXED 360px below 700px wide, so in a shrunk window the
+     head, two control rows and the legend were drawn at full size first and the
+     candles got whatever remained, which at 520x430 was a sliver. A chart panel
+     that cannot show its chart is not a chart panel. The page is now a
+     height-BOUNDED column: every strip is fixed and thin, the chart is the only
+     thing that flexes, and it absorbs the rest. This is how TradingView
+     behaves when its pane is dragged small, and it is the behaviour asked for. */
+  html,body{height:100%;}
+  body{margin:0;background:transparent;color:var(--tx);font-family:var(--ui);font-size:13px;padding:0;
+    overflow:hidden;}
 
   /* the shell already draws this panel's window chrome and border, so the panel
      must NOT draw a second frame inside it - that reads as one panel nested
      inside another. Fill the shell's window instead. */
-  .ch{max-width:none;margin:0;border:0;background:transparent;}
-  .ch-bar{display:flex;align-items:center;gap:14px;padding:9px 14px;border-bottom:1px solid var(--line2);flex-wrap:wrap;}
+  .ch{max-width:none;margin:0;border:0;background:transparent;
+    height:100%;display:flex;flex-direction:column;min-height:0;}
+  .ch-bar{display:flex;align-items:center;gap:14px;padding:9px 14px;border-bottom:1px solid var(--line2);
+    flex-wrap:wrap;flex:0 0 auto;}
   .ch-t2{font-size:12px;letter-spacing:.08em;color:var(--tx2);text-transform:uppercase;white-space:nowrap;flex:0 0 auto;}
   .ch-t2 b{color:var(--acc);font-weight:700;}
   .ch-sw{position:relative;flex:1 1 200px;min-width:160px;}
@@ -91,10 +104,17 @@
   .up{color:var(--up);} .down{color:var(--down);} .flat{color:var(--tx2);} .nofig{color:var(--tx3);} .warn{color:var(--warn);}
 
   /* the owner's layout: a toolbar row, then a left tool rail beside the chart */
-  .ch-toolbar{display:flex;align-items:center;gap:14px;padding:7px 12px;border-bottom:1px solid var(--line);
-    flex-wrap:wrap;min-height:38px;}
-  .grp{display:flex;gap:3px;align-items:center;}
-  .gl{font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:var(--tx3);text-transform:uppercase;padding-right:3px;}
+  /* One thin row that never wraps. The word-labels ("series", "range",
+     "scale") are gone: a chart's toolbar is read by its controls, not by
+     captions over them, and three captions cost a line of a short pane. */
+  .ch-toolbar{display:flex;align-items:center;gap:10px;padding:5px 10px;border-bottom:1px solid var(--line);
+    flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;flex:0 0 auto;}
+  .ch-toolbar::-webkit-scrollbar{display:none;}
+  .grp{display:flex;gap:3px;align-items:center;flex:0 0 auto;}
+  .gl{display:none;}
+  /* the drawing count is a status read-out, not a control: it goes first when
+     width runs out */
+  .ch-dc{margin-left:auto;cursor:default;white-space:nowrap;}
   .tb{font-family:var(--mono);font-size:10px;color:var(--tx3);background:var(--bg2);border:1px solid var(--line2);
     padding:3px 9px;border-radius:2px;cursor:pointer;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;}
   .tb:hover{color:var(--tx2);border-color:var(--tx3);}
@@ -114,7 +134,7 @@
     padding:2px 0 6px;border-bottom:1px solid var(--line);margin-bottom:5px;}
   .ch-menu .note{font-family:var(--mono);font-size:9px;color:var(--tx3);line-height:1.6;padding-top:6px;border-top:1px solid var(--line);margin-top:5px;}
 
-  .ch-body{display:flex;align-items:stretch;background:#000;}
+  .ch-body{display:flex;align-items:stretch;background:#000;flex:1 1 auto;min-height:0;}
   .ch-rail{width:86px;flex:0 0 86px;border-right:1px solid var(--line2);padding:6px 5px;display:flex;flex-direction:column;
     align-items:stretch;gap:4px;}
   .rt{display:flex;align-items:center;gap:6px;background:var(--bg2);
@@ -125,8 +145,8 @@
   .rt.on{color:var(--acc);border-color:var(--acc);}
   .rt[disabled]{opacity:.35;cursor:default;}
   .ch-rail .sep{height:1px;background:var(--line2);margin:3px 0;}
-  .ch-main{flex:1 1 auto;min-width:0;}
-  .ch-chart{position:relative;width:100%;height:520px;background:#000;}
+  .ch-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;min-height:0;}
+  .ch-chart{position:relative;width:100%;flex:1 1 auto;min-height:0;height:auto;background:#000;}
   /* the bar under the crosshair: its date, its four prices and the change from
      the bar before it. TradingView paints this at the top-left of the pane and
      so does this panel. */
@@ -135,9 +155,16 @@
     background:rgba(0,0,0,.6);padding:2px 6px;border-radius:2px;white-space:nowrap;}
   .ch-ohlc.on{display:block;}
   .ch-ohlc b{color:var(--tx);font-weight:400;}
-  .ch-bottom{display:flex;align-items:center;gap:14px;padding:6px 12px;border-top:1px solid var(--line2);flex-wrap:wrap;}
+  /* TradingView's bottom strip: the ranges on the left, the scale switches on
+     the right, one line, never wrapping. Wrapping is what turned a 30px strip
+     into 60px of a 430px window. */
+  .ch-bottom{display:flex;align-items:center;gap:10px;padding:5px 10px;border-top:1px solid var(--line2);
+    flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;flex:0 0 auto;}
+  .ch-bottom::-webkit-scrollbar{display:none;}
+  .ch-bottom .grp:last-child{margin-left:auto;}
   .ch-legend{font-family:var(--mono);font-size:10px;color:var(--tx3);padding:6px 12px;border-top:1px solid var(--line);
-    line-height:1.8;letter-spacing:.02em;}
+    line-height:1.8;letter-spacing:.02em;flex:0 0 auto;max-height:84px;overflow-y:auto;scrollbar-width:none;}
+  .ch-legend::-webkit-scrollbar{display:none;}
   .ch-legend b{color:var(--tx2);font-weight:400;}
   .ch-legend .warn{color:var(--warn);}
   .ch-empty{padding:26px 20px;font-family:var(--mono);font-size:11px;color:var(--tx2);line-height:1.9;}
@@ -149,8 +176,20 @@
   html:fullscreen .ch-chart, html:-webkit-full-screen .ch-chart{height:calc(100vh - 132px);}
   html:fullscreen .ch-sym .nm{max-width:45vw;}
   @media (max-width:700px){
-    .ch-chart{height:360px;}
+    /* NO FIXED HEIGHT. This used to be height:360px, which is what squeezed the
+       candles out: in a 430px-tall pane the chrome was drawn at full size and
+       then asked for 360 more. The chart flexes instead, so it is whatever the
+       pane has left after four thin strips. */
     .ch-sym .nm{display:none;}
+    /* the head loses what is not the price: the panel title and the search box
+       are reachable from the shell, the ticker and the quote are not */
+    .ch-bar{gap:8px;padding:6px 10px;}
+    .ch-t2{display:none;}
+    .ch-sw{flex:1 1 90px;min-width:90px;}
+    .ch-sym .tk{font-size:13px;}
+    .ch-quote{gap:8px;}
+    .ch-quote .v.big{font-size:16px;}
+    .ch-dc{display:none;}
     /* THE RAIL STAYS A RAIL, AND LOSES ITS WORDS INSTEAD.
        It used to become a wrapping row above the chart. Seventeen labelled
        buttons wrap onto two lines, which is 64px of a panel that only has
@@ -171,10 +210,28 @@
        the fold of a 28px-wide column, which is a bad place to go looking for
        anything. At these sizes the column measures about 335px against the
        chart's 360. */
-    .rt{justify-content:center;padding:2px;gap:0;font-size:10px;line-height:1.25;}
+    .rt{justify-content:center;padding:1px;gap:0;font-size:10px;line-height:1.2;}
     .rt .g{font-size:10px;flex:0 0 auto;}
-    .ch-rail{gap:2px;}
-    .ch-rail .sep{display:block;margin:2px 0;}
+    .ch-rail{gap:1px;}
+    .ch-rail .sep{display:block;margin:1px 0;}
+  }
+  /* A SHORT PANE SHEDS EVERYTHING THAT IS NOT THE CHART. The legend is a
+     paragraph of provenance: worth reading on a full window, and the first
+     thing to go when the candles are down to a few hundred pixels. The rail
+     goes last, because it is a column and costs width rather than height. */
+  @media (max-height:560px){
+    .ch-legend{display:none;}
+  }
+  @media (max-height:440px){
+    .ch-bar{padding:5px 10px;}
+    .ch-quote .v.big{font-size:15px;}
+    .ch-toolbar{padding:3px 10px;}
+    .ch-bottom{padding:3px 10px;}
+  }
+  /* Nothing but the chart and the ranges under it. */
+  @media (max-height:340px){
+    .ch-toolbar{display:none;}
+    .ch-rail{display:none;}
   }
 </style>
 </head>
@@ -202,13 +259,12 @@
       <button class="tb" id="tyLine" data-ty="line" type="button">line</button>
       <button class="tb" id="tyArea" data-ty="area" type="button">area</button>
     </div>
-    <div class="grp">
-      <span class="gl">range</span>
-      <button class="tb" data-rng="1M" type="button">1M</button>
-      <button class="tb on" data-rng="6M" type="button">6M</button>
-      <button class="tb" data-rng="1Y" type="button">1Y</button>
-      <button class="tb" data-rng="ALL" type="button">ALL</button>
-    </div>
+    <!-- The range buttons used to be repeated here AND in the bottom strip, and
+         "clear all" / the drawing count were repeated here AND in the left rail.
+         Two copies of the same control is congestion, not convenience: in a
+         shrunk pane they cost a whole row each and pushed the candles off the
+         panel. Range lives in the bottom strip, where TradingView keeps it;
+         clear, undo and redo live in the rail with the other drawing tools. -->
     <div class="grp ch-menu" id="indMenu">
       <button class="tb" id="indBtn" type="button">indicators</button>
       <div class="panel" id="indPanel">
@@ -223,11 +279,7 @@
         <div class="row"><label><input type="checkbox" data-ind="macd" id="ckMacd"> MACD (12, 26, 9)</label></div>
       </div>
     </div>
-    <div class="grp">
-      <span class="gl">drawings</span>
-      <button class="tb" id="drawClear" type="button">clear all</button>
-      <span class="tb" id="drawCount" style="cursor:default;width:120px;text-align:left;overflow:hidden;text-overflow:ellipsis;">0 DRAWINGS</span>
-    </div>
+    <span class="tb ch-dc" id="drawCount" style="cursor:default;">0 DRAWINGS</span>
   </div>
 
   <div class="ch-body">
@@ -290,17 +342,17 @@
   <div class="ch-legend" id="chLegend">-</div>
 </div>
 
-<script src="_fresh.js?v=20261205153544"></script>
+<script src="_fresh.js?v=20261205164541"></script>
 <script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
 <!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
-<script src="../../static_data/mx_chart_tools.js?v=20261205153544"></script>
+<script src="../../static_data/mx_chart_tools.js?v=20261205164541"></script>
 <script>
 // The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
 // checkout has not copied it there yet, so fall back to the tracked source that
 // sits beside this panel. Without either copy the panel still runs: it disables
 // the toolbar and says on the legend line that the module did not load, rather
 // than presenting buttons that cannot do anything.
-if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261205153544"><\/script>'); }
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261205164541"><\/script>'); }
 </script>
 <script>
 (function () {
@@ -592,7 +644,11 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
     HASVOL = bars.some(function(b){ var v = num(b.v); return v != null && v > 0; });
     var IND = indStack(bars);
     var w = Math.max(box.clientWidth || 900, 260);
-    var h = Math.max(box.clientHeight || 520, 220);
+    // The floor used to be 220. In a short pane the box is smaller than that,
+    // so the canvas was drawn taller than the space it had and the bottom of
+    // the chart - the axis, and the last few bars' feet - was clipped away.
+    // Match the box instead, down to a height where candles still read.
+    var h = Math.max(box.clientHeight || 520, 80);
     try{
       CHART = LightweightCharts.createChart(box, {
         layout:{background:{color:"transparent"},textColor:"#9a9a9a",fontFamily:"Oxygen Mono, monospace",fontSize:10},
@@ -766,7 +822,7 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
     box.textContent = words;
     box.title = words;
     var dead = !window.MXChartTools;
-    Array.prototype.forEach.call(document.querySelectorAll("[data-tool],#railClear,#drawClear,#railUndo,#railRedo,#railMagnet,#railLock,#railHide"), function(b){
+    Array.prototype.forEach.call(document.querySelectorAll("[data-tool],#railClear,#railUndo,#railRedo,#railMagnet,#railLock,#railHide"), function(b){
       b.disabled = dead;
     });
     // A mode's button carries its own state, so the rail shows at a glance what
@@ -919,7 +975,6 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
       else if((k === "y") || (k === "z" && e.shiftKey)){ e.preventDefault(); if(TA.redo){ TA.redo(); paintTools(); } }
     });
     $("railClear").addEventListener("click", clearDrawings);
-    $("drawClear").addEventListener("click", clearDrawings);
     $("indBtn").addEventListener("click", function(){ $("indMenu").classList.toggle("open"); });
     document.addEventListener("click", function(e){
       if(!$("indMenu").contains(e.target)) $("indMenu").classList.remove("open");
@@ -950,7 +1005,7 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
         try{
           if(!CHART) return;
           var b = $("chChart");
-          CHART.applyOptions({width: Math.max(b.clientWidth || 900, 260), height: Math.max(b.clientHeight || 520, 220)});
+          CHART.applyOptions({width: Math.max(b.clientWidth || 900, 260), height: Math.max(b.clientHeight || 520, 80)});
           applyScale();
         }catch(e){}
       }, 140);
@@ -959,10 +1014,30 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
     // this keeps the rail in step when the module's own handler runs first)
     document.addEventListener("keydown", function(e){ if(e.key === "Escape") paintTools(); });
     var rt;
-    window.addEventListener("resize", function(){
-      clearTimeout(rt);
-      rt = setTimeout(function(){ try{ if(CHART) CHART.applyOptions({width: Math.max($("chChart").clientWidth || 900, 260)}); }catch(e){} }, 150);
-    });
+    function fitChart(){
+      try{
+        if(!CHART) return;
+        var b = $("chChart"); if(!b) return;
+        CHART.applyOptions({width:  Math.max(b.clientWidth  || 900, 260),
+                            height: Math.max(b.clientHeight || 420, 80)});
+        applyScale();
+      }catch(e){}
+    }
+    window.addEventListener("resize", function(){ clearTimeout(rt); rt = setTimeout(fitChart, 80); });
+    // the pane resizes when the reader drags the window, which fires no window resize:
+    // watch the element itself so the chart reflows the way a TradingView pane does
+    if(typeof ResizeObserver === "function"){
+      var seen = {w: 0, h: 0};
+      var ro = new ResizeObserver(function(){
+        var b = $("chChart"); if(!b) return;
+        var w = b.clientWidth, h = b.clientHeight;
+        if(Math.abs(w - seen.w) < 2 && Math.abs(h - seen.h) < 2) return;
+        seen.w = w; seen.h = h;
+        clearTimeout(rt); rt = setTimeout(fitChart, 60);
+      });
+      try{ ro.observe($("chChart")); }catch(e){}
+    }
+    setTimeout(fitChart, 220);
   }
 
   // the proof surface: what the panel believes, readable from the DOM

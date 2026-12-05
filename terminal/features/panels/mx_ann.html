@@ -7,7 +7,7 @@
   Mubasher's Egyptian Exchange disclosure wire. Vanilla JS, Godel palette.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261205153544';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205153544';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205164541';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205164541';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -139,7 +139,7 @@
   <button class="more" id="more" style="display:none">SHOW MORE</button>
 </div>
 
-<script src="_fresh.js?v=20261205153544"></script>
+<script src="_fresh.js?v=20261205164541"></script>
 <script>
 (function(){
   "use strict";
@@ -792,6 +792,25 @@
         ALL = CFG.dict ? flatten(d) : (d || []);
         // Newest first. A row with a full ISO date sorts by it; a feed that
         // carries no date (the NSE year feed) keeps its own order, which its
+        // A FEED THAT HAS STOPPED MUST SAY SO (2026-12-05). The EGX wire went
+        // behind a bot challenge at its source on 24 November and the panel kept
+        // printing "1,383 filings" with no hint that the newest was a fortnight
+        // old, which reads as "nothing has been announced" rather than "we are
+        // no longer being told". This is computed from the data, not configured
+        // per exchange, so any feed that stalls says so on its own.
+        function staleNote(){
+          var newest = "";
+          ALL.forEach(function(o){
+            var d = String(o && o.date || "");
+            if (/^\d{4}-\d{2}-\d{2}/.test(d) && d > newest) newest = d.slice(0, 10);
+          });
+          if (!newest) return "";
+          var days = Math.floor((Date.now() - new Date(newest + "T00:00:00Z").getTime()) / 86400000);
+          if (days < 8) return "";
+          return "The newest item here is from " + newest + ", " + days +
+                 " days ago: this feed has not delivered since. · ";
+        }
+
         // collector already writes newest first, via a stable tie-break.
         ALL = ALL.map(function(o, i){ return { o: o, i: i }; })
                  .sort(function(a, b){
@@ -801,7 +820,7 @@
                  })
                  .map(function(x){ return x.o; });
         var noteEl = document.getElementById("note");
-        if (noteEl) noteEl.textContent = CFG.note || "";
+        if (noteEl) noteEl.textContent = staleNote() + (CFG.note || "");
         yrEl.options[0].textContent = (EX === "NSE") ? "ALL FILING YEARS" : "ALL DATES";
         // build the year selector from the data itself
         var years = [];

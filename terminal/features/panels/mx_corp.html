@@ -4,7 +4,7 @@
   Dividends, book closures, index levels, gainers/losers/movers. Vanilla JS, Godel palette.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261205153544';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205153544';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205164541';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205164541';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - CORP</title>
@@ -77,6 +77,14 @@
   .rel-nm{color:var(--tx);font-weight:600}
   .rel-role{color:var(--tx2);font-size:10.5px;line-height:1.5}
   .rel-q{color:var(--tx3);font-family:var(--mono);font-size:9.5px;line-height:1.55;margin-top:3px}
+  /* BASIS (audit F6). 350 of 8,422 peer rows across the four exchanges stand on
+     a filing with a page and a quote; the other 95.8% are the sector set the
+     issuer trades in. Both are legitimate, but they are not the same claim, so
+     every row says which one it is rather than leaving the reader to guess. */
+  .rel-bs{display:inline-block;font-family:var(--mono);font-size:8px;font-weight:700;
+    letter-spacing:.08em;padding:1px 4px;border:1px solid;border-radius:2px;margin-top:4px}
+  .rel-bs.filed{color:#33e29a;border-color:#33e29a}
+  .rel-bs.infer{color:var(--tx3);border-color:var(--line)}
   .rel-src{font-family:var(--mono);font-size:9.5px;color:var(--tx3);overflow-wrap:anywhere}
   .rel-src a{color:var(--acc2);text-decoration:none}
   .rel-none{padding:12px;color:var(--tx3);font-family:var(--mono);font-size:10.5px;line-height:1.65}
@@ -119,7 +127,7 @@
   </div>
   <div id="relBody"><div class="empty">loading…</div></div>
 </div>
-<script src="_fresh.js?v=20261205153544"></script>
+<script src="_fresh.js?v=20261205164541"></script>
 <script>
 (function(){
   "use strict";
@@ -278,17 +286,35 @@
     if(rec && rec.disclosures){
       rec.disclosures.forEach(function(d){ if(d && d.category === field) disc = d; });
     }
+    // A row is FILED only when a document names it: a source file AND the
+    // issuer's own words quoted from it. Anything else is the sector set, which
+    // the file itself flags ("not a counterparty disclosed in a filing").
+    var isFiled = function(e){
+      var s = e && e.source;
+      return !!(s && (s.file || s.url) && e.quote);
+    };
+    var nFiled = 0;
+    list.forEach(function(e){ if(isFiled(e)) nFiled++; });
+
     var h = '<div class="rel-cat"><h3>' + esc(title) +
-      '<span class="n">' + (list.length ? list.length + " named" : "none named") + "</span></h3>";
+      '<span class="n">' + (list.length
+        ? list.length + " named &middot; " + nFiled + " from a filing, " +
+          (list.length - nFiled) + " from the sector set"
+        : "none named") + "</span></h3>";
 
     if(list.length){
       h += '<table class="rel-tbl"><thead><tr><th>Entity</th><th>Relationship as stated</th>' +
            '<th>Source</th><th>FY</th></tr></thead><tbody>';
       list.forEach(function(e){
+        var filed = isFiled(e);
         h += "<tr><td>" +
           '<div class="rel-nm">' + esc(e.name) + "</div>" +
           (e.statedBy ? '<div class="rel-q">stated by the ' +
             (e.statedBy === "issuer" ? "issuer" : esc(e.statedBy)) + "</div>" : "") +
+          '<div class="rel-bs ' + (filed ? "filed" : "infer") + '" title="' +
+            (filed ? "A document held for this security names this entity, and the quote beside it is that document's own wording."
+                   : "No filing read for this security names this entity. It is the set for the sector the issuer trades in, which is a peer, not a disclosed counterparty.") +
+            '">' + (filed ? "FROM A FILING" : "SECTOR SET") + "</div>" +
           "</td><td>" +
           '<div class="rel-role">' + esc(e.role || "-") + "</div>" +
           (e.quote ? '<div class="rel-q">&ldquo;' + esc(e.quote) + '&rdquo;</div>' : "") +
