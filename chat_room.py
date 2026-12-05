@@ -405,17 +405,7 @@ def history(room, after, limit):
     out.sort(key=lambda m: m.get("ts", 0))          # oldest first
     out = out[-limit:]
     _resolve_handles(out)
-    # REACTIONS COME BACK FOR THE WHOLE RECENT WINDOW, not just the new
-    # messages. The poll is incremental (after: lastTs) and never revisits a
-    # message already in the reader's panel, so a reaction added to anything
-    # older than the last poll would never reach anybody else's screen: you
-    # would see your own and nobody else's, which looks exactly like a feature
-    # that does not work. This is a list of ids and emoji and nothing more, so
-    # carrying it on every poll costs a few hundred bytes.
-    everything.sort(key=lambda m: m.get("ts", 0))
-    reacts = [{"id": m.get("id"), "reacts": m.get("reacts") or []}
-              for m in everything[-limit:] if m.get("reacts")]
-    return {"ok": True, "messages": out, "reacts": reacts}
+    return {"ok": True, "messages": out}
 
 
 def _resolve_handles(msgs):
@@ -487,96 +477,6 @@ def delete(id, email, owner):
 
 
 # ---- REACTIONS (2026-12-05) ----
-# The owner asked for "iphone emoji so users can react to messages". The glyphs
-# below are the characters themselves, not pictures: on an iPhone or a Mac the
-# system draws them in Apple's own set, which is what was asked for, and on
-# Windows or Android the reader's own set draws instead. Nobody's emoji font is
-# shipped from here.
-#
-# The set is CLOSED. An open field would let a caller store any string as a
-# reaction key, and every reader's panel renders it; a fixed list is the reason
-# the panel can draw a reaction without escaping anything clever.
-_REACTS = ("\U0001F44D", "\u2764\uFE0F", "\U0001F602", "\U0001F62E", "\U0001F622",
-           "\U0001F64F", "\U0001F525", "\U0001F680", "\U0001F4C8", "\U0001F4C9",
-           "\U0001F440", "\U0001F4AF", "\U0001F91D", "\u2705", "\u274C",
-           "\U0001F914", "\U0001F605", "\U0001F3AF", "\U0001F480", "\U0001F621")
-_REACT_SET = set(_REACTS)
-_MAX_REACT_KINDS = 12        # distinct emoji on one message
-_MAX_REACT_BY = 300          # names stored under one emoji
-
-
-def reactions():
-    """The emoji a client may send. The panel draws its picker from this."""
-    return list(_REACTS)
-
-
-def _toggle(reacts, emoji, who):
-    """Add or remove one person from one emoji, and hand back the whole list.
-
-    A reaction records the author's HANDLE, not their email. The stored list is
-    handed to every reader by history(), and an address in there would publish
-    one user's email to the whole room - the same reason reply_email never
-    reaches msg. The cost is that someone who changes their handle can react to
-    the same message twice; a handle is what this file treats as identity
-    everywhere else, and it is already public.
-    """
-    out = []
-    for r in (reacts or []):
-        if not isinstance(r, dict):
-            continue
-        if r.get("e") not in _REACT_SET:
-            continue
-        by, seen = [], set()
-        for x in (r.get("by") or []):
-            k = str(x or "").strip()[:80]
-            if k and k not in seen:
-                seen.add(k)
-                by.append(k)
-        out.append({"e": r["e"], "by": by})
-    for r in out:
-        if r["e"] == emoji:
-            if who in r["by"]:
-                r["by"] = [x for x in r["by"] if x != who]
-            elif len(r["by"]) < _MAX_REACT_BY:
-                r["by"].append(who)
-            return [x for x in out if x["by"]]
-    if len(out) < _MAX_REACT_KINDS:
-        out.append({"e": emoji, "by": [who]})
-    return [x for x in out if x["by"]]
-
-
-def react(msg_id, email, name, username="", emoji=""):
-    """Toggle one reaction on one message. Any signed-in reader may react."""
-    mid = str(msg_id or "").strip()[:32]
-    if not mid:
-        return {"ok": False, "error": "no message named"}
-    emoji = str(emoji or "")
-    if emoji not in _REACT_SET:
-        return {"ok": False, "error": "that reaction is not one of the room's"}
-    who = _handle(email, name, username)
-    with _LOCK:
-        if _USE_MONGO:
-            try:
-                m = _DB["chat_messages"].find_one({"id": mid}, {"_id": 0, "reacts": 1})
-            except Exception:
-                return {"ok": False, "error": "could not reach the room"}
-            if not m:
-                return {"ok": False, "error": "message not found"}
-            reacts = _toggle(m.get("reacts"), emoji, who)
-            try:
-                _DB["chat_messages"].update_one({"id": mid}, {"$set": {"reacts": reacts}})
-            except Exception:
-                return {"ok": False, "error": "could not save the reaction"}
-            return {"ok": True, "id": mid, "reacts": reacts}
-        msgs = _load_json()
-        for m in msgs:
-            if m.get("id") == mid:
-                m["reacts"] = _toggle(m.get("reacts"), emoji, who)
-                _save_json(msgs)
-                return {"ok": True, "id": mid, "reacts": m["reacts"]}
-        return {"ok": False, "error": "message not found"}
-
-
 # ---- THE PEOPLE FINDER (2026-12-05) ----
 # Until now this file said, in the panel's own comment, that "there is no public
 # member directory, and inventing one would let people mention names that do not
