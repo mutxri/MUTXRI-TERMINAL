@@ -155,14 +155,134 @@ def _clean_image(value):
     return v, None
 
 
+# ---- LINKS AND IMAGES ARE THE OWNER'S ALONE (2026-12-05) ----
+# The owner asked for exactly this: "only me should be able to send images or
+# external links to avoid users from posting links that can hack or destroy the
+# terminal". A room of signed-in strangers that can post a clickable destination
+# is a phishing surface, and the people reading it are the ones a fake sign-in
+# page would most want.
+#
+# The check is HERE, in the backend, for the same reason the @everyone gate is: a
+# rule that lives in the panel is not a permission. Anyone can call
+# /api/chat/send directly and send whatever body they like.
+#
+# A link is REFUSED, not stripped. @everyone is stripped because the message
+# around it still reads without it; a message whose whole point was the link
+# would post as a meaningless fragment and the sender would never learn why.
+# They are told in one line, and the panel keeps their words in the box.
+#
+# This gate sits inside post(), so it covers direct messages too (dm.py posts
+# through here). The same phishing surface exists in a one-to-one thread.
+
+# A bare host is only read as a link when its last label is a REAL top-level
+# domain. The tempting rule, any dot between two words, refuses ordinary prose:
+# "revenue fell 12%. Co-operative Bank" and "approx.5%" both carry a dot between
+# characters. A curated list is the difference between a safety rule and a room
+# nobody can talk in.
+_TLDS = set((
+    "com net org io co me ly gg app dev xyz info biz online site shop store link click top "
+    "live news blog cc tv to ws su ru cn in uk us de fr nl eu es it pl se no fi dk ie pt "
+    "ke tz ug ng za eg ma gh rw et zm zw bw mu sn ci cm ai sh st pw cf ga gq ml tk icu buzz "
+    "fit rest zip mov page cloud host space website fun life world email finance money loan "
+    "gov edu int mil pro name mobi asia work agency capital fund trade markets exchange "
+    "wtf lol sexy party review country gdn men racing win bid loans date stream study"
+).split())
+
+# These schemes carry a payload instead of pointing at a host, and they are the
+# ones that execute something in a reader's browser. Flagged on their own.
+_BAD_SCHEME_RE = re.compile(r"(?:javascript|vbscript|data|blob|file)\s*:", re.I)
+_SCHEME_HOST_RE = re.compile(r"[a-z][a-z0-9+.\-]{1,12}://", re.I)
+_WWW_RE = re.compile(r"(?<![a-z0-9.\-])www\.[a-z0-9\-]", re.I)
+_MAILTO_RE = re.compile(r"mailto\s*:", re.I)
+# a label holding at least one LETTER, a dot, a top-level domain, then a
+# boundary. The letter requirement is what keeps "1.co" and "12.in" out of it.
+_HOST_RE = re.compile(
+    r"(?<![a-z0-9.\-@])([a-z0-9\-]*[a-z][a-z0-9\-]*)\.([a-z]{2,24})(?![a-z0-9\-])", re.I)
+
+_ZERO_WIDTH = "\u200b\u200c\u200d\u2060\ufeff"
+_DOT_LOOKALIKES = "\uff0e\u3002\u2024\uff61"
+# The bracketed and spelled-out forms are unambiguous evasions: nobody writes
+# "example[dot]com" by accident. A plain " . " is deliberately NOT collapsed,
+# because "fell 12%. Co-operative" would become a .co host and the room would
+# refuse an honest sentence.
+_EVASIONS = (("[:]", ":"), ("(:)", ":"), ("[/]", "/"), ("(/)", "/"),
+             ("hxxp", "http"), ("hxtp", "http"), ("hllp", "http"),
+             ("h**p", "http"), ("htxp", "http"))
+# The bracketed dot, with any spacing: "evil [dot] com" and "evil[.]com" are the
+# same evasion and both collapse to a host. A bare " dot " is deliberately NOT
+# collapsed: "evil dot com" and "the dot com bubble" are the same shape, so that
+# rule would refuse an honest sentence to catch a string nobody can click. Plain
+# text a reader has to retype by hand is not the risk the room is guarding
+# against.
+_DOT_EVASION_RE = re.compile(
+    r"\s*(?:\[\s*dot\s*\]|\(\s*dot\s*\)|\{\s*dot\s*\}|<\s*dot\s*>"
+    r"|\[\s*\.\s*\]|\(\s*\.\s*\)|\{\s*\.\s*\})\s*", re.I)
+
+
+def _flatten(text):
+    """The message as a link checker should read it, with evasions undone."""
+    t = str(text or "")
+    for ch in _ZERO_WIDTH:
+        t = t.replace(ch, "")
+    for ch in _DOT_LOOKALIKES:
+        t = t.replace(ch, ".")
+    low = t.lower()
+    for a, b in _EVASIONS:
+        low = low.replace(a, b)
+    low = _DOT_EVASION_RE.sub(".", low)
+    # "h t t p : / / evil.com" and "https : //evil.com"
+    low = re.sub(r"\s{0,2}:\s{0,2}/\s{0,2}/", "://", low)
+    low = re.sub(r"\bh\s*t\s*t\s*p\s*(s?)\s*(?=:)", r"http\1", low)
+    return low
+
+
+def link_in(text):
+    """The link found in a message, or "" when there is none.
+
+    The offending fragment comes back so the sender can be told WHAT was read as
+    a link. "No links in the room" on a message the writer thinks is plain prose
+    is the kind of refusal that reads as a bug.
+    """
+    low = _flatten(text)
+    if not low:
+        return ""
+    for rx in (_BAD_SCHEME_RE, _MAILTO_RE, _SCHEME_HOST_RE, _WWW_RE):
+        m = rx.search(low)
+        if m:
+            return low[m.start():m.start() + 40].strip()
+    for m in _HOST_RE.finditer(low):
+        if m.group(2).lower() in _TLDS:
+            return m.group(0)
+    return ""
+
+
 def post(email, name, text, room, ctx, username="", reply_to="", owner=False, image="",
-         extra=None):
+         extra=None, allow_image=False):
     text = (text or "").strip()
     if not text:
         return {"ok": False, "error": "message is empty"}
     if len(text) > _MAX_TEXT:
         return {"ok": False, "error": "message too long (500 max)"}
     room = (str(room or "").strip()[:40] or DEFAULT_ROOM)
+
+    # THE OWNER'S TWO PRIVILEGES, CHECKED BEFORE ANYTHING IS STORED. See the
+    # block above link_in() for why these live here and not in the panel.
+    if not owner:
+        hit = link_in(text)
+        if hit:
+            return {"ok": False,
+                    "error": "links are owner-only here, to keep the desk safe. "
+                             "Read as a link: %s" % hit[:60]}
+        # IMAGES ARE GATED IN THE ROOM, NOT IN A DIRECT MESSAGE. The owner asked
+        # for the room: "only me should be able to send images or external
+        # links". A DM already had working attachments, it reaches exactly one
+        # person who opened that conversation, and the picture itself is not the
+        # hack surface a link is: _clean_image allowlists three image types as a
+        # base64 data URI, checks the charset and caps the size, so there is no
+        # destination in it to click. dm.py passes allow_image, and nothing else
+        # does. The LINK gate above still covers a DM.
+        if (image or "").strip() and not allow_image:
+            return {"ok": False, "error": "images are owner-only in the room"}
 
     # @everyone is a broadcast, so only the owner may raise it. The check is HERE,
     # in the backend: a rule that lives in the panel is not a permission, because
@@ -280,11 +400,22 @@ def history(room, after, limit):
     room = (str(room or "").strip()[:40] or DEFAULT_ROOM)
     after = int(after or 0)
     limit = max(1, min(int(limit or 60), 200))
-    out = [m for m in _all() if m.get("room") == room and m.get("ts", 0) > after]
+    everything = [m for m in _all() if m.get("room") == room]
+    out = [m for m in everything if m.get("ts", 0) > after]
     out.sort(key=lambda m: m.get("ts", 0))          # oldest first
     out = out[-limit:]
     _resolve_handles(out)
-    return {"ok": True, "messages": out}
+    # REACTIONS COME BACK FOR THE WHOLE RECENT WINDOW, not just the new
+    # messages. The poll is incremental (after: lastTs) and never revisits a
+    # message already in the reader's panel, so a reaction added to anything
+    # older than the last poll would never reach anybody else's screen: you
+    # would see your own and nobody else's, which looks exactly like a feature
+    # that does not work. This is a list of ids and emoji and nothing more, so
+    # carrying it on every poll costs a few hundred bytes.
+    everything.sort(key=lambda m: m.get("ts", 0))
+    reacts = [{"id": m.get("id"), "reacts": m.get("reacts") or []}
+              for m in everything[-limit:] if m.get("reacts")]
+    return {"ok": True, "messages": out, "reacts": reacts}
 
 
 def _resolve_handles(msgs):
@@ -353,3 +484,152 @@ def delete(id, email, owner):
                 _save_json([x for x in msgs if x.get("id") != id])
                 return {"ok": True}
         return {"ok": False, "error": "message not found"}
+
+
+# ---- REACTIONS (2026-12-05) ----
+# The owner asked for "iphone emoji so users can react to messages". The glyphs
+# below are the characters themselves, not pictures: on an iPhone or a Mac the
+# system draws them in Apple's own set, which is what was asked for, and on
+# Windows or Android the reader's own set draws instead. Nobody's emoji font is
+# shipped from here.
+#
+# The set is CLOSED. An open field would let a caller store any string as a
+# reaction key, and every reader's panel renders it; a fixed list is the reason
+# the panel can draw a reaction without escaping anything clever.
+_REACTS = ("\U0001F44D", "\u2764\uFE0F", "\U0001F602", "\U0001F62E", "\U0001F622",
+           "\U0001F64F", "\U0001F525", "\U0001F680", "\U0001F4C8", "\U0001F4C9",
+           "\U0001F440", "\U0001F4AF", "\U0001F91D", "\u2705", "\u274C",
+           "\U0001F914", "\U0001F605", "\U0001F3AF", "\U0001F480", "\U0001F621")
+_REACT_SET = set(_REACTS)
+_MAX_REACT_KINDS = 12        # distinct emoji on one message
+_MAX_REACT_BY = 300          # names stored under one emoji
+
+
+def reactions():
+    """The emoji a client may send. The panel draws its picker from this."""
+    return list(_REACTS)
+
+
+def _toggle(reacts, emoji, who):
+    """Add or remove one person from one emoji, and hand back the whole list.
+
+    A reaction records the author's HANDLE, not their email. The stored list is
+    handed to every reader by history(), and an address in there would publish
+    one user's email to the whole room - the same reason reply_email never
+    reaches msg. The cost is that someone who changes their handle can react to
+    the same message twice; a handle is what this file treats as identity
+    everywhere else, and it is already public.
+    """
+    out = []
+    for r in (reacts or []):
+        if not isinstance(r, dict):
+            continue
+        if r.get("e") not in _REACT_SET:
+            continue
+        by, seen = [], set()
+        for x in (r.get("by") or []):
+            k = str(x or "").strip()[:80]
+            if k and k not in seen:
+                seen.add(k)
+                by.append(k)
+        out.append({"e": r["e"], "by": by})
+    for r in out:
+        if r["e"] == emoji:
+            if who in r["by"]:
+                r["by"] = [x for x in r["by"] if x != who]
+            elif len(r["by"]) < _MAX_REACT_BY:
+                r["by"].append(who)
+            return [x for x in out if x["by"]]
+    if len(out) < _MAX_REACT_KINDS:
+        out.append({"e": emoji, "by": [who]})
+    return [x for x in out if x["by"]]
+
+
+def react(msg_id, email, name, username="", emoji=""):
+    """Toggle one reaction on one message. Any signed-in reader may react."""
+    mid = str(msg_id or "").strip()[:32]
+    if not mid:
+        return {"ok": False, "error": "no message named"}
+    emoji = str(emoji or "")
+    if emoji not in _REACT_SET:
+        return {"ok": False, "error": "that reaction is not one of the room's"}
+    who = _handle(email, name, username)
+    with _LOCK:
+        if _USE_MONGO:
+            try:
+                m = _DB["chat_messages"].find_one({"id": mid}, {"_id": 0, "reacts": 1})
+            except Exception:
+                return {"ok": False, "error": "could not reach the room"}
+            if not m:
+                return {"ok": False, "error": "message not found"}
+            reacts = _toggle(m.get("reacts"), emoji, who)
+            try:
+                _DB["chat_messages"].update_one({"id": mid}, {"$set": {"reacts": reacts}})
+            except Exception:
+                return {"ok": False, "error": "could not save the reaction"}
+            return {"ok": True, "id": mid, "reacts": reacts}
+        msgs = _load_json()
+        for m in msgs:
+            if m.get("id") == mid:
+                m["reacts"] = _toggle(m.get("reacts"), emoji, who)
+                _save_json(msgs)
+                return {"ok": True, "id": mid, "reacts": m["reacts"]}
+        return {"ok": False, "error": "message not found"}
+
+
+# ---- THE PEOPLE FINDER (2026-12-05) ----
+# Until now this file said, in the panel's own comment, that "there is no public
+# member directory, and inventing one would let people mention names that do not
+# exist". The owner has now asked for one: "users can find other users". So it
+# exists, and these are its limits.
+#
+# It returns a HANDLE and nothing else: never an email address, never a real name
+# that the person has not already chosen as the name the room shows them under.
+# An account whose only identity is its email prefix is left out entirely, so
+# somebody who has never posted does not have the local part of their address
+# published by a search box.
+#
+# Two characters minimum, and the match is anchored to the start of a word. A
+# one-character or empty query would turn the box into a way to page through the
+# whole user list, which is a different feature from finding a person you are
+# about to talk to.
+_FIND_MIN = 2
+_FIND_MAX = 20
+
+
+def find_users(q, limit=_FIND_MAX, me_email=""):
+    term = str(q or "").strip()[:40]
+    if len(term) < _FIND_MIN:
+        return {"ok": True, "users": [], "note": "type at least %d characters" % _FIND_MIN}
+    if not _USE_MONGO or _DB is None:
+        return {"ok": True, "users": [],
+                "note": "the people finder needs the live user database"}
+    limit = max(1, min(int(limit or _FIND_MAX), _FIND_MAX))
+    mine = (me_email or "").lower().strip()
+    rx = {"$regex": r"(^|\s)" + re.escape(term), "$options": "i"}
+    try:
+        docs = list(_DB["users"].find({"$or": [{"username": rx}, {"name": rx}]},
+                                      {"_id": 0, "username": 1, "name": 1, "email": 1})
+                    .limit(limit * 5))
+    except Exception:
+        return {"ok": False, "error": "could not read the directory"}
+    seen, out = set(), []
+    for u in docs:
+        email = (u.get("email") or "").lower().strip()
+        if mine and email == mine:
+            continue
+        uname = (u.get("username") or "").strip()
+        real = (u.get("name") or "").strip()
+        # the same preference history() uses: a username that is an address is
+        # not a chosen handle
+        handle = uname if (uname and "@" not in uname) else real
+        if not handle or "@" in handle:
+            continue
+        h = handle[:80]
+        if h.lower() in seen:
+            continue
+        seen.add(h.lower())
+        out.append(h)
+        if len(out) >= limit:
+            break
+    return {"ok": True, "users": out}
