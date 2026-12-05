@@ -7,7 +7,7 @@
      Never renders invented rows.
      LIVE DATA appears only when wired to the bundled Python server (see README). -->
 <html lang="en">
-<head><script>(function(){var V='20261205181215';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205181215';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205183227';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205183227';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - Heatmap</title>
@@ -265,19 +265,19 @@
     <div class="sp-list" id="spList"></div>
   </div>
 </div>
-<script src="_fresh.js?v=20261205181215"></script>
+<script src="_fresh.js?v=20261205183227"></script>
 <script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
 <!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
-<script src="../../static_data/mx_chart_tools.js?v=20261205181215"></script>
+<script src="../../static_data/mx_chart_tools.js?v=20261205183227"></script>
 <script>
 // The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
 // checkout has not copied it there yet, so fall back to the tracked source that
 // sits beside this panel. Without either copy the panel still runs: it hides the
 // promise of tools it cannot deliver and says so on the indicator line.
-if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261205181215"><\/script>'); }
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261205183227"><\/script>'); }
 </script>
-<script src="../../static_data/nse_heatmap_charts.js?v=20261205181215"></script>
-<script src="../../static_data/nse_ir_adapter.js?v=20261205181215"></script>
+<script src="../../static_data/nse_heatmap_charts.js?v=20261205183227"></script>
+<script src="../../static_data/nse_ir_adapter.js?v=20261205183227"></script>
 <script>
 (function(){
   "use strict";
@@ -1325,7 +1325,31 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
     $("cpStat").innerHTML = statHTML;
     // ---- drawing tools on the candles (trendline, ray, lines, zone) ----
     cpAttachTools(bars);
-    var rt; window.addEventListener("resize", function(){ clearTimeout(rt); rt = setTimeout(function(){ try{ if(cpChart) cpChart.applyOptions({width: Math.max(box.clientWidth||800,200)}); }catch(e){} }, 150); });
+
+    // SIZE THE CANVAS BITMAPS. Same defect as mx_chart.html, found the same day
+    // and in the panel the reader actually complained about: passing width and
+    // height to createChart() sets the canvases' CSS size but leaves their
+    // BITMAPS at the html default of 300x150, so the chart is painted small and
+    // stretched. Re-applying the same size once, after the series and panes
+    // exist, is what binds them. Two frames, because the first can still be
+    // measuring.
+    var cpSizeOnce = function(){
+      try{
+        if(!cpChart) return;
+        cpChart.applyOptions({width:  Math.max(box.clientWidth  || 800, 200),
+                              height: Math.max(box.clientHeight || 400, 200)});
+      }catch(e){}
+    };
+    if(typeof requestAnimationFrame === "function"){
+      requestAnimationFrame(function(){ requestAnimationFrame(cpSizeOnce); });
+    } else {
+      setTimeout(cpSizeOnce, 0);
+    }
+
+    // The resize handler used to re-apply the WIDTH only, so a pane that got
+    // shorter kept a canvas taller than its box and the axis was painted off
+    // the bottom. Both axes now, through the same function as the first fit.
+    var rt; window.addEventListener("resize", function(){ clearTimeout(rt); rt = setTimeout(cpSizeOnce, 150); });
   }
 
   // close on Escape (unless a drawing tool is armed: then Escape only disarms it,
