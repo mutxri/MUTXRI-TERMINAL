@@ -1906,9 +1906,11 @@ class Handler(SimpleHTTPRequestHandler):
                 import dm
                 me_email = who.get("email")
                 if act == "send":
+                    # owner comes from the verified session, never from the
+                    # request body, for the same reason it does in chat_send
                     self.json(dm.send(me_email, who.get("name"), who.get("username"),
                                       data.get("to", ""), data.get("text", ""),
-                                      data.get("image", "")))
+                                      data.get("image", ""), bool(who.get("owner"))))
                 elif act == "history":
                     self.json(dm.history(me_email, data.get("with", ""),
                                          data.get("after", 0), data.get("limit", 60)))
@@ -1925,7 +1927,8 @@ class Handler(SimpleHTTPRequestHandler):
             if chat_room is None:
                 self.json({"ok": False, "error": "chat unavailable"})
                 return
-            if action not in ("chat_send", "chat_history", "chat_delete"):
+            if action not in ("chat_send", "chat_history", "chat_delete",
+                              "chat_react", "chat_users"):
                 self.send_error(404)
                 return
             if rate_limited(real_ip(self), action):
@@ -1956,6 +1959,19 @@ class Handler(SimpleHTTPRequestHandler):
                                             data.get("after", 0), data.get("limit", 60))
                     out["me"] = chat_room._handle(who.get("email"), who.get("name"), who.get("username"))
                     self.json(out)
+                elif action == "chat_react":
+                    # any signed-in reader may react; the handle is taken from
+                    # the session so a caller cannot react as somebody else
+                    self.json(chat_room.react(data.get("id", ""), who.get("email"),
+                                              who.get("name"), who.get("username"),
+                                              data.get("emoji", "")))
+                elif action == "chat_users":
+                    # the people finder. me_email is passed so the searcher is
+                    # left out of their own results; the answer carries handles
+                    # only, never an address.
+                    self.json(chat_room.find_users(data.get("q", ""),
+                                                   data.get("limit", 20),
+                                                   who.get("email")))
                 else:
                     self.json(chat_room.delete(data.get("id", ""), who.get("email"), who.get("owner")))
             except Exception as _e:
