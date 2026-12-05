@@ -10,7 +10,7 @@
   holdings (localStorage mx_paper_v1, read only).
 -->
 <html lang="en">
-<head><script>(function(){var V='20261205205308';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205205308';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205212902';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205212902';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -66,6 +66,11 @@
   .nt a{color:var(--tx);text-decoration:none;line-height:1.45}
   .nt a:hover{color:var(--acc)}
   .nt .nl{color:var(--tx2)}
+  .nt .shr{background:none;border:1px solid var(--line2);color:var(--tx3);font-family:var(--mono);
+    font-size:8px;letter-spacing:.08em;padding:0 4px;border-radius:2px;cursor:pointer;
+    margin-left:7px;opacity:0;transition:opacity .12s;vertical-align:middle}
+  .nt tbody tr:hover .shr{opacity:.8}
+  .nt .shr:hover{opacity:1;border-color:var(--acc);color:var(--acc)}
   .pub{color:var(--acc)}
   .tick{color:var(--acc2);border:1px solid var(--line2);border-radius:2px;padding:1px 5px}
   .empty{padding:30px 14px;text-align:center;color:var(--tx3);font-family:var(--mono);font-size:11px}
@@ -190,7 +195,7 @@
        browser tab. Text comes from /api/read, which strips the publisher's page. -->
   <div id="art" style="display:none"></div>
 </div>
-<script src="_fresh.js?v=20261205205308"></script>
+<script src="_fresh.js?v=20261205212902"></script>
 <script>
   // WHICH BACKEND, resolved in ONE place.
   //
@@ -1341,7 +1346,9 @@
           : '';
         var k = key(n), isNew = n._newAt && nowMs - n._newAt < 7000;
         return '<tr data-i="' + i + '"' + (isNew ? ' class="new"' : '') + '>' +
-          '<td class="c-head">' + head + '</td>' +
+          '<td class="c-head">' + head +
+            '<button class="shr" type="button" data-shr="' + i +
+            '" title="Share this headline to the chat room">SHARE</button></td>' +
           '<td class="c-imp">' + impactCell(n) + '</td>' +
           '<td class="c-date">' + esc(dt) + '</td>' +
           '<td class="c-time">' + esc(tm) + '</td>' +
@@ -1353,9 +1360,41 @@
       '</tbody></table></div>';
     SHOWN = shown;
   }
+
+  // ---- SHARE TO THE ROOM (2026-12-05) ----
+  // The owner asked for it: "users should be able to share news from news panel
+  // to the chat and also like announcements". This panel does not post
+  // anything. It hands the shell a headline, and the shell fills the room's
+  // message box and focuses it, so the reader presses SEND themselves. A
+  // control that posts to a public room on one click is a way to say something
+  // in front of everyone by accident.
+  //
+  // Same-origin only, and the shell checks the origin again at its end.
+  function mxShare(kind, o){
+    try{
+      if(!o) return;
+      parent.postMessage({type: "mx-share", kind: kind,
+                          title: o.title || "", source: o.source || "",
+                          date: o.date || "", ticker: o.ticker || "",
+                          url: o.url || ""}, location.origin);
+    }catch(e){}
+  }
+
   // Clicking an impact mark opens the reasoning under its row.
   var SHOWN = [];
   el.addEventListener("click", function(e){
+    var sb = e.target && e.target.closest ? e.target.closest("[data-shr]") : null;
+    if(sb){
+      var n = SHOWN[+sb.getAttribute("data-shr")];
+      if(n){
+        mxShare("NEWS", {title: n.title || "", source: n.publisher || "",
+                         date: (rowDate(n) + " " + rowTime(n)).trim(),
+                         ticker: (n.tickers || [])[0] || "", url: n.url || ""});
+        sb.textContent = "SENT TO CHAT";
+        setTimeout(function(){ sb.textContent = "SHARE"; }, 1800);
+      }
+      return;
+    }
     var t = e.target;
     if(!t || !t.getAttribute || t.getAttribute("data-x") !== "1") return;
     var tr = t.closest ? t.closest("tr") : null;

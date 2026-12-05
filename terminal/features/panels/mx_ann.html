@@ -7,7 +7,7 @@
   Mubasher's Egyptian Exchange disclosure wire. Vanilla JS, Godel palette.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261205205308';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205205308';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205212902';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205212902';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -51,6 +51,11 @@
   .yr{color:var(--acc2);border:1px solid var(--line2);border-radius:2px;padding:1px 5px}
   .und{color:var(--tx3)}
   .pdf{color:var(--acc);text-decoration:none;margin-left:auto}
+  .shr{background:none;border:1px solid var(--line2);color:var(--tx3);font-family:var(--mono);
+    font-size:8.5px;letter-spacing:.08em;padding:1px 5px;border-radius:2px;cursor:pointer;
+    margin-left:auto}
+  .shr+.pdf{margin-left:0}
+  .shr:hover{border-color:var(--acc);color:var(--acc)}
   .empty{padding:30px 14px;text-align:center;color:var(--tx3);font-family:var(--mono);font-size:11px}
   .more{display:block;width:100%;margin-top:10px;padding:10px;background:var(--bg3);border:1px solid var(--line2);
     border-radius:3px;color:var(--tx2);font-family:var(--mono);font-size:11px;cursor:pointer}
@@ -139,7 +144,7 @@
   <button class="more" id="more" style="display:none">SHOW MORE</button>
 </div>
 
-<script src="_fresh.js?v=20261205205308"></script>
+<script src="_fresh.js?v=20261205212902"></script>
 <script>
 (function(){
   "use strict";
@@ -629,6 +634,7 @@
         : '<div class="empty">no filings match</div>';
       return;
     }
+    SHOWN = [];
     el.innerHTML = shown.map(function(o){
       // A feed may carry a full ISO date (the JSE SENS and EGX disclosure
       // wires) or only a filing year (nse_announcements). Show the most precise
@@ -641,9 +647,56 @@
         ? '<a href="' + esc(o.url) + '" target="_blank" rel="nofollow noopener">' + esc(o.title) + '</a>'
         : '<span>' + esc(o.title) + '</span>';
       var pdf = o.url ? '<a class="pdf" href="' + esc(o.url) + '" target="_blank" rel="nofollow noopener">PDF</a>' : '';
+      var shr = '<button class="shr" type="button" data-shr="' + SHOWN.length + '"' +
+                ' title="Share this filing to the chat room">SHARE</button>';
+      SHOWN.push(o);
       return '<div class="item">' + link +
-        '<div class="meta">' + co + y + pdf + '</div></div>';
+        '<div class="meta">' + co + y + shr + pdf + '</div></div>';
     }).join("");
+  }
+
+  // the rows as rendered, so a SHARE click reads the filing it sits on rather
+  // than scraping it back out of the markup
+  var SHOWN = [];
+  el.addEventListener("click", function(e){
+    var b = e.target && e.target.closest ? e.target.closest("[data-shr]") : null;
+    if(!b) return;
+    var o = SHOWN[+b.getAttribute("data-shr")];
+    if(!o) return;
+    // The feeds do not all carry a ticker field. nse_announcements names the
+    // company with its board code ("HFCB"), which IS the ticker, so a
+    // ticker-shaped company code is used when no ticker field was published.
+    // Anything with a space or a lower-case letter in it is a company name and
+    // is left alone rather than guessed at.
+    var tk = (rowTickers(o) || [])[0] || "";
+    if(!tk){
+      var co = String(o.company || "").trim();
+      if(/^[A-Z0-9.\-]{2,12}$/.test(co)) tk = co;
+    }
+    mxShare("ANN", {title: o.title || "", source: o.company || "",
+                    date: o.date || (o.year ? String(o.year) : ""),
+                    ticker: tk, url: o.url || ""});
+    b.textContent = "SENT TO CHAT";
+    setTimeout(function(){ b.textContent = "SHARE"; }, 1800);
+  });
+
+  // ---- SHARE TO THE ROOM (2026-12-05) ----
+  // The owner asked for it: "users should be able to share news from news panel
+  // to the chat and also like announcements". This panel does not post
+  // anything. It hands the shell a headline, and the shell fills the room's
+  // message box and focuses it, so the reader presses SEND themselves. A
+  // control that posts to a public room on one click is a way to say something
+  // in front of everyone by accident.
+  //
+  // Same-origin only, and the shell checks the origin again at its end.
+  function mxShare(kind, o){
+    try{
+      if(!o) return;
+      parent.postMessage({type: "mx-share", kind: kind,
+                          title: o.title || "", source: o.source || "",
+                          date: o.date || "", ticker: o.ticker || "",
+                          url: o.url || ""}, location.origin);
+    }catch(e){}
   }
 
   function more(){
