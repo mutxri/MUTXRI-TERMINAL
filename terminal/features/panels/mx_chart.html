@@ -37,7 +37,7 @@
   no provider credits, no injected LIVE/EOD badges, no build step.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261205185508';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205185508';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205191809';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205191809';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - CHART</title>
@@ -107,9 +107,13 @@
   /* One thin row that never wraps. The word-labels ("series", "range",
      "scale") are gone: a chart's toolbar is read by its controls, not by
      captions over them, and three captions cost a line of a short pane. */
+  /* THE TOOLBAR MUST NOT CLIP. It used to be a nowrap scroller, and overflow-x
+     on a flex row clips on BOTH axes: every menu hanging off it was laid out
+     correctly, opened correctly, and then cut off at the toolbar's own 26px
+     height, so the series list and the indicator list both opened invisibly.
+     It wraps to a second line instead when the pane is narrow. */
   .ch-toolbar{display:flex;align-items:center;gap:10px;padding:5px 10px;border-bottom:1px solid var(--line);
-    flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;flex:0 0 auto;}
-  .ch-toolbar::-webkit-scrollbar{display:none;}
+    flex-wrap:wrap;row-gap:4px;overflow:visible;flex:0 0 auto;}
   .grp{display:flex;gap:3px;align-items:center;flex:0 0 auto;}
   .gl{display:none;}
   /* the drawing count is a status read-out, not a control: it goes first when
@@ -122,8 +126,12 @@
   .tb[disabled]{opacity:.4;cursor:default;}
   .tb.warnb{color:var(--warn);border-color:var(--warn);}
   .ch-menu{position:relative;}
+  /* a menu is free to cover the chart, and must never be taller than the pane:
+     in a 300px-tall pane the twelve-row series list would otherwise run off the
+     bottom with no way to reach the last few */
   .ch-menu .panel{display:none;position:absolute;z-index:30;top:26px;left:0;min-width:230px;background:var(--bg2);
-    border:1px solid var(--line2);border-radius:2px;padding:8px 10px;}
+    border:1px solid var(--line2);border-radius:2px;padding:8px 10px;
+    max-height:calc(100vh - 74px);overflow-y:auto;scrollbar-width:thin;}
   .ch-menu.open .panel{display:block;}
   .ch-menu .row{display:flex;align-items:center;gap:8px;padding:3px 0;font-family:var(--mono);font-size:10px;color:var(--tx2);}
   .ch-menu .row input[type=checkbox]{accent-color:#33e29a;}
@@ -133,6 +141,35 @@
   .ch-menu .hdr{font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:var(--acc);text-transform:uppercase;
     padding:2px 0 6px;border-bottom:1px solid var(--line);margin-bottom:5px;}
   .ch-menu .note{font-family:var(--mono);font-size:9px;color:var(--tx3);line-height:1.6;padding-top:6px;border-top:1px solid var(--line);margin-top:5px;}
+  /* the series menu: a list of marks, each with the glyph it draws */
+  .ch-menu .panel.opts{min-width:172px;padding:5px;}
+  .ch-menu .opt{display:flex;align-items:center;gap:8px;width:100%;text-align:left;
+    background:transparent;border:0;border-radius:2px;cursor:pointer;color:var(--tx2);
+    font-family:var(--mono);font-size:10px;padding:4px 6px;white-space:nowrap;}
+  .ch-menu .opt:hover{background:var(--bg);color:var(--tx);}
+  .ch-menu .opt.on{background:var(--bg);color:var(--acc);}
+  .ch-menu .opt .g{flex:0 0 14px;display:flex;align-items:center;justify-content:center;}
+  .ch-menu .opt .g svg{width:14px;height:14px;display:block;}
+  .ch-menu .sep{height:1px;background:var(--line);margin:4px 2px;}
+  .car{margin-left:5px;font-size:8px;opacity:.7;}
+  #tyBtn{display:inline-flex;align-items:center;}
+
+  /* THE RANGE STRIP IS A FOOTNOTE, NOT A SECOND TOOLBAR. It carried seven
+     boxed uppercase buttons, three scale buttons and FULLSCREEN, each in its
+     own bordered chip, and the row took as much weight as the chart's own
+     chrome. The reference terminal sets the same control as small lowercase
+     text with only the SELECTED one marked. Borders come off, the type comes
+     down, and the only thing that draws the eye is the range you are on. */
+  /* THE RANGE STRIP IS A FOOTNOTE, NOT A SECOND TOOLBAR. Seven boxed uppercase
+     chips with borders read as heavy as the toolbar above the chart, for a row
+     you touch once. Lowercase, borderless, longest range first like the
+     reference, and only the selected one marked. */
+  .ch-bottom .tb{background:transparent;border-color:transparent;padding:2px 5px;
+    font-size:9.5px;letter-spacing:.02em;text-transform:lowercase;}
+  .ch-bottom .tb:hover{color:var(--tx);background:var(--bg2);}
+  .ch-bottom .tb.on{color:var(--acc);border-color:var(--acc);background:transparent;}
+  .ch-bottom .grp{gap:1px;}
+  .ch-bottom .grp + .grp{border-left:1px solid var(--line2);padding-left:7px;margin-left:3px;}
 
   .ch-body{display:flex;align-items:stretch;background:#000;flex:1 1 auto;min-height:0;}
   /* THE RAIL IS NEVER HIDDEN AND NEVER CLIPPED. It is a column, so it costs
@@ -182,7 +219,7 @@
   /* TradingView's bottom strip: the ranges on the left, the scale switches on
      the right, one line, never wrapping. Wrapping is what turned a 30px strip
      into 60px of a 430px window. */
-  .ch-bottom{display:flex;align-items:center;gap:10px;padding:5px 10px;border-top:1px solid var(--line2);
+  .ch-bottom{display:flex;align-items:center;gap:4px;padding:3px 8px;border-top:1px solid var(--line2);
     flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;flex:0 0 auto;}
   .ch-bottom::-webkit-scrollbar{display:none;}
   .ch-bottom .grp:last-child{margin-left:auto;}
@@ -257,11 +294,14 @@
     .ch-toolbar{padding:3px 10px;}
     .ch-bottom{padding:3px 10px;}
   }
-  /* The chart, the ranges under it, and the drawing tools. The series toolbar
-     goes because every control on it is reachable another way; the rail is not,
-     so it stays and scrolls. */
+  /* A SHORT PANE LOSES PADDING, NOT CONTROLS. The toolbar used to be hidden
+     outright below 340px, which was survivable while the series type was three
+     buttons duplicated nowhere, and is not now that it is the only way to pick
+     a series at all. It keeps its two buttons and gives up its padding; the
+     menu it opens covers the chart, which is what a menu is for. */
   @media (max-height:340px){
-    .ch-toolbar{display:none;}
+    .ch-toolbar{padding:2px 6px;gap:6px;row-gap:2px;}
+    .ch-toolbar .tb{padding:2px 6px;}
     .rt{padding:1px;}
   }
 </style>
@@ -284,11 +324,31 @@
   </div>
 
   <div class="ch-toolbar">
-    <div class="grp">
-      <span class="gl">series</span>
-      <button class="tb on" id="tyCandle" data-ty="candle" type="button">candles</button>
-      <button class="tb" id="tyLine" data-ty="line" type="button">line</button>
-      <button class="tb" id="tyArea" data-ty="area" type="button">area</button>
+    <!-- SERIES TYPE IS A MENU, NOT A ROW OF BUTTONS. Three buttons fitted; the
+         eleven the chart can actually draw would not, and in a shrunk pane they
+         were the first thing to push the candles off the panel. One button that
+         names the current type, and a list under it, the way every charting
+         terminal does it. Each entry carries a small drawn glyph of the mark it
+         plots, so the list reads at a glance. -->
+    <div class="grp ch-menu" id="tyMenu">
+      <button class="tb" id="tyBtn" type="button" title="Series type">
+        <span id="tyLabel">candles</span><span class="car">&#9662;</span></button>
+      <div class="panel opts" id="tyPanel">
+        <button class="opt" data-ty="bars" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 2.5v11M5 5h-2.5M5 9.5h2.5M11 4v9M11 6h-2.5M11 11h2.5"/></svg></span>Bars</button>
+        <button class="opt" data-ty="candle" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 1.5v2.5M5 11v3.5M11 2.5v2M11 11.5v2"/><rect x="2.8" y="4" width="4.4" height="7" fill="currentColor"/><rect x="8.8" y="4.5" width="4.4" height="7"/></svg></span>Candles</button>
+        <button class="opt" data-ty="hollow" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 1.5v2.5M5 11v3.5M11 2.5v2M11 11.5v2"/><rect x="2.8" y="4" width="4.4" height="7"/><rect x="8.8" y="4.5" width="4.4" height="7"/></svg></span>Hollow candles</button>
+        <button class="opt" data-ty="hlc" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 2.5v11M5 9.5h2.5M11 4v9M11 11h2.5"/></svg></span>HLC bars</button>
+        <div class="sep"></div>
+        <button class="opt" data-ty="line" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 11.5 5.5 6.5 9 9.5 14.5 3"/></svg></span>Line</button>
+        <button class="opt" data-ty="linemk" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 11.5 5.5 6.5 9 9.5 14.5 3"/><circle cx="5.5" cy="6.5" r="1.5" fill="currentColor"/><circle cx="9" cy="9.5" r="1.5" fill="currentColor"/></svg></span>Line with markers</button>
+        <button class="opt" data-ty="step" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 12h4V7.5h4V4h5"/></svg></span>Step line</button>
+        <div class="sep"></div>
+        <button class="opt" data-ty="area" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 12 5.5 7 9 10 14.5 3.5V13h-13z" fill="currentColor" fill-opacity=".3" stroke="none"/><path d="M1.5 12 5.5 7 9 10 14.5 3.5"/></svg></span>Area</button>
+        <button class="opt" data-ty="baseline" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 8h13" stroke-dasharray="2 2" opacity=".6"/><path d="M1.5 11 5 5.5 9 10 14.5 4"/></svg></span>Baseline</button>
+        <button class="opt" data-ty="columns" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2" y="7" width="2.6" height="7" fill="currentColor"/><rect x="6.1" y="4" width="2.6" height="10" fill="currentColor"/><rect x="10.2" y="9" width="2.6" height="5" fill="currentColor"/></svg></span>Columns</button>
+        <div class="sep"></div>
+        <button class="opt" data-ty="heikin" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 2v2.5M5 11.5v2.5M11 3v2M11 11v2"/><rect x="3" y="4.5" width="4" height="7" fill="currentColor"/><rect x="9" y="5" width="4" height="6" fill="currentColor" fill-opacity=".35"/></svg></span>Heikin Ashi</button>
+      </div>
     </div>
     <!-- The range buttons used to be repeated here AND in the bottom strip, and
          "clear all" / the drawing count were repeated here AND in the left rail.
@@ -356,13 +416,13 @@
   <div class="ch-bottom">
     <div class="grp">
       <span class="gl">range</span>
-      <button class="tb" data-rng="5D" type="button">5D</button>
-      <button class="tb" data-rng="1M" type="button">1M</button>
-      <button class="tb" data-rng="3M" type="button">3M</button>
-      <button class="tb on" data-rng="6M" type="button">6M</button>
-      <button class="tb" data-rng="1Y" type="button">1Y</button>
-      <button class="tb" data-rng="5Y" type="button">5Y</button>
-      <button class="tb" data-rng="ALL" type="button">ALL</button>
+      <button class="tb" data-rng="ALL" type="button">all</button>
+      <button class="tb" data-rng="5Y" type="button">5y</button>
+      <button class="tb" data-rng="1Y" type="button">1y</button>
+      <button class="tb on" data-rng="6M" type="button">6m</button>
+      <button class="tb" data-rng="3M" type="button">3m</button>
+      <button class="tb" data-rng="1M" type="button">1m</button>
+      <button class="tb" data-rng="5D" type="button">5d</button>
     </div>
     <div class="grp">
       <span class="gl">scale</span>
@@ -378,17 +438,17 @@
   <div class="ch-legend" id="chLegend">-</div>
 </div>
 
-<script src="_fresh.js?v=20261205185508"></script>
+<script src="_fresh.js?v=20261205191809"></script>
 <script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
 <!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
-<script src="../../static_data/mx_chart_tools.js?v=20261205185508"></script>
+<script src="../../static_data/mx_chart_tools.js?v=20261205191809"></script>
 <script>
 // The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
 // checkout has not copied it there yet, so fall back to the tracked source that
 // sits beside this panel. Without either copy the panel still runs: it disables
 // the toolbar and says on the legend line that the module did not load, rather
 // than presenting buttons that cannot do anything.
-if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261205185508"><\/script>'); }
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261205191809"><\/script>'); }
 </script>
 <script>
 (function () {
@@ -643,9 +703,16 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
     $("scAuto").classList.toggle("on", !SCALE.pct && !SCALE.log);
   }
   function paintType(){
+    var label = null;
     Array.prototype.forEach.call(document.querySelectorAll("[data-ty]"), function(b){
-      b.classList.toggle("on", b.getAttribute("data-ty") === TYPE);
+      var on = b.getAttribute("data-ty") === TYPE;
+      b.classList.toggle("on", on);
+      // the menu button names the type that is plotted, so the chart says what
+      // it is without the list being open
+      if(on) label = (b.textContent || "").trim();
     });
+    var el = $("tyLabel");
+    if(el && label) el.textContent = label.toLowerCase();
   }
   function paintRange(){
     Array.prototype.forEach.call(document.querySelectorAll("[data-rng]"), function(b){
@@ -702,6 +769,38 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
       return;
     }
 
+    // The two shapes every series below is built from. A bar missing any of its
+    // four prices is not drawn: a candle built out of a missing open or high is
+    // an invented bar, and a line point built out of a missing close is a line
+    // through a day that never printed.
+    function ohlc(){
+      return mapped.map(function(b){
+        return {time:b.time, open:b.open, high:b.high, low:b.low, close:b.close};
+      }).filter(function(p){
+        return p.open != null && p.high != null && p.low != null && p.close != null;
+      });
+    }
+    function closes(){
+      return mapped.filter(function(p){ return p.close != null; })
+                   .map(function(p){ return {time:p.time, value:p.close}; });
+    }
+    // Heikin Ashi, by its definition and nothing else:
+    //   close = (O+H+L+C)/4
+    //   open  = (previous HA open + previous HA close)/2, seeded (O+C)/2
+    //   high  = max(H, HA open, HA close)    low = min(L, HA open, HA close)
+    function heikin(src){
+      var out = [], po = null, pc = null;
+      for(var i = 0; i < src.length; i++){
+        var b = src[i];
+        var hc = (b.open + b.high + b.low + b.close) / 4;
+        var ho = (po === null) ? (b.open + b.close) / 2 : (po + pc) / 2;
+        out.push({time:b.time, open:ho, close:hc,
+                  high: Math.max(b.high, ho, hc), low: Math.min(b.low, ho, hc)});
+        po = ho; pc = hc;
+      }
+      return out;
+    }
+
     if(TYPE === "candle"){
       SERIES = CHART.addSeries(LightweightCharts.CandlestickSeries, {
         upColor:MINT, downColor:RED, borderUpColor:MINT, borderDownColor:RED,
@@ -709,28 +808,82 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
         // the level at the last price, drawn dashed with its label on the right axis
         priceLineVisible:true, priceLineColor:MINT, priceLineWidth:1, priceLineStyle:2
       });
-      // a bar that is missing any of its four prices is not drawn: a candle built
-      // out of a missing open or high is an invented bar.
-      var candlePts = mapped.map(function(b){
-        return {time:b.time, open:b.open, high:b.high, low:b.low, close:b.close};
-      }).filter(function(p){ return p.open != null && p.high != null && p.low != null && p.close != null; });
+      var candlePts = ohlc();
       PLOTTED = candlePts.length;
       SERIES.setData(candlePts);
+    } else if(TYPE === "hollow" || TYPE === "heikin"){
+      // HOLLOW CANDLES leave the up body empty and fill the down body, so a
+      // rising bar reads as an outline. HEIKIN ASHI is the same mark over
+      // averaged bars: HA close is the bar's own mean, HA open the mean of the
+      // previous HA bar. It is a SMOOTHING, not a price: the first bar has no
+      // previous HA bar, so it is seeded from the real open and close, and the
+      // legend keeps naming the real close, because that is the traded figure.
+      var src = ohlc();
+      if(TYPE === "heikin") src = heikin(src);
+      SERIES = CHART.addSeries(LightweightCharts.CandlestickSeries, {
+        upColor: TYPE === "hollow" ? "rgba(0,0,0,0)" : MINT, downColor:RED,
+        borderUpColor:MINT, borderDownColor:RED, wickUpColor:MINT, wickDownColor:RED,
+        priceLineVisible:true, priceLineColor:MINT, priceLineWidth:1, priceLineStyle:2
+      });
+      PLOTTED = src.length;
+      SERIES.setData(src);
+    } else if(TYPE === "bars" || TYPE === "hlc"){
+      // HLC bars are the same mark with the OPEN tick hidden, which is what
+      // makes them HLC rather than OHLC. Nothing is invented either way.
+      SERIES = CHART.addSeries(LightweightCharts.BarSeries, {
+        upColor:MINT, downColor:RED, openVisible: TYPE === "bars", thinBars:true,
+        priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      var barPts = ohlc();
+      PLOTTED = barPts.length;
+      SERIES.setData(barPts);
     } else if(TYPE === "area"){
       SERIES = CHART.addSeries(LightweightCharts.AreaSeries, {
         lineColor:MINT, topColor:"rgba(51,226,154,.25)", bottomColor:"rgba(51,226,154,0)",
         lineWidth:2, priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
       });
-      var areaPts = mapped.filter(function(p){ return p.close != null; })
-        .map(function(p){ return {time:p.time, value:p.close}; });
+      var areaPts = closes();
       PLOTTED = areaPts.length;
       SERIES.setData(areaPts);
+    } else if(TYPE === "baseline"){
+      // The baseline is the FIRST close in the window, so the shading says
+      // "above or below where this range started". A zero baseline would shade
+      // the whole chart on any security that has never traded negative.
+      var basePts = closes();
+      var base = basePts.length ? basePts[0].value : 0;
+      SERIES = CHART.addSeries(LightweightCharts.BaselineSeries, {
+        baseValue:{type:"price", price:base},
+        topLineColor:MINT, topFillColor1:"rgba(51,226,154,.28)", topFillColor2:"rgba(51,226,154,0)",
+        bottomLineColor:RED, bottomFillColor1:"rgba(248,113,113,0)", bottomFillColor2:"rgba(248,113,113,.28)",
+        lineWidth:2, priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      PLOTTED = basePts.length;
+      SERIES.setData(basePts);
+    } else if(TYPE === "columns"){
+      SERIES = CHART.addSeries(LightweightCharts.HistogramSeries, {
+        color:MINT, priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      var colPts = closes().map(function(p, i, a){
+        var prev = i ? a[i - 1].value : p.value;
+        return {time:p.time, value:p.value, color: p.value < prev ? RED : MINT};
+      });
+      PLOTTED = colPts.length;
+      SERIES.setData(colPts);
+    } else if(TYPE === "step" || TYPE === "linemk"){
+      SERIES = CHART.addSeries(LightweightCharts.LineSeries, {
+        color:MINT, lineWidth:2,
+        lineType: TYPE === "step" ? 1 : 0,          // 1 = with steps
+        pointMarkersVisible: TYPE === "linemk",
+        priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      var stepPts = closes();
+      PLOTTED = stepPts.length;
+      SERIES.setData(stepPts);
     } else {
       SERIES = CHART.addSeries(LightweightCharts.LineSeries, {
         color:MINT, lineWidth:2, priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
       });
-      var linePts = mapped.filter(function(p){ return p.close != null; })
-        .map(function(p){ return {time:p.time, value:p.close}; });
+      var linePts = closes();
       PLOTTED = linePts.length;
       SERIES.setData(linePts);
     }
@@ -1013,7 +1166,11 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
 
   function wire(){
     Array.prototype.forEach.call(document.querySelectorAll("[data-ty]"), function(b){
-      b.addEventListener("click", function(){ TYPE = b.getAttribute("data-ty"); paintType(); render(); });
+      b.addEventListener("click", function(){
+        TYPE = b.getAttribute("data-ty");
+        var m = $("tyMenu"); if(m) m.classList.remove("open");   // picking closes the list
+        paintType(); render();
+      });
     });
     Array.prototype.forEach.call(document.querySelectorAll("[data-rng]"), function(b){
       b.addEventListener("click", function(){ RANGE = b.getAttribute("data-rng"); paintRange(); render(); });
@@ -1038,9 +1195,22 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
       else if((k === "y") || (k === "z" && e.shiftKey)){ e.preventDefault(); if(TA.redo){ TA.redo(); paintTools(); } }
     });
     $("railClear").addEventListener("click", clearDrawings);
-    $("indBtn").addEventListener("click", function(){ $("indMenu").classList.toggle("open"); });
+    $("indBtn").addEventListener("click", function(){
+      $("indMenu").classList.toggle("open");
+      $("tyMenu").classList.remove("open");          // one list open at a time
+    });
+    $("tyBtn").addEventListener("click", function(){
+      $("tyMenu").classList.toggle("open");
+      $("indMenu").classList.remove("open");
+    });
     document.addEventListener("click", function(e){
       if(!$("indMenu").contains(e.target)) $("indMenu").classList.remove("open");
+      if(!$("tyMenu").contains(e.target)) $("tyMenu").classList.remove("open");
+    });
+    document.addEventListener("keydown", function(e){
+      if(e.key !== "Escape") return;
+      $("indMenu").classList.remove("open");
+      $("tyMenu").classList.remove("open");
     });
     IND_KEYS.forEach(function(k){
       var el = $("ck" + k.charAt(0).toUpperCase() + k.slice(1));
