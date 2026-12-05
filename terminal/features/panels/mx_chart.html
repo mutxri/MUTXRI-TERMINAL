@@ -37,7 +37,7 @@
   no provider credits, no injected LIVE/EOD badges, no build step.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261205165906';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205165906';try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205175953';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205175953';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - CHART</title>
@@ -135,12 +135,36 @@
   .ch-menu .note{font-family:var(--mono);font-size:9px;color:var(--tx3);line-height:1.6;padding-top:6px;border-top:1px solid var(--line);margin-top:5px;}
 
   .ch-body{display:flex;align-items:stretch;background:#000;flex:1 1 auto;min-height:0;}
-  .ch-rail{width:86px;flex:0 0 86px;border-right:1px solid var(--line2);padding:6px 5px;display:flex;flex-direction:column;
-    align-items:stretch;gap:4px;}
+  /* THE RAIL IS NEVER HIDDEN AND NEVER CLIPPED. It is a column, so it costs
+     WIDTH, not height, and a short pane is not a reason to take the drawing
+     tools away: a rail that scrolls beats a rail that is gone. It therefore
+     scrolls at every size, with the scrollbar itself suppressed so the column
+     stays 86px (or 28px) wide rather than giving 15px of it to a gutter. */
+  /* THE RAIL IS NEVER HIDDEN AND NEVER SCROLLED OUT OF REACH. It is a column,
+     so it costs WIDTH, and width is the cheap axis in this panel: the chart
+     gives up 28px without noticing, where height is what the candles are made
+     of. So when the pane is too SHORT to stand all seventeen tools in one
+     column, the rail WRAPS into a second column rather than hiding (which took
+     the tools away outright) or scrolling (which left six of them below a fold
+     with no scrollbar to say so, in a 28px gutter nobody would think to drag).
+     align-content:flex-start keeps the columns packed left instead of spread. */
+  .ch-rail{flex:0 0 auto;min-width:86px;max-width:190px;border-right:1px solid var(--line2);
+    padding:6px 5px;display:flex;flex-direction:column;flex-wrap:wrap;align-content:flex-start;
+    align-items:stretch;gap:4px;min-height:0;overflow:hidden;}
+  .ch-rail .rt{width:76px;}
+  .ch-rail .sep{width:76px;}
   .rt{display:flex;align-items:center;gap:6px;background:var(--bg2);
     border:1px solid var(--line2);border-radius:2px;cursor:pointer;color:var(--tx3);font-family:var(--mono);
     font-size:9px;letter-spacing:.04em;padding:4px 5px;text-align:left;white-space:nowrap;}
-  .rt .g{flex:0 0 9px;text-align:center;font-size:11px;}
+  /* THE RAIL'S GLYPHS ARE DRAWN, NOT TYPED. Every tool used to be a character
+     off the keyboard: a backslash for the trendline, a pipe for the vertical,
+     a capital F for the fib ladder. At 10px in a 28px column they read as
+     punctuation, not as tools, and the rail did not look like a chart's
+     drawing rail at all. Each one is now an inline SVG on currentColor, so it
+     inherits the hover, the armed and the disabled states the buttons already
+     had and needs no extra rules. */
+  .rt .g{flex:0 0 14px;display:flex;align-items:center;justify-content:center;}
+  .rt .g svg{width:14px;height:14px;display:block;}
   .rt:hover{color:var(--tx2);border-color:var(--tx3);}
   .rt.on{color:var(--acc);border-color:var(--acc);}
   .rt[disabled]{opacity:.35;cursor:default;}
@@ -200,25 +224,30 @@
        title, so nothing becomes unreachable, and the separators stay so the
        groups still read. */
     .ch-body{flex-direction:row;}
-    .ch-rail{width:28px;flex:0 0 28px;flex-direction:column;flex-wrap:nowrap;
-      align-items:stretch;border-right:1px solid var(--line2);border-bottom:0;
-      padding:4px 3px;gap:3px;overflow-y:auto;scrollbar-width:none;}
-    .ch-rail::-webkit-scrollbar{display:none;}
+    .ch-rail{flex:0 0 auto;min-width:28px;max-width:84px;flex-direction:column;flex-wrap:wrap;
+      align-content:flex-start;align-items:stretch;border-right:1px solid var(--line2);
+      border-bottom:0;padding:4px 3px;gap:3px;overflow:hidden;}
+    .ch-rail .rt{width:22px;}
+    .ch-rail .sep{width:22px;}
     .ch-rail .n{display:none;}
     /* seventeen tools and three separators have to fit the chart's own height
        without scrolling, or the last four (undo, redo, erase, clear) sit below
        the fold of a 28px-wide column, which is a bad place to go looking for
        anything. At these sizes the column measures about 335px against the
        chart's 360. */
-    .rt{justify-content:center;padding:1px;gap:0;font-size:10px;line-height:1.2;}
-    .rt .g{font-size:10px;flex:0 0 auto;}
+    .rt{justify-content:center;padding:2px 1px;gap:0;font-size:10px;line-height:1.2;}
+    .rt .g{flex:0 0 auto;}
+    .rt .g svg{width:15px;height:15px;}
     .ch-rail{gap:1px;}
     .ch-rail .sep{display:block;margin:1px 0;}
   }
-  /* A SHORT PANE SHEDS EVERYTHING THAT IS NOT THE CHART. The legend is a
-     paragraph of provenance: worth reading on a full window, and the first
-     thing to go when the candles are down to a few hundred pixels. The rail
-     goes last, because it is a column and costs width rather than height. */
+  /* A SHORT PANE SHEDS EVERYTHING THAT IS NOT THE CHART, EXCEPT THE RAIL. The
+     legend is a paragraph of provenance: worth reading on a full window, and
+     the first thing to go when the candles are down to a few hundred pixels.
+     The drawing rail is never shed. It was, briefly, below 340px of height,
+     and that was the wrong trade: hiding a column to buy height buys nothing,
+     and a reader who shrinks the panel to draw on it then has nothing to draw
+     with. It scrolls instead. */
   @media (max-height:560px){
     .ch-legend{display:none;}
   }
@@ -228,10 +257,12 @@
     .ch-toolbar{padding:3px 10px;}
     .ch-bottom{padding:3px 10px;}
   }
-  /* Nothing but the chart and the ranges under it. */
+  /* The chart, the ranges under it, and the drawing tools. The series toolbar
+     goes because every control on it is reachable another way; the rail is not,
+     so it stays and scrolls. */
   @media (max-height:340px){
     .ch-toolbar{display:none;}
-    .ch-rail{display:none;}
+    .rt{padding:1px;}
   }
 </style>
 </head>
@@ -283,34 +314,39 @@
   </div>
 
   <div class="ch-body">
+    <!-- Each glyph below is an inline SVG drawn on a 16x16 grid, stroked in
+         currentColor so it picks up the button's own hover / armed / disabled
+         colour with no extra CSS. The shape says what the tool draws: the
+         trendline carries a handle at each end, the ray one handle and an open
+         end, the fib ladder shows its uneven rungs. -->
     <div class="ch-rail" id="chRail">
-      <button class="rt" data-tool="none" title="CROSSHAIR" type="button"><span class="g">+</span><span class="n">CROSSHAIR</span></button>
+      <button class="rt" data-tool="none" title="CROSSHAIR" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5v4M8 10.5v4M1.5 8h4M10.5 8h4"/><circle cx="8" cy="8" r="2.1"/></svg></span><span class="n">CROSSHAIR</span></button>
       <div class="sep"></div>
-      <button class="rt" data-tool="trend" title="TRENDLINE" type="button"><span class="g">\</span><span class="n">TRENDLINE</span></button>
-      <button class="rt" data-tool="ray" title="RAY" type="button"><span class="g">/</span><span class="n">RAY</span></button>
-      <button class="rt" data-tool="hline" title="H-LINE" type="button"><span class="g">-</span><span class="n">H-LINE</span></button>
-      <button class="rt" data-tool="vline" title="V-LINE" type="button"><span class="g">|</span><span class="n">V-LINE</span></button>
-      <button class="rt" data-tool="zone" title="ZONE" type="button"><span class="g">#</span><span class="n">ZONE</span></button>
+      <button class="rt" data-tool="trend" title="TRENDLINE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 12 4"/><circle cx="3" cy="13" r="1.7"/><circle cx="13" cy="3" r="1.7"/></svg></span><span class="n">TRENDLINE</span></button>
+      <button class="rt" data-tool="ray" title="RAY" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 14.5 1.5"/><circle cx="3" cy="13" r="1.7"/></svg></span><span class="n">RAY</span></button>
+      <button class="rt" data-tool="hline" title="H-LINE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 8h4.3M10.7 8H15"/><circle cx="8" cy="8" r="1.7"/></svg></span><span class="n">H-LINE</span></button>
+      <button class="rt" data-tool="vline" title="V-LINE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1v4.3M8 10.7V15"/><circle cx="8" cy="8" r="1.7"/></svg></span><span class="n">V-LINE</span></button>
+      <button class="rt" data-tool="zone" title="ZONE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="4.2" width="11.6" height="7.6" rx="1"/><path d="M2.2 8h11.6" opacity=".45"/></svg></span><span class="n">ZONE</span></button>
       <div class="sep"></div>
       <!-- The three a reader of a chart reaches for that this had no answer to:
            the retracement ladder between a high and a low, the distance between
            two points, and a note pinned to a bar. -->
-      <button class="rt" data-tool="fib" title="FIB RETRACEMENT" type="button"><span class="g">F</span><span class="n">FIB</span></button>
-      <button class="rt" data-tool="measure" title="MEASURE" type="button"><span class="g">M</span><span class="n">MEASURE</span></button>
-      <button class="rt" data-tool="text" title="NOTE" type="button"><span class="g">T</span><span class="n">NOTE</span></button>
-      <button class="rt" data-tool="brush" title="BRUSH" type="button"><span class="g">&#126;</span><span class="n">BRUSH</span></button>
+      <button class="rt" data-tool="fib" title="FIB RETRACEMENT" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M1.5 2.5h13M1.5 6h13M1.5 8.6h13M1.5 13.5h13"/></svg></span><span class="n">FIB</span></button>
+      <button class="rt" data-tool="measure" title="MEASURE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.3" y="5.3" width="13.4" height="5.4" rx="1"/><path d="M4.4 5.3v2M7 5.3v3.1M9.6 5.3v2M12.2 5.3v3.1"/></svg></span><span class="n">MEASURE</span></button>
+      <button class="rt" data-tool="text" title="NOTE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 3.4h10.4M8 3.4v9.2M6 12.6h4"/></svg></span><span class="n">NOTE</span></button>
+      <button class="rt" data-tool="brush" title="BRUSH" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12.9l.8-2.6 6.8-6.8 1.9 1.9-6.8 6.8z"/><path d="M9.9 4.2 11.8 6.1"/><path d="M2 14.4c1.6.5 2.6-.2 3-1.5"/></svg></span><span class="n">BRUSH</span></button>
       <div class="sep"></div>
       <!-- Modes, not tools: each one changes what the drawing tools DO, so they
            stay armed alongside whichever tool is selected. -->
-      <button class="rt" id="railMagnet" title="MAGNET: snap to the bar's open, high, low or close" type="button"><span class="g">&#9678;</span><span class="n">MAGNET</span></button>
-      <button class="rt" id="railLock" title="LOCK: drawings cannot be moved or erased" type="button"><span class="g">&#9679;</span><span class="n">LOCK</span></button>
-      <button class="rt" id="railHide" title="HIDE: keep the drawings, stop painting them" type="button"><span class="g">&#9673;</span><span class="n">HIDE</span></button>
+      <button class="rt" id="railMagnet" title="MAGNET: snap to the bar's open, high, low or close" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 13.2V7.6a4.4 4.4 0 0 1 8.8 0v5.6"/><path d="M3.6 10.1h3.5M12.4 10.1H8.9"/><path d="M3.6 13.2h3.5M12.4 13.2H8.9"/></svg></span><span class="n">MAGNET</span></button>
+      <button class="rt" id="railLock" title="LOCK: drawings cannot be moved or erased" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6.9" width="10" height="7.1" rx="1.2"/><path d="M5.4 6.9V4.8a2.6 2.6 0 0 1 5.2 0v2.1"/></svg></span><span class="n">LOCK</span></button>
+      <button class="rt" id="railHide" title="HIDE: keep the drawings, stop painting them" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.3 8S4.1 3.6 8 3.6 14.7 8 14.7 8 11.9 12.4 8 12.4 1.3 8 1.3 8z"/><circle cx="8" cy="8" r="1.9"/><path d="M2.6 13.4 13.4 2.6"/></svg></span><span class="n">HIDE</span></button>
       <div class="sep"></div>
-      <button class="rt" id="railUndo" title="UNDO" type="button"><span class="g">&#8630;</span><span class="n">UNDO</span></button>
-      <button class="rt" id="railRedo" title="REDO" type="button"><span class="g">&#8631;</span><span class="n">REDO</span></button>
+      <button class="rt" id="railUndo" title="UNDO" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 3.4 2.2 6.8l3.4 3.4"/><path d="M2.2 6.8h7a3.9 3.9 0 0 1 3.9 3.9v1.9"/></svg></span><span class="n">UNDO</span></button>
+      <button class="rt" id="railRedo" title="REDO" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M10.4 3.4l3.4 3.4-3.4 3.4"/><path d="M13.8 6.8h-7a3.9 3.9 0 0 0-3.9 3.9v1.9"/></svg></span><span class="n">REDO</span></button>
       <div class="sep"></div>
-      <button class="rt" data-tool="erase" title="ERASE" type="button"><span class="g">x</span><span class="n">ERASE</span></button>
-      <button class="rt" id="railClear" title="CLEAR ALL" type="button"><span class="g">*</span><span class="n">CLEAR ALL</span></button>
+      <button class="rt" data-tool="erase" title="ERASE" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 13.6h6.9"/><path d="M10.4 2.9 14 6.5 8.5 12H4.9L2.3 9.4z"/><path d="M5.8 7.5 9.4 11.1"/></svg></span><span class="n">ERASE</span></button>
+      <button class="rt" id="railClear" title="CLEAR ALL" type="button"><span class="g"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 4.3h11.6"/><path d="M4.4 4.3 5 14h6l.6-9.7"/><path d="M6.3 4.3V2.6h3.4v1.7"/></svg></span><span class="n">CLEAR ALL</span></button>
     </div>
     <div class="ch-main">
       <div class="ch-chart" id="chChart"></div>
@@ -342,17 +378,17 @@
   <div class="ch-legend" id="chLegend">-</div>
 </div>
 
-<script src="_fresh.js?v=20261205165906"></script>
+<script src="_fresh.js?v=20261205175953"></script>
 <script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
 <!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
-<script src="../../static_data/mx_chart_tools.js?v=20261205165906"></script>
+<script src="../../static_data/mx_chart_tools.js?v=20261205175953"></script>
 <script>
 // The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
 // checkout has not copied it there yet, so fall back to the tracked source that
 // sits beside this panel. Without either copy the panel still runs: it disables
 // the toolbar and says on the legend line that the module did not load, rather
 // than presenting buttons that cannot do anything.
-if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261205165906"><\/script>'); }
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261205175953"><\/script>'); }
 </script>
 <script>
 (function () {
