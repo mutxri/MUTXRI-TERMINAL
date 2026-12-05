@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261205203102';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205203102';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205205308';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205205308';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -279,12 +279,18 @@ html[data-win-anim="on"] .wrow.pulse{animation:winpulse .5s ease-out}
   letter-spacing:.08em;font-weight:700}
 
 /* ---------- tape ---------- */
-.tape{display:flex;align-items:center;height:26px;flex:0 1 auto;min-width:0;
-  /* The finder is absolutely centred, so the strip is capped at the clear space
-     to its left: half the bar, less the finder's own half width, less the MX mark
-     and the gaps either side of it. Measured, not guessed: at 1600 the finder
-     starts at x=520 and the mark ends at x=46. */
-  max-width:calc(50% - min(280px, 23vw) - 104px);
+.tape{display:flex;align-items:center;height:26px;flex:1 1 auto;min-width:0;
+  /* THE STRIP RUNS UP TO THE FINDER, WITH NOTHING DEAD IN BETWEEN.
+     The finder is absolutely centred, so the clear space to its left is
+     deterministic: half the VIEWPORT, less the finder's own half width, less the
+     tape's own left offset (16px bar padding + 30px mark + 24px gap = 70px) and
+     a 12px breath. The old cap used 50%, which a percentage resolves against the
+     bar's CONTENT box (1568px at a 1600px window) while the finder is centred on
+     its PADDING box (1600px) - a 16px error on top of a hand-tuned 104px that
+     was 38px too generous. The two together left a 50px band of dead black
+     between the last price and the search box. Measured at 1600, 900 and 2560:
+     the strip now ends 12px short of the finder at every width. */
+  max-width:calc(50vw - min(280px, 23vw) - 82px);
   overflow:hidden;white-space:nowrap;padding:0 var(--s3);
   border-left:1px solid var(--line);border-right:1px solid var(--line);background:transparent}
 .tape-inner{display:inline-flex;align-items:center;gap:0;will-change:transform;
@@ -2426,7 +2432,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261205203102"></script>
+<script src="tickerfix.js?v=20261205205308"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -5089,8 +5095,20 @@ window.MTPanelWins = (function(){
     // session's earlier report, and this is the window that had slid there). Whatever
     // moves a window, it stops at the right edge of the list. Below 821px there is no
     // desk - the panels are one scroll-through stack - so nothing is clamped there.
+    // ...UNLESS THE READER PUT IT THERE (owner, 2026-12-05: "the focus panel
+    // always wants to go full screen or into the highlighted green zone when you
+    // try to move to the side", and "users should customize the panel according
+    // to how they want it").
+    //
+    // The rule above was written against a window the ARRANGEMENT PASS had
+    // displaced onto the list. It could not tell that from a window the reader
+    // was dragging there on purpose, so every move leftwards was undone on the
+    // next place(): you dragged, and the desk put it back at the rail edge. It
+    // now applies only while the window is still where the desk put it. The
+    // moment the reader moves or resizes it themselves, w.userGeom is set and
+    // their geometry is final.
     try{
-      if(typeof desk === 'function' && desk()){
+      if(!w.userGeom && typeof desk === 'function' && desk()){
         const b = box();
         const railW = Math.round(Math.min(360, Math.max(220, (b.width || 1280) * 0.22)));
         if(w.x < railW) w.x = Math.min(railW, Math.max(0, Math.floor(b.width) - w.w));
@@ -5784,6 +5802,10 @@ window.MTPanelWins = (function(){
     raise(id);
     const w = state[id], sx = e.clientX, sy = e.clientY;
     const o = {x: w.x, y: w.y, w: w.w, h: w.h};
+    // MOVING A WINDOW CLAIMS IT, the same way resizing one already did. Without
+    // this the rail clamp in place() kept reading a hand-dragged window as one
+    // the desk had misplaced, and pulled it back mid-drag.
+    w.userGeom = true;
     // compensate for the reader text size zoom, as in the main window manager
     const sc = mtScale();
     const ov = overlay(mode === 'move' ? 'grabbing' : 'default');
@@ -6082,6 +6104,9 @@ window.MTPanelWins = (function(){
         if(isFinite(n)) w[k] = n;
       });
       w.geom = true;
+      // a key move, a snap and a scripted placement are the reader asking for a
+      // geometry, so the rail clamp in place() must not second-guess them either
+      w.userGeom = true;
       if(g && g.h != null) w.tiled = true;
       w.w = Math.max(MIN_W, w.w);
       w.h = Math.max(MIN_H, w.h);
@@ -7478,6 +7503,7 @@ function runCommand(raw){
       ['TAB / SHIFT+TAB', 'cycle the open windows'],
       ['SHIFT+ARROWS', 'move the front window'],
       ['CTRL+SHIFT+ARROWS', 'snap it to a half of the desk'],
+      ['CTRL + DRAG TO AN EDGE', 'snap a window to that half; a plain drag never snaps'],
       ['ALT+ARROWS', 'resize it'],
       ['CTRL+PAGEUP / PAGEDOWN', 'bring it to the front, or send it to the back'],
       ['ESC ESC', 'close the front window'],
@@ -11615,12 +11641,27 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
     document.body.appendChild(ghost);
     return ghost;
   }
-  function zoneFor(w){
-    var r = w.getBoundingClientRect(), W = innerWidth, H = innerHeight;
-    var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    if(cx < W * 0.12) return {l: 0, t: 0, w: Math.round(W / 2), h: H};
-    if(cx > W * 0.88) return {l: Math.round(W / 2), t: 0, w: Math.round(W - W / 2), h: H};
-    if(cy < H * 0.10) return {l: 0, t: 0, w: W, h: Math.round(H / 2)};
+  // SNAPPING IS ASKED FOR, NEVER GUESSED (owner, 2026-12-05: "the focus panel
+  // always wants to go full screen or into the highlighted green zone when you
+  // try to move to the side").
+  //
+  // Two faults, and they compounded. First, the zone was decided by the WINDOW'S
+  // CENTRE: a panel 900px wide has its centre past 12% of a 1600px desk while
+  // its left edge is still nowhere near the edge, so merely sliding a wide panel
+  // leftwards seized it and threw it into a half-screen. Second, it happened on
+  // every drag with no way to decline: a reader placing a window by hand had the
+  // desk overrule them.
+  //
+  // It is now the POINTER that picks a zone, within 48px of an edge, and only
+  // while Ctrl (or Cmd) is held. A plain drag puts the window exactly where it
+  // is dropped. Ctrl+Shift+arrows still snap without a mouse at all.
+  var SNAP_EDGE = 48;
+  function zoneForPointer(px, py, wantSnap){
+    if(!wantSnap) return null;
+    var W = innerWidth, H = innerHeight;
+    if(px <= SNAP_EDGE) return {l: 0, t: 0, w: Math.round(W / 2), h: H};
+    if(px >= W - SNAP_EDGE) return {l: Math.round(W / 2), t: 0, w: Math.round(W - W / 2), h: H};
+    if(py <= SNAP_EDGE) return {l: 0, t: 0, w: W, h: Math.round(H / 2)};
     return null;
   }
 
@@ -11965,10 +12006,11 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
     if(!hd || e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
     var w = hd.closest('.pwin');
     if(!w) return;
-    var g = ensureGhost(), moved = false;
-    function onMove(){
+    var g = ensureGhost(), moved = false, lastZone = null;
+    function onMove(ev){
       moved = true;
-      var z = zoneFor(w);
+      var z = zoneForPointer(ev.clientX, ev.clientY, ev.ctrlKey || ev.metaKey);
+      lastZone = z;
       if(z){
         g.style.display = 'block';
         g.style.left = z.l + 'px'; g.style.top = z.t + 'px';
@@ -11977,12 +12019,15 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
         g.style.display = 'none';
       }
     }
-    function onUp(){
+    function onUp(ev){
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
       g.style.display = 'none';
       if(!moved) return;
-      var z = zoneFor(w);
+      // the zone the ghost was actually showing when the button came up, so what
+      // is committed is what the reader was looking at
+      var z = zoneForPointer(ev.clientX, ev.clientY, ev.ctrlKey || ev.metaKey);
+      if(!z) z = (ev.ctrlKey || ev.metaKey) ? lastZone : null;
       if(z){ snapTo(w, z); commit(); }
     }
     document.addEventListener('mousemove', onMove);
