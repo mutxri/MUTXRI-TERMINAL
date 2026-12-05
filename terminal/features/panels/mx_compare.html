@@ -56,7 +56,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261205212902';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205212902';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205215632';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205215632';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compare</title>
@@ -198,6 +198,7 @@
   .notes .nt{color:var(--tx3);font-size:10px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
   .notes .wn{color:var(--tx2);font-family:var(--ui);font-size:11px;line-height:1.5;margin:3px 0}
   .notes .wn b{color:var(--amber);font-family:var(--mono)}
+  .notes .wn .wm{color:var(--tx)}
   .verdict{padding:12px 14px;border-top:1px solid var(--line2);background:var(--bg2);font-family:var(--ui);font-size:12px;line-height:1.55}
   .verdict b{font-family:var(--mono)}
   .status{display:flex;align-items:center;gap:10px;padding:8px 14px;border-top:1px solid var(--line2);background:var(--bg2);color:var(--tx3);font-size:10px;line-height:1.5}
@@ -220,7 +221,7 @@
   </div>
   <div class="status" id="status">loading&hellip;</div>
 </div>
-<script src="_fresh.js?v=20261205212902"></script>
+<script src="_fresh.js?v=20261205215632"></script>
 <script>
 'use strict';
 var Q = new URLSearchParams(location.search);
@@ -267,7 +268,15 @@ function whyShort(reason){
   ['A blank is honest',
    'Every market-based multiple of this security is built on that market cap',
    '; one market capitalisation cannot be two',
-   'the ratio is only meaningful for POSITIVE earnings growth'].forEach(function(m){
+   'the ratio is only meaningful for POSITIVE earnings growth',
+   // THE REASON MUST NOT RESTATE THE METRIC. The generator ends the
+   // no-operating-profit refusal with ", so there is no numerator for return
+   // on capital employed", which is the same sentence four times with four
+   // different tails - so four identical facts could never fold into one line,
+   // and the line already names the metric to its left. Cutting the tail is
+   // what turns sixteen rows into one.
+   ', so there is no numerator for',
+   'so there is no numerator for'].forEach(function(m){
     var i = s.indexOf(m);
     if(i > 0) s = s.slice(0, i).trim();
   });
@@ -1470,15 +1479,42 @@ function renderTable(secs){
            cmpRows: cmpRows };
 }
 
+// ONE LINE PER REASON, NOT ONE PER CELL. Comparing five banks on four ratios
+// that all rest on an operating profit produced twenty lines saying the same
+// sentence twenty times, which reads as twenty separate faults in the data
+// rather than one fact about bank accounts (owner, 2026-12-05: "you have a lot
+// of uncomputed things to work on").
+//
+// The cells are folded on the reason FIRST, then on the set of securities the
+// reason covers. Metrics that are missing for the same securities for the same
+// reason become one line naming both lists. Nothing is dropped and no reason is
+// paraphrased: a reader still sees every security, every metric and the whole
+// sentence, in a quarter of the space.
 function collectWithheld(secs, rows){
-  var out = [];
+  var byReason = [], index = {};
   rows.forEach(function(r){
     secs.forEach(function(s){
       var c = r.get(s);
-      if(c && c.v==null && c.withheld && c.reason){
-        out.push({ tag: String(s.ticker||s.sym), metric: r.label, why: whyShort(c.reason) });
-      }
+      if(!(c && c.v==null && c.withheld && c.reason)) return;
+      var why = whyShort(c.reason);
+      var g = index[why];
+      if(!g){ g = index[why] = { why: why, order: [], byMetric: {} }; byReason.push(g); }
+      if(!g.byMetric[r.label]){ g.byMetric[r.label] = []; g.order.push(r.label); }
+      var tag = String(s.ticker || s.sym);
+      if(g.byMetric[r.label].indexOf(tag) === -1) g.byMetric[r.label].push(tag);
     });
+  });
+  var out = [];
+  byReason.forEach(function(g){
+    // metrics withheld for exactly the same securities collapse together, in
+    // the order the table itself lists them
+    var seen = [], keyOf = {};
+    g.order.forEach(function(m){
+      var k = g.byMetric[m].join('');
+      if(!keyOf[k]){ keyOf[k] = { tags: g.byMetric[m], metrics: [] }; seen.push(keyOf[k]); }
+      keyOf[k].metrics.push(m);
+    });
+    seen.forEach(function(e){ out.push({ tags: e.tags, metrics: e.metrics, why: g.why }); });
   });
   return out;
 }
@@ -1764,7 +1800,11 @@ async function compare(tokArg){
   var wd = collectWithheld(secs, rows);
   if(wd.length){
     html += '<div class="notes"><div class="nt">Not computed</div>';
-    wd.forEach(function(w){ html += '<div class="wn"><b>'+esc(w.tag)+'</b> '+esc(w.metric)+': '+(w.why ? esc(w.why) : 'not enough data on file')+'</div>'; });
+    wd.forEach(function(w){
+      html += '<div class="wn"><b>' + esc(w.tags.join(', ')) + '</b> '
+            + '<span class="wm">' + esc(w.metrics.join(', ')) + '</span>: '
+            + (w.why ? esc(w.why) : 'not enough data on file') + '</div>';
+    });
     html += '</div>';
   }
 

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261205212902';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205212902';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261205215632';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261205215632';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -2513,7 +2513,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261205212902"></script>
+<script src="tickerfix.js?v=20261205215632"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -10053,11 +10053,38 @@ function fmtMoney(v){
       atBox.appendChild(d);
     });
   }
+  // THE PICKER REACHES PAST THE ROOM NOW. It used to offer only the handles that
+  // had spoken here, and the comment above said that was the only list the room
+  // could honestly offer. The owner has since asked for a people finder, so
+  // there IS a directory (find_users in chat_room.py), and typing @gab can
+  // reach somebody who has never posted. The room's own speakers still come
+  // FIRST, because the person you are answering is nearly always one of them,
+  // and the directory only tops the list up.
+  var atRemote = {};              // prefix -> handles, so a keystroke asks once
+  var atSeq = 0;
   function openAt(prefix, startIdx){
+    var low = prefix.toLowerCase(), mine = String(me || '').toLowerCase();
     var pool = roomHandles().filter(function(n){
-      return n.toLowerCase().indexOf(prefix.toLowerCase()) === 0 &&
-             n.toLowerCase() !== String(me || '').toLowerCase();
-    }).slice(0, 6);
+      return n.toLowerCase().indexOf(low) === 0 && n.toLowerCase() !== mine;
+    });
+    var extra = atRemote[low] || [];
+    extra.forEach(function(n){
+      if(!n || n.toLowerCase() === mine) return;
+      for(var i = 0; i < pool.length; i++){ if(pool[i].toLowerCase() === n.toLowerCase()) return; }
+      pool.push(n);
+    });
+    pool = pool.slice(0, 6);
+    // ASK THE DIRECTORY ONLY WHEN THE ROOM CANNOT ANSWER, and only once per
+    // prefix. The answer re-opens the picker if the reader is still on the same
+    // prefix; a stale reply from two keystroke ago is dropped.
+    if(pool.length < 6 && low.length >= 2 && atRemote[low] === undefined){
+      atRemote[low] = [];
+      var seq = ++atSeq;
+      findUsers(prefix, true).then(function(u){
+        atRemote[low] = u || [];
+        if(seq === atSeq && atStart >= 0 && (u || []).length) openAt(prefix, atStart);
+      }, function(){});
+    }
     if(!pool.length){ closeAt(); return; }
     atItems = pool; atIdx = 0; atStart = startIdx;
     if(!atBox){
@@ -10088,7 +10115,9 @@ function fmtMoney(v){
     if(!m){ closeAt(); return; }
     var prefix = m[2] || '';
     var startIdx = caret - prefix.length - 1;
-    if(!roomHandles().length){ closeAt(); return; }   // nobody has spoken yet
+    // The old guard bailed here when nobody had spoken yet. It cannot any more:
+    // an empty room is exactly where the directory is the only way to name
+    // somebody, and openAt closes the box itself when neither list answers.
     openAt(prefix, startIdx);
   }
   input.addEventListener('input', function(){ atScan(); });
@@ -10590,7 +10619,11 @@ function fmtMoney(v){
     // and a picker anchored naively would hang off the screen
     var left = Math.min(Math.max(4, r.left), Math.max(4, innerWidth - pr.width - 6));
     var top = r.top - pr.height - 4;
-    if(top < 4) top = Math.min(r.bottom + 4, innerHeight - pr.height - 4);
+    if(top < 4) top = r.bottom + 4;
+    // and clamped from BELOW as well, not only from above: a message near the
+    // foot of a tall log can sit below the fold while its row is still in the
+    // DOM, and a picker placed from that rectangle alone opens off screen.
+    top = Math.min(Math.max(4, top), Math.max(4, innerHeight - pr.height - 4));
     pickEl.style.left = Math.round(left) + 'px';
     pickEl.style.top = Math.round(top) + 'px';
   }
@@ -10671,16 +10704,20 @@ function fmtMoney(v){
     var o = $('findOut');
     if(o) o.innerHTML = '<div class="find-note">' + esc(txt) + '</div>';
   }
-  async function findUsers(q){
+  // quiet: the @ picker calls this too, and it has no box to write a note into.
+  // Without the flag a note meant for the finder is written into a panel the
+  // reader is not looking at.
+  async function findUsers(q, quiet){
+    function say(t){ if(!quiet) findNote(t); }
     var term = String(q || '').trim();
-    if(term.length < 2){ findNote('Type at least two characters.'); return []; }
+    if(term.length < 2){ say('Type at least two characters.'); return []; }
     if(findCache[term.toLowerCase()]) return findCache[term.toLowerCase()];
-    if(!token()){ findNote('Sign in to search the desk.'); return []; }
+    if(!token()){ say('Sign in to search the desk.'); return []; }
     var d = await api('/api/chat/users', {q: term, limit: 20});
     if(!d || !d.ok) throw new Error((d && d.error) || 'search failed');
     var users = d.users || [];
     findCache[term.toLowerCase()] = users;
-    if(d.note && !users.length) findNote(d.note);
+    if(d.note && !users.length) say(d.note);
     return users;
   }
   function drawFind(users, term){
