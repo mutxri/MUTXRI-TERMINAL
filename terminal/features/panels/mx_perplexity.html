@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261206062027';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261206062027';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261206065112';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261206065112';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Perplexity</title>
@@ -536,7 +536,7 @@
      The ring is the category colour, and a broken ring is a derived record:
      the same solid-against-hollow rule the plain dots use, so a reader does
      not have to learn a second one for the nodes that happen to be listed. */
-  circle.lgbg{fill:#0d0d0d;stroke:none}
+  circle.lgbg{stroke:none}   /* the fill is written per mark: see logoBg */
   circle.lgrg{fill:none;stroke-width:1.4}
   circle.lgrg.dv{stroke-dasharray:2.2 2.2;stroke-width:1.2}
   image.lgim{pointer-events:none}
@@ -766,7 +766,7 @@
   </div>
 </div>
 
-<script src="_fresh.js?v=20261206062027"></script>
+<script src="_fresh.js?v=20261206065112"></script>
 <script>
 (function(){
   'use strict';
@@ -2108,8 +2108,8 @@
           var LR = dr * 1.85;
           out += '<clipPath id="' + cid + '"><circle cx="' + f1(it.x) + '" cy="' +
             f1(it.y) + '" r="' + f1(LR) + '"/></clipPath>' +
-            '<circle class="lgbg" cx="' + f1(it.x) + '" cy="' + f1(it.y) + '" r="' +
-            f1(LR) + '"/>' +
+            '<circle class="lgbg" fill="' + logoBg(lgo) + '" cx="' + f1(it.x) +
+            '" cy="' + f1(it.y) + '" r="' + f1(LR) + '"/>' +
             '<image class="lgim" href="' + t(lgo) + '" x="' + f1(it.x - LR) + '" y="' +
             f1(it.y - LR) + '" width="' + f1(LR * 2) + '" height="' + f1(LR * 2) +
             '" preserveAspectRatio="xMidYMid meet" clip-path="url(#' + cid + ')"/>' +
@@ -3416,12 +3416,83 @@
      an <image> element does, so each logo is loaded once into an Image and
      kept; the first frame after one arrives repaints, and a logo that fails to
      load is remembered as absent so it is never asked for twice. */
+  /* ---------- A MARK DRAWN ON A DISC IT CANNOT BE SEEN AGAINST ---------
+     The logo disc was a flat #0d0d0d on both views. Forty-five of the
+     sixty-five entity marks on file are dark artwork on a transparent
+     ground - Motorola's batwing, WWF's panda, Ericsson, Starlink, Swiss Re,
+     Bloomberg are all solid black - so the node drew a ring with nothing
+     inside it, which is indistinguishable from a node that HAS no mark. The
+     owner put it plainly: show the correct logos.
+
+     The disc is now picked from the mark itself. The file is measured once,
+     on a small offscreen canvas, over the pixels that are not transparent:
+     dark artwork gets a light disc, light artwork keeps the dark one. It is
+     measured rather than listed because the same rule has to hold for the
+     1,353 security logos as well, and a list would go stale the first time
+     one of them was replaced.
+
+     Same-origin, so the canvas is not tainted. Until a file has been read
+     the old dark disc is used, and the one redraw when the answer arrives is
+     the same repaint the loader already does. */
+  var LOGO_BG = {}, LGBG_DARK = '#0d0d0d', LGBG_LIGHT = '#f2f2f2';
+  function logoBg(url){
+    if(!url) return LGBG_DARK;
+    if(url in LOGO_BG) return LOGO_BG[url] || LGBG_DARK;
+    return LGBG_DARK;
+  }
+  function measureLogo(url, im, after){
+    if(!url || (url in LOGO_BG)) return;
+    LOGO_BG[url] = '';                    /* in hand: never measured twice */
+    try{
+      var N = 24, c = document.createElement('canvas');
+      c.width = N; c.height = N;
+      var k = c.getContext('2d', {willReadFrequently:true});
+      k.drawImage(im, 0, 0, N, N);
+      var px = k.getImageData(0, 0, N, N).data, tot = 0, n = 0, i;
+      for(i = 0; i < px.length; i += 4){
+        if(px[i+3] > 40){
+          tot += 0.299*px[i] + 0.587*px[i+1] + 0.114*px[i+2];
+          n++;
+        }
+      }
+      /* 110 of 255: comfortably below mid grey, so only artwork that really
+         is dark is moved onto a light disc */
+      LOGO_BG[url] = (n && tot / n < 110) ? LGBG_LIGHT : LGBG_DARK;
+    }catch(e){ LOGO_BG[url] = LGBG_DARK; }
+    if(after) after();
+  }
+  /* the flat map draws with an <img> it never loads itself, so the files it
+     uses are read here too, once each */
+  var SVG_MEASURED = {};
+  function measureSvgLogos(){
+    var els = document.querySelectorAll('#b_rel image.lgim'), i;
+    for(i = 0; i < els.length; i++){
+      (function(u){
+        if(!u || (u in SVG_MEASURED)) return;
+        SVG_MEASURED[u] = 1;
+        var im = new Image();
+        im.onload = function(){
+          measureLogo(u, im, function(){
+            var all = document.querySelectorAll('#b_rel image.lgim'), j;
+            for(j = 0; j < all.length; j++){
+              if(all[j].getAttribute('href') === u){
+                var bg = all[j].previousElementSibling;
+                if(bg && bg.getAttribute('class') === 'lgbg')
+                  bg.setAttribute('fill', logoBg(u));
+              }
+            }
+          });
+        };
+        im.src = u;
+      })(els[i].getAttribute('href'));
+    }
+  }
   var V3_IMG = {};
   function v3img(url){
     if(!url) return null;
     if(!(url in V3_IMG)){
       var im = new Image();
-      im.onload = function(){ if(V3.on) draw3(); };
+      im.onload = function(){ measureLogo(url, im, null); if(V3.on) draw3(); };
       im.onerror = function(){ V3_IMG[url] = null; };
       im.src = url;
       V3_IMG[url] = im;
@@ -3526,7 +3597,8 @@
       cx.beginPath(); cx.arc(it.p.x, it.p.y, r, 0, 6.3);
       var lim = v3img(logoFor(n));
       if(isC){
-        cx.fillStyle = '#0b2318'; cx.fill();
+        cx.fillStyle = logoBg(logoFor(n)) === LGBG_LIGHT ? LGBG_LIGHT : '#0b2318';
+        cx.fill();
         if(lim){
           /* the centre wears its own mark too, which is how a reader knows at
              a glance whose field this is without reading anything */
@@ -3545,7 +3617,7 @@
         var LR3 = r * 1.85;
         cx.save();
         cx.beginPath(); cx.arc(it.p.x, it.p.y, LR3, 0, 6.3);
-        cx.fillStyle = '#0d0d0d'; cx.fill();
+        cx.fillStyle = logoBg(logoFor(n)); cx.fill();
         cx.clip();
         /* letterboxed inside the disc, never stretched: a squashed mark is
            worse than no mark */
@@ -3585,6 +3657,9 @@
       if(show){
         labels.push({ txt: isC ? (n.tk || n.name) : leafLabel(n),
                       x: it.p.x + r + 5, y: it.p.y + 3.2,
+                      /* where the name belongs, kept so a name that has to
+                         move can be joined back to it */
+                      ax: it.p.x, ay: it.p.y, nr: r, ncol: col,
                       col: isC ? '#f4f8f6' : V3_LABEL,
                       a: isC ? 1 : Math.max(0.42, a * (0.45 + 0.55*nearD(it.d))),
                       big: isC });
@@ -3639,6 +3714,36 @@
         ty = (cl.y + 12 < H - 3) ? cl.y + 12 : Math.max(10, cl.y - 12);
       }
       placed.push({x:tx, y:ty, w:tw});
+      /* A NAME THAT MOVED CARRIES A LEADER BACK TO ITS OWN NODE.
+         The nudge above is what stops two names being written on top of one
+         another, but on its own it is worse than the collision it fixes: the
+         name slides down to the next free line and comes to rest beside some
+         other company's node, so the reader reads it as that node's name.
+         On the SCOM field that put "Telkom" against the node wearing Airtel's
+         mark, which is a falsehood drawn in two colours.
+         The flat map has always drawn a leader from the dot to the name for
+         exactly this reason. This is the same device: the moment a name is
+         not on its node's own line, a hairline joins the two, so a mark and
+         a name can never be read as belonging together unless they do. */
+      if(!L.big && (Math.abs(ty - L.y) > 1.5 || Math.abs(tx - L.x) > 1.5)){
+        /* pushed clear of its node by a further ten, so the leader has room
+           to be a shape and not a smudge behind the disc */
+        var rightOf = tx >= L.ax;
+        tx += rightOf ? 10 : -10;
+        var sx = L.ax + (rightOf ? L.nr + 1.5 : -(L.nr + 1.5));
+        var ex = rightOf ? tx - 3 : tx + tw + 3;
+        var mx = (sx + ex) / 2;
+        cx.globalAlpha = Math.min(0.62, Math.max(0.3, L.a * 0.85));
+        cx.strokeStyle = L.ncol;
+        cx.lineWidth = 0.8;
+        cx.beginPath();
+        cx.moveTo(sx, L.ay);
+        cx.lineTo(mx, L.ay);
+        cx.lineTo(mx, ty - 3.2);
+        cx.lineTo(ex, ty - 3.2);
+        cx.stroke();
+        cx.globalAlpha = 1;
+      }
       cx.globalAlpha = L.a;
       cx.fillStyle = L.col;
       cx.textAlign = 'left';
@@ -3882,6 +3987,7 @@
         '" height="' + hh + '">' + svgAll(m, w, hh) + '</svg>';
       var svg = wrap.querySelector('.gsvg');
       MAP.svg = svg;
+      measureSvgLogos();
       applyView(svg);
       wirePan(svg);
       wireNodes(svg);
