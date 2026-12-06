@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261206035649';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261206035649';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261206041741';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261206041741';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -856,11 +856,17 @@ html[data-win-anim="on"] .wrow.pulse{animation:winpulse .5s ease-out}
   .wl-head .sw, .eyebrow .sw{flex:1 1 auto;min-width:0;max-width:300px;
     margin:0 8px 0 12px;padding:0;border-bottom:0}
   .wl-head .sw-sug, .eyebrow .sw-sug{left:0;right:0;top:calc(100% + 2px)}
+  /* SEAMLESS, THE SAME AS .pw-q AND THE BAR FINDER (owner, 2026-12-06: the
+     MARKET rail still carried the old rectangle). The rail head is already a
+     framed strip inside a framed window, so a bordered box on it was a
+     rectangle inside a rectangle inside a rectangle. No background, no border,
+     no radius: focus reads as the accent on the text and the caret. */
   .wl-head .sw input, .eyebrow .sw input{width:100%;box-sizing:border-box;
-    font-size:10.5px;padding:2px 6px;border-radius:2px;
-    background:var(--bg3);border:1px solid var(--line2);color:var(--tx);
-    font-family:var(--mono);letter-spacing:.04em;outline:none}
-  .wl-head .sw input:focus, .eyebrow .sw input:focus{border-color:var(--acc)}
+    font-size:10.5px;padding:2px 6px;border-radius:0;
+    background:none;border:0;box-shadow:none;color:var(--tx);
+    font-family:var(--mono);letter-spacing:.04em;outline:none;
+    caret-color:var(--acc);transition:color .15s}
+  .wl-head .sw input:focus, .eyebrow .sw input:focus{color:var(--acc)}
   /* THE RAIL SEARCH COLLAPSES THE SAME WAY A PANEL WINDOW'S DOES. WATCHLIST and
      MARKET each carried an open SEARCH A SECURITY box across the top of the
      rail at all times, which is two more standing boxes on a desk that has just
@@ -2549,7 +2555,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261206035649"></script>
+<script src="tickerfix.js?v=20261206041741"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -6943,7 +6949,22 @@ function renderMarketOverview(ex, asOfGen){
   el.innerHTML =
     '<div style="padding:10px 12px;border-bottom:1px solid var(--line)">' +
       '<div style="color:#7ef0c0;font-weight:700;font-size:13px;letter-spacing:.02em">' + esc(ex) + ' <span style="color:var(--tx3);font-weight:400">· ' + esc(mFull.name || '') + '</span></div>' +
-      '<div style="color:var(--tx3);font-size:10px;padding:2px 0">' + esc(mFull.country || '') + (cur ? ' · ' + esc(cur) : '') + (function(){ var a = (window.__MKASOF && window.__MKASOF[ex]) || ''; return a ? ' · EOD ' + esc(a) : ''; })() + '</div>' +
+      // THE SUB-LINE IS BUILT FROM THE PARTS THAT EXIST (owner, 2026-12-06).
+      // It used to be a chain of ' · ' prefixes hung off mFull.country, and
+      // EX_FULL has never carried a country key on ANY of the four exchanges,
+      // so the line opened with a dangling separator on every market: the rail
+      // read "· KES · EOD NSE 04/12/2026". The as-of string also repeats the
+      // exchange code, which the green heading one line above already says, so
+      // a leading "NSE " is taken off rather than printed twice.
+      (function(){
+        var a = (window.__MKASOF && window.__MKASOF[ex]) || '';
+        if(a && a.slice(0, ex.length + 1) === ex + ' ') a = a.slice(ex.length + 1);
+        var bits = [mFull.country || '', cur || '', a ? 'EOD ' + a : ''];
+        bits = bits.filter(function(x){ return x; }).map(esc);
+        return bits.length
+          ? '<div style="color:var(--tx3);font-size:10px;padding:2px 0">' + bits.join(' · ') + '</div>'
+          : '';
+      })() +
       '<div style="display:flex;gap:12px;padding:6px 0 2px;font-family:var(--mono);font-size:11px">' +
         '<span style="color:var(--up)">▲ ' + adv + '</span>' +
         '<span style="color:var(--down)">▼ ' + dec + '</span>' +
