@@ -30,7 +30,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261208223542';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208223542';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261208225259';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208225259';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Curve</title>
@@ -70,6 +70,12 @@
   .slice{width:100%;height:150px;display:block;background:var(--bg);border:1px solid var(--line2);border-radius:2px}
   .rd{margin-top:10px;border-top:1px solid var(--line);padding-top:9px}
   .rd .m{color:var(--gold);font-size:14px;font-weight:700;letter-spacing:.04em}
+  /* flipping to the dividend curve recolours the chrome with it, so the panel
+     reads as one thing rather than a green surface in a gold frame. */
+  body.dividend .hd .t,
+  body.dividend .rd .m{color:var(--up)}
+  body.dividend .bar button:hover{color:var(--up);border-color:var(--up)}
+  body.dividend .bar button.on{color:#04150e;background:var(--up);border-color:var(--up)}
   .rd table{width:100%;border-collapse:collapse;margin-top:6px}
   .rd td{padding:3px 0;font-size:11px;color:var(--tx2)}
   .rd td.v{text-align:right;color:var(--tx);font-weight:700}
@@ -112,7 +118,7 @@
 </div>
 <div class="note" id="note"></div>
 
-<script src="_fresh.js?v=20261208223542"></script>
+<script src="_fresh.js?v=20261208225259"></script>
 <script>
 'use strict';
 /* ---- TWO CURVES, ONE SURFACE ----------------------------------------------
@@ -179,19 +185,34 @@ function monthIndex(ym){ var a = String(ym).split('-'); return Number(a[0])*12 +
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
 
-/* --- the ramp: one hue, dark where the rate is low and gold where it is high.
-   A rate is not a direction, so it never takes the mint/red pair. ----------- */
+/* --- the ramp: one hue per curve, dark where the rate is low and bright where
+   it is high. A rate is not a direction, so neither ramp takes the mint/red
+   up-down pair; each runs through a single hue instead.
+
+   The two curves are deliberately different colours. They are the same kind of
+   number, percent a year, and a reader flipping the switch should be able to
+   tell at a glance which surface is on screen without reading the title. Money
+   keeps the gold it has always had; the dividend surface is green, because that
+   is the terminal's equity accent and because gold on gold would make the two
+   indistinguishable in a screenshot. ------------------------------------- */
+var RAMPS = {
+  money:    [[0,[26,30,38]],  [0.35,[92,62,24]],  [0.7,[224,163,64]], [1,[255,232,160]]],
+  dividend: [[0,[14,30,30]],  [0.35,[18,86,78]],  [0.7,[51,226,154]], [1,[214,255,232]]]
+};
 function ramp(t){
   t = Math.max(0, Math.min(1, t));
-  var stops = [[0,[26,30,38]], [0.35,[92,62,24]], [0.7,[224,163,64]], [1,[255,232,160]]];
+  var stops = RAMPS[CURVE] || RAMPS.money;
   for(var i=1;i<stops.length;i++){
     if(t <= stops[i][0]){
       var a = stops[i-1], b = stops[i], u = (t-a[0])/(b[0]-a[0] || 1);
       return 'rgb(' + a[1].map(function(c,k){ return Math.round(c + (b[1][k]-c)*u); }).join(',') + ')';
     }
   }
-  return 'rgb(255,232,160)';
+  var top = stops[stops.length-1][1];
+  return 'rgb(' + top.join(',') + ')';
 }
+/* the line work: axis marks, the slice line and its dots */
+function ink(){ return CURVE === 'dividend' ? '#33e29a' : '#f5c542'; }
 
 function shade(rgb, k){
   var m = /rgb\((\d+),(\d+),(\d+)\)/.exec(rgb);
@@ -215,6 +236,7 @@ function settle(months, extra){
     lo: Math.min.apply(null, all),
     hi: Math.max.apply(null, all)
   }, extra || {});
+  document.body.classList.toggle('dividend', CURVE === 'dividend');
   document.getElementById('title').textContent = CURVES[CURVE].title;
   document.getElementById('chint').textContent = CURVES[CURVE].hint;
   document.getElementById('vtenor').textContent = CURVES[CURVE].axisName.toUpperCase();
@@ -434,7 +456,7 @@ function draw(){
   ctx.textAlign = 'left';
   for(var j3=0;j3<T;j3++){
     var pe = project(1.02, -0.2, P[n-1][j3].z, W, H);
-    ctx.fillStyle = '#f5c542';
+    ctx.fillStyle = ink();
     ctx.fillText(TENORS[j3].short, pe.x + 4, pe.y + 3);
   }
 }
@@ -466,10 +488,10 @@ function drawSlice(){
     var x = X(t.pos), y = Y(m.v[j]);
     if(j) sctx.lineTo(x,y); else sctx.moveTo(x,y);
   });
-  sctx.strokeStyle = '#f5c542'; sctx.lineWidth = 2; sctx.stroke();
+  sctx.strokeStyle = ink(); sctx.lineWidth = 2; sctx.stroke();
   TENORS.forEach(function(t, j){
     sctx.beginPath(); sctx.arc(X(t.pos), Y(m.v[j]), 2.6, 0, 6.3);
-    sctx.fillStyle = '#f5c542'; sctx.fill();
+    sctx.fillStyle = ink(); sctx.fill();
     sctx.fillStyle = '#6a6a6a'; sctx.textAlign = 'center'; sctx.font = '8.5px ' + getComputedStyle(document.body).fontFamily;
     sctx.fillText(t.short, X(t.pos), H-6);
   });
@@ -550,6 +572,7 @@ Array.prototype.forEach.call(document.querySelectorAll('[data-curve]'), function
     b.classList.add('on');
     CURVE = want;
     TENORS = CURVES[CURVE].axis;
+    document.body.classList.toggle('dividend', CURVE === 'dividend');
     DATA = null; hover = -1;
     document.getElementById('sub').textContent = 'loading…';
     load().catch(function(e){
@@ -595,6 +618,7 @@ window.addEventListener('resize', resize);
   if(want && CURVES[want] && want !== CURVE){
     CURVE = want;
     TENORS = CURVES[CURVE].axis;
+    document.body.classList.toggle('dividend', CURVE === 'dividend');
     Array.prototype.forEach.call(document.querySelectorAll('[data-curve]'), function(x){
       x.classList.toggle('on', x.getAttribute('data-curve') === CURVE);
     });
