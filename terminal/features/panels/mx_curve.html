@@ -30,7 +30,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261208195005';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208195005';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261208223542';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208223542';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Curve</title>
@@ -58,6 +58,8 @@
   .bar button:hover{color:var(--gold);border-color:var(--gold)}
   .bar button.on{color:#140e00;background:var(--gold);border-color:var(--gold);font-weight:700}
   .bar .sp{color:var(--tx4);font-size:10px;margin-left:auto}
+  .bar.curves{padding-bottom:7px;border-bottom:1px solid var(--line)}
+  .bar.curves button{letter-spacing:.1em;font-weight:700}
   .stage{display:grid;grid-template-columns:1fr 268px;gap:0;align-items:stretch}
   @media (max-width:860px){ .stage{grid-template-columns:1fr} }
   .cv{position:relative;background:var(--bg);border-right:1px solid var(--line2);min-height:430px}
@@ -82,13 +84,18 @@
 </head>
 <body>
 <div class="hd">
-  <span class="t">Kenya money curve</span>
+  <span class="t" id="title">Kenya money curve</span>
   <span class="s" id="sub">loading&hellip;</span>
+</div>
+<div class="bar curves">
+  <button data-curve="money" class="on">MONEY</button>
+  <button data-curve="dividend">DIVIDEND</button>
+  <span class="sp" id="chint"></span>
 </div>
 <div class="bar">
   <button data-view="iso" class="on">ISO</button>
   <button data-view="time">TIME</button>
-  <button data-view="tenor">TENOR</button>
+  <button data-view="tenor" id="vtenor">TENOR</button>
   <button data-view="top">TOP</button>
   <button id="spin">SPIN</button>
   <button id="wire">WIREFRAME</button>
@@ -97,7 +104,7 @@
 <div class="stage">
   <div class="cv"><canvas id="cv"></canvas></div>
   <div class="side">
-    <h4>Curve at the hovered month</h4>
+    <h4 id="sideh">Curve at the hovered month</h4>
     <canvas class="slice" id="sl"></canvas>
     <div class="rd" id="rd"></div>
     <div class="ramp"><span id="lo">-</span><span class="bar2" id="ramp"></span><span id="hi">-</span></div>
@@ -105,25 +112,61 @@
 </div>
 <div class="note" id="note"></div>
 
-<script src="_fresh.js?v=20261208195005"></script>
+<script src="_fresh.js?v=20261208223542"></script>
 <script>
 'use strict';
-var EP = "../../static_data/macro_rates.json";
-var TENORS = [
-  { key:'interbank',   label:'Overnight', days:1,   short:'O/N'  },
-  { key:'t_bill_91d',  label:'91-day',    days:91,  short:'91d'  },
-  { key:'t_bill_182d', label:'182-day',   days:182, short:'182d' },
-  { key:'t_bill_364d', label:'364-day',   days:364, short:'364d' }
-];
-/* The tenor axis is spaced by the SQUARE ROOT of days, which is how a yield
-   curve is normally drawn. On a plain day scale the overnight rate sits one
-   day from zero and 90 days from the 91-day bill, so the step between them
-   becomes a near-vertical wall that hides the rest of the surface. The square
-   root opens the short end, where a curve actually does most of its moving,
-   without inventing anything: every tenor still sits at its own distance and
-   the order and the gaps between them are preserved. */
-var TMAX = Math.sqrt(364);
-TENORS.forEach(function(t){ t.pos = Math.sqrt(t.days) / TMAX; });
+/* ---- TWO CURVES, ONE SURFACE ----------------------------------------------
+   The money curve's second axis is tenor. A dividend yield has no tenor, so
+   the dividend curve's second axis is the MARKET ITSELF: the cross-section of
+   trailing twelve month dividend yields across the NSE's payers, read at five
+   percentiles. Both are a rate in percent per year against time, so both draw
+   with the same projection, the same hover and the same controls, and the pair
+   can be read against each other by flipping the switch.
+
+   Everything the two have that differs lives in this one object: where the
+   data comes from, how the second axis is spaced, what a row is called, and
+   what the panel says about it. The drawing code below knows none of it. */
+var CURVES = {
+  money: {
+    ep: "../../static_data/macro_rates.json",
+    title: "Kenya money curve",
+    axisName: "tenor",
+    hint: "the Central Bank's published bill and interbank rates",
+    /* The tenor axis is spaced by the SQUARE ROOT of days, which is how a
+       yield curve is normally drawn. On a plain day scale the overnight rate
+       sits one day from zero and 90 days from the 91-day bill, so the step
+       between them becomes a near-vertical wall that hides the rest of the
+       surface. The square root opens the short end, where a curve actually
+       does most of its moving, without inventing anything: every tenor still
+       sits at its own distance and the order and the gaps are preserved. */
+    axis: [
+      { label:'Overnight', short:'O/N',  sub:'1d',    pos: Math.sqrt(1)   / Math.sqrt(364) },
+      { label:'91-day',    short:'91d',  sub:'91d',   pos: Math.sqrt(91)  / Math.sqrt(364) },
+      { label:'182-day',   short:'182d', sub:'182d',  pos: Math.sqrt(182) / Math.sqrt(364) },
+      { label:'364-day',   short:'364d', sub:'364d',  pos: Math.sqrt(364) / Math.sqrt(364) }
+    ],
+    load: loadMoney
+  },
+  dividend: {
+    ep: "../../static_data/dividend_curve.json",
+    title: "Kenya dividend yield curve",
+    axisName: "percentile",
+    hint: "derived from the published split- and dividend-adjusted price series",
+    /* Percentiles are evenly spaced, because they already are: the distance
+       from the 10th to the 25th is the same share of the market as the
+       distance from the 75th to the 90th. Nothing is gained by bending it. */
+    axis: [
+      { label:'10th percentile', short:'p10', sub:'low',    pos: 0.00 },
+      { label:'25th percentile', short:'p25', sub:'',       pos: 0.25 },
+      { label:'Median',          short:'p50', sub:'median', pos: 0.50 },
+      { label:'75th percentile', short:'p75', sub:'',       pos: 0.75 },
+      { label:'90th percentile', short:'p90', sub:'high',   pos: 1.00 }
+    ],
+    load: loadDividend
+  }
+};
+var CURVE = 'money';
+var TENORS = CURVES.money.axis;          /* the active second axis */
 
 var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 var sl = document.getElementById('sl'), sctx = sl.getContext('2d');
@@ -158,56 +201,119 @@ function shade(rgb, k){
   }).join(',') + ')';
 }
 
-async function load(){
-  var r = await fetch(EP, {cache:'no-store'});
-  if(!r.ok) throw new Error('macro_rates.json ' + r.status);
-  var d = await r.json();
-  var k = (d.countries||[]).filter(function(c){ return c.iso2==='KE' || c.country==='Kenya'; })[0];
-  if(!k) throw new Error('no Kenya block in macro_rates.json');
-
-  /* only a month with EVERY tenor published is drawn: a surface must not be
-     stitched across a hole, and a carried-forward rate is an invented one */
-  var months = [], dropped = 0;
-  (k.monthly_rates||[]).forEach(function(row){
-    var vals = TENORS.map(function(t){ return row[t.key]; });
-    if(vals.some(function(v){ return v == null; })){ dropped++; return; }
-    months.push({ date: row.date, v: vals.map(Number), cbr: row.cbr == null ? null : Number(row.cbr),
-                  t: monthIndex(row.date) });
-  });
+/* ---- the shared tail of both loaders -------------------------------------
+   Whatever the curve, DATA ends up the same shape: months, each with a date,
+   a running month index so a gap stays a gap, and one value per axis slot.
+   Everything below this point draws DATA and asks nothing about where it came
+   from. */
+function settle(months, extra){
   if(months.length < 4) throw new Error('not enough complete months to draw a surface');
-
   var all = [];
   months.forEach(function(m){ all = all.concat(m.v); });
-  DATA = {
+  DATA = Object.assign({
     months: months,
-    dropped: dropped,
-    total: (k.monthly_rates||[]).length,
     lo: Math.min.apply(null, all),
-    hi: Math.max.apply(null, all),
-    source: (k.sources||[])[0] || null,
-    publisher: k.central_bank || 'Central Bank of Kenya'
-  };
+    hi: Math.max.apply(null, all)
+  }, extra || {});
+  document.getElementById('title').textContent = CURVES[CURVE].title;
+  document.getElementById('chint').textContent = CURVES[CURVE].hint;
+  document.getElementById('vtenor').textContent = CURVES[CURVE].axisName.toUpperCase();
   document.getElementById('sub').innerHTML =
-    esc(DATA.months[0].date) + ' to ' + esc(DATA.months[DATA.months.length-1].date) + ' &middot; ' +
-    DATA.months.length + ' months &middot; 4 tenors &middot; ' + esc(DATA.publisher);
+    esc(months[0].date) + ' to ' + esc(months[months.length-1].date) + ' &middot; ' +
+    months.length + ' months &middot; ' + TENORS.length + ' ' + CURVES[CURVE].axisName + 's &middot; ' +
+    esc(DATA.publisher);
   document.getElementById('lo').textContent = DATA.lo.toFixed(1) + '%';
   document.getElementById('hi').textContent = DATA.hi.toFixed(1) + '%';
   var g = [];
   for(var i=0;i<=10;i++) g.push(ramp(i/10) + ' ' + (i*10) + '%');
   document.getElementById('ramp').style.background = 'linear-gradient(90deg,' + g.join(',') + ')';
-  document.getElementById('note').innerHTML =
-    'Height is the published rate. Time runs left to back and tenor runs front to back-right, spaced by the ' +
-    '<b>square root of days</b>, the way a yield curve is normally drawn: on a plain day scale the overnight ' +
-    'rate and the 91-day bill would sit almost on top of each other and the step between them would wall off ' +
-    'the rest of the surface. Every tenor still keeps its own place and its own distance from the others. ' +
-    '<b>' + DATA.months.length + '</b> of the ' + DATA.total + ' months on file are drawn: a month is only drawn ' +
-    'when all four tenors were published for it, so <b>' + DATA.dropped + '</b> months are left out rather than ' +
-    'filled in, and a face is never drawn between two months that are not next to each other. That is why the ' +
-    'early years read as a <b>comb rather than a sheet</b>: through 2009 and 2010 the 364-day bill was published ' +
-    'every other month, so every other month is a hole and the holes are left open. Nothing here is ' +
-    'interpolated, smoothed or carried forward. Source: ' + esc(DATA.publisher) + ', monthly rates.';
+  document.getElementById('note').innerHTML = DATA.note;
+  hover = -1;
   resize();
 }
+
+async function loadMoney(){
+  var r = await fetch(CURVES.money.ep, {cache:'no-store'});
+  if(!r.ok) throw new Error('macro_rates.json ' + r.status);
+  var d = await r.json();
+  var k = (d.countries||[]).filter(function(c){ return c.iso2==='KE' || c.country==='Kenya'; })[0];
+  if(!k) throw new Error('no Kenya block in macro_rates.json');
+  var KEYS = ['interbank','t_bill_91d','t_bill_182d','t_bill_364d'];
+
+  /* only a month with EVERY tenor published is drawn: a surface must not be
+     stitched across a hole, and a carried-forward rate is an invented one */
+  var months = [], dropped = 0;
+  (k.monthly_rates||[]).forEach(function(row){
+    var vals = KEYS.map(function(key){ return row[key]; });
+    if(vals.some(function(v){ return v == null; })){ dropped++; return; }
+    months.push({ date: row.date, v: vals.map(Number), cbr: row.cbr == null ? null : Number(row.cbr),
+                  t: monthIndex(row.date) });
+  });
+  var pub = k.central_bank || 'Central Bank of Kenya';
+  settle(months, {
+    publisher: pub,
+    dropped: dropped,
+    total: (k.monthly_rates||[]).length,
+    note:
+      'Height is the published rate. Time runs left to back and tenor runs front to back-right, spaced by the ' +
+      '<b>square root of days</b>, the way a yield curve is normally drawn: on a plain day scale the overnight ' +
+      'rate and the 91-day bill would sit almost on top of each other and the step between them would wall off ' +
+      'the rest of the surface. Every tenor still keeps its own place and its own distance from the others. ' +
+      '<b>' + months.length + '</b> of the ' + ((k.monthly_rates||[]).length) + ' months on file are drawn: a month is only drawn ' +
+      'when all four tenors were published for it, so <b>' + dropped + '</b> months are left out rather than ' +
+      'filled in, and a face is never drawn between two months that are not next to each other. That is why the ' +
+      'early years read as a <b>comb rather than a sheet</b>: through 2009 and 2010 the 364-day bill was published ' +
+      'every other month, so every other month is a hole and the holes are left open. Nothing here is ' +
+      'interpolated, smoothed or carried forward. Source: ' + esc(pub) + ', monthly rates.'
+  });
+}
+
+async function loadDividend(){
+  var r = await fetch(CURVES.dividend.ep, {cache:'no-store'});
+  if(!r.ok) throw new Error('dividend_curve.json ' + r.status +
+    ' (run build_dividend_curve.py to write it)');
+  var d = await r.json();
+  var KEYS = ['10','25','50','75','90'];
+  var months = (d.months||[]).map(function(row){
+    return {
+      date: row.month,
+      v: KEYS.map(function(q){ return Number(row.p[q]); }),
+      t: monthIndex(row.month),
+      payers: row.payers,
+      nonPayers: row.nonPayers,
+      asOf: row.asOf
+    };
+  }).filter(function(m){ return m.v.every(function(x){ return isFinite(x); }); });
+
+  var steps = (d.largeSteps||[]).map(function(x){ return x.sym; });
+  var rejected = Object.keys(d.defects||{});
+  settle(months, {
+    publisher: 'derived from TradingView price series',
+    note:
+      'Height is the <b>trailing twelve month dividend yield</b> of an NSE listing, and the second axis is the ' +
+      'market itself: for every month the yields of every listing that paid are sorted, and the surface is read ' +
+      'at the <b>10th, 25th, 50th, 75th and 90th percentile</b>. So the ridge down the middle is what a typical ' +
+      'listed share paid, and the width of the shape is how far apart the stingy and the generous were. ' +
+      'Nothing is scraped: the yield is <b>derived</b> from two series this terminal already stores for every ' +
+      'NSE listing, the split-adjusted close and the split- and dividend-adjusted close, as ' +
+      '(D<sub>t</sub>/D<sub>t-1y</sub>)/(P<sub>t</sub>/P<sub>t-1y</sub>) - 1. The only difference between those ' +
+      'two series is the dividends, so their ratio over a year is the dividend. ' +
+      '<b>' + months.length + '</b> months are drawn, out of ' + (d.symbolsConsidered||0) + ' listings with both ' +
+      'series; a month is only drawn when at least <b>' + ((d.rules||{}).minPayersPerMonth||12) + '</b> listings ' +
+      'paid, because five percentiles off a handful of shares is not a cross-section. That is why it starts in ' +
+      '2013 rather than with the money curve: before then the dividend-adjusted archive is too thin to speak ' +
+      'for the board. Nothing is interpolated, carried forward or clipped. ' +
+      (rejected.length ? 'Rejected as data defects, an implied yield over ' +
+        Math.round(((d.rules||{}).maxYield||0.6)*100) + '% being a mismatched corporate action rather than a ' +
+        'dividend: <b>' + esc(rejected.join(', ')) + '</b>. ' : '') +
+      (steps.length ? 'Named because their dividend ratio steps in a single session, which a special dividend ' +
+        'does and a split mismatch also does, and which this panel will not quietly decide between: <b>' +
+        esc(steps.join(', ')) + '</b>. They are kept in the cross-section. ' : '') +
+      'Built ' + esc((d.built||'').slice(0,10)) + '.'
+  });
+}
+
+async function load(){ return CURVES[CURVE].load(); }
 
 /* --- projection: yaw about the vertical, then pitch, then orthographic ---- */
 function project(x, y, z, W, H){
@@ -344,7 +450,9 @@ function drawSlice(){
   var m = DATA.months[i];
   var lo = DATA.lo, hi = DATA.hi, span = (hi-lo) || 1;
   var L = 28, R = 10, Tp = 12, B = 20, iw = W-L-R, ih = H-Tp-B;
-  function X(days){ return L + (Math.sqrt(days)/TMAX)*iw; }
+  /* the second axis is spaced by whatever that curve says: square root of
+     days for the money curve, evenly for the percentiles. */
+  function X(pos){ return L + pos*iw; }
   function Y(v){ return Tp + (1 - (v-lo)/span)*ih; }
   for(var g=0; g<=3; g++){
     var gv = lo + span*g/3, gy = Y(gv);
@@ -355,29 +463,46 @@ function drawSlice(){
   }
   sctx.beginPath();
   TENORS.forEach(function(t, j){
-    var x = X(t.days), y = Y(m.v[j]);
+    var x = X(t.pos), y = Y(m.v[j]);
     if(j) sctx.lineTo(x,y); else sctx.moveTo(x,y);
   });
   sctx.strokeStyle = '#f5c542'; sctx.lineWidth = 2; sctx.stroke();
   TENORS.forEach(function(t, j){
-    sctx.beginPath(); sctx.arc(X(t.days), Y(m.v[j]), 2.6, 0, 6.3);
+    sctx.beginPath(); sctx.arc(X(t.pos), Y(m.v[j]), 2.6, 0, 6.3);
     sctx.fillStyle = '#f5c542'; sctx.fill();
     sctx.fillStyle = '#6a6a6a'; sctx.textAlign = 'center'; sctx.font = '8.5px ' + getComputedStyle(document.body).fontFamily;
-    sctx.fillText(t.short, X(t.days), H-6);
+    sctx.fillText(t.short, X(t.pos), H-6);
   });
   var rows = TENORS.map(function(t, j){
-    return '<tr><td>' + esc(t.label) + '</td><td class="t">' + t.days + 'd</td><td class="v">' +
+    return '<tr><td>' + esc(t.label) + '</td><td class="t">' + esc(t.sub) + '</td><td class="v">' +
            m.v[j].toFixed(2) + '%</td></tr>';
   }).join('');
+  var tail = '';
+  if(CURVE === 'money'){
+    if(m.cbr != null)
+      tail += '<tr><td>Policy rate</td><td class="t">CBR</td><td class="v">' + m.cbr.toFixed(2) + '%</td></tr>';
+  } else {
+    /* how much of the board this month's curve speaks for. A median yield
+       across nine payers and across thirty is not the same statement, and the
+       reader should not have to guess which one they are looking at. */
+    tail += '<tr><td>Listings paying</td><td class="t">of ' + ((m.payers||0)+(m.nonPayers||0)) +
+            '</td><td class="v">' + (m.payers||0) + '</td></tr>';
+  }
+  var verdict;
+  if(CURVE === 'money'){
+    verdict = m.v[3] > m.v[1] ? 'Upward sloping: longer money pays more.'
+            : (m.v[3] < m.v[1] ? 'Inverted at the short end: the 364-day bill pays less than the 91-day.'
+                               : 'Flat across the bills.');
+  } else {
+    var spread = m.v[4] - m.v[0];
+    verdict = 'Half the payers yielded more than <b>' + m.v[2].toFixed(2) + '%</b>. ' +
+              (spread > 12 ? 'The board was <b>far apart</b>: '
+                           : (spread < 5 ? 'The board was <b>tightly packed</b>: ' : 'From ')) +
+              m.v[0].toFixed(2) + '% at the 10th to ' + m.v[4].toFixed(2) + '% at the 90th.';
+  }
   document.getElementById('rd').innerHTML =
-    '<div class="m">' + esc(m.date) + '</div><table>' + rows +
-    (m.cbr != null ? '<tr><td>Policy rate</td><td class="t">CBR</td><td class="v">' + m.cbr.toFixed(2) + '%</td></tr>' : '') +
-    '</table>' +
-    '<div style="color:var(--tx4);font-size:9.5px;margin-top:7px">' +
-      (m.v[3] > m.v[1] ? 'Upward sloping: longer money pays more.'
-                       : (m.v[3] < m.v[1] ? 'Inverted at the short end: the 364-day bill pays less than the 91-day.'
-                                          : 'Flat across the bills.')) +
-    '</div>';
+    '<div class="m">' + esc(m.date) + '</div><table>' + rows + tail + '</table>' +
+    '<div style="color:var(--tx4);font-size:9.5px;margin-top:7px;line-height:1.5">' + verdict + '</div>';
 }
 
 /* --- turning it ---------------------------------------------------------- */
@@ -413,6 +538,33 @@ cv.addEventListener('wheel', function(e){
   draw();
 }, {passive:false});
 
+/* ---- the switch --------------------------------------------------------
+   Flipping the curve re-reads the data and leaves the camera exactly where it
+   was, so the two surfaces can be compared by clicking back and forth without
+   having to find the same angle twice. */
+Array.prototype.forEach.call(document.querySelectorAll('[data-curve]'), function(b){
+  b.addEventListener('click', function(){
+    var want = b.getAttribute('data-curve');
+    if(want === CURVE) return;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-curve]'), function(x){ x.classList.remove('on'); });
+    b.classList.add('on');
+    CURVE = want;
+    TENORS = CURVES[CURVE].axis;
+    DATA = null; hover = -1;
+    document.getElementById('sub').textContent = 'loading…';
+    load().catch(function(e){
+      DATA = null;
+      document.getElementById('sub').textContent = 'not drawn';
+      document.getElementById('note').innerHTML =
+        '<span style="color:var(--down)">The ' + esc(CURVE) + ' curve could not be drawn: ' +
+        esc(e.message) + '</span>';
+      var W = cv.clientWidth, H = cv.clientHeight;
+      cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+      ctx.setTransform(DPR,0,0,DPR,0,0); ctx.clearRect(0,0,W,H);
+    });
+  });
+});
+
 var VIEWS = { iso:[-0.62,0.52], time:[-1.5707,0.12], tenor:[0,0.12], top:[-0.62,1.33] };
 Array.prototype.forEach.call(document.querySelectorAll('[data-view]'), function(b){
   b.addEventListener('click', function(){
@@ -435,6 +587,19 @@ document.getElementById('spin').addEventListener('click', function(){
 
 function resize(){ draw(); drawSlice(); }
 window.addEventListener('resize', resize);
+
+/* COMPARE embeds this panel with no parameters and gets the money curve, which
+   is what that view is for. ?curve=dividend opens on the other one. */
+(function(){
+  var want = new URLSearchParams(location.search).get('curve');
+  if(want && CURVES[want] && want !== CURVE){
+    CURVE = want;
+    TENORS = CURVES[CURVE].axis;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-curve]'), function(x){
+      x.classList.toggle('on', x.getAttribute('data-curve') === CURVE);
+    });
+  }
+})();
 
 load().catch(function(e){
   document.querySelector('.stage').outerHTML =
