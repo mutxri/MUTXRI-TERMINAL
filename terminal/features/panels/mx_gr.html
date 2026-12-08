@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><script>(function(){var V='20261208190117';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208190117';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
+<html lang="en"><head><script>(function(){var V='20261208195005';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208195005';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
 <title>GR</title>
 <style>
 :root{--bg:#000;--line:#1c1c1c;--tx:#d8d8d8;--tx3:#7a7a7a;--acc:#33e29a;--down:#ff4d5e}
@@ -25,6 +25,12 @@ input{width:96px;text-transform:uppercase}
 svg{display:block;width:100%;height:170px}
 .up{color:var(--acc)}.down{color:var(--down)}.dim{color:var(--tx3)}
 .note{color:var(--tx3);font-size:10.5px;line-height:1.6}
+.cap{margin:0 0 6px;color:var(--tx3);font-size:10px;line-height:1.5;max-width:92ch}
+.verdict{border:1px solid var(--line);background:#0b0b0b;padding:7px 10px;margin-bottom:10px;
+         font-size:11.5px;line-height:1.55}
+.verdict .yes{color:var(--acc)}
+.verdict .no{color:#e0a340}
+svg#scatter{height:260px}
 </style></head>
 <body><div id="wrap">
   <div class="bar">
@@ -42,12 +48,26 @@ svg{display:block;width:100%;height:170px}
       <input id="win" value="30" style="width:56px" title="correlation window (obs)">
     </div>
     <div class="stats" id="stats"></div>
-    <div class="chart"><h4>Buy / Sell ratio</h4><svg id="ratio"></svg></div>
-    <div class="chart"><h4>Correlation · rolling</h4><svg id="corrchart"></svg></div>
+    <div class="verdict" id="verdict"></div>
+    <div class="chart"><h4>How many SELL shares one BUY share costs</h4>
+      <p class="cap">Above its own usual level the BUY leg is dear against the SELL leg; below it, cheap.</p>
+      <svg id="ratio"></svg></div>
+    <div class="chart"><h4>Each day's move, one against the other</h4>
+      <p class="cap">Every dot is one session: the SELL leg's move across, the BUY leg's up the side.
+        A tight climb along the line means they move together; a shapeless cloud means they do not.
+        The white line is the fitted relationship and its slope is the beta above.</p>
+      <svg id="scatter"></svg></div>
+    <div class="chart"><h4>Beta, as it has moved</h4>
+      <p class="cap">The same slope measured over a sliding window, so you can see whether it holds
+        still or wanders. A beta that wanders is not one number.</p>
+      <svg id="betachart"></svg></div>
+    <div class="chart"><h4>How closely they have tracked, lately</h4>
+      <p class="cap">+1 is lockstep, 0 is unrelated, -1 is opposite. Same sliding window.</p>
+      <svg id="corrchart"></svg></div>
     <div class="note" id="note">Pick two listings on the same exchange. Both legs must have stored history.</div>
   </div>
 </div>
-<script src="_fresh.js?v=20261208190117"></script>
+<script src="_fresh.js?v=20261208195005"></script>
 <script>
 
 /* ---- where this panel's data comes from --------------------------------
@@ -148,14 +168,91 @@ function mxHistory(sym, ex){
     for(i=0;i<n;i++){var dx=x[i]-mx,dy=y[i]-my;sxy+=dx*dy;sxx+=dx*dx;syy+=dy*dy;}
     return (sxx&&syy)?sxy/Math.sqrt(sxx*syy):null;
   }
+  /* ---- a regression with no error bar is half a number -----------------
+     The panel reported beta, alpha and R2 and stopped. A beta of 0.259 on
+     an R2 of 0.074 may be a real if weak relationship, or it may be noise,
+     and nothing on screen said which. These are the usual least-squares
+     standard errors, and they cost one extra pass over the residuals.
+
+       SSE = syy - beta*sxy        residual sum of squares
+       s2  = SSE / (n - 2)         residual variance, two parameters fitted
+       se(beta)  = sqrt(s2 / sxx)
+       se(alpha) = sqrt(s2 * (1/n + mx^2/sxx))
+       t = beta / se(beta),  p = two-sided tail of t on n-2 degrees. */
   function ols(x,y){ // beta of y on x
     var n=Math.min(x.length,y.length); if(n<3) return {};
     var mx=0,my=0,i;
     for(i=0;i<n;i++){mx+=x[i];my+=y[i];} mx/=n;my/=n;
     var sxy=0,sxx=0,syy=0;
     for(i=0;i<n;i++){var dx=x[i]-mx,dy=y[i]-my;sxy+=dx*dy;sxx+=dx*dx;syy+=dy*dy;}
-    var beta=sxx?sxy/sxx:null, alpha=my-(beta||0)*mx, r2=(sxx&&syy)?(sxy*sxy)/(sxx*syy):null;
-    return {beta:beta,alpha:alpha,r2:r2,n:n};
+    if(!sxx) return {n:n};
+    var beta=sxy/sxx, alpha=my-beta*mx, r2=syy?(sxy*sxy)/(sxx*syy):null;
+    var df=n-2;
+    if(df<1) return {beta:beta,alpha:alpha,r2:r2,n:n};
+    var sse=Math.max(0, syy-beta*sxy), s2=sse/df;
+    var seB=Math.sqrt(s2/sxx), seA=Math.sqrt(s2*(1/n+(mx*mx)/sxx));
+    var tB=seB?beta/seB:null;
+    var pB=(tB==null)?null:tp2(Math.abs(tB), df);
+    var tc=tcrit95(df);
+    return {beta:beta,alpha:alpha,r2:r2,n:n,df:df,
+            seB:seB,seA:seA,t:tB,p:pB,
+            lo:beta-tc*seB, hi:beta+tc*seB,
+            resid:Math.sqrt(s2)};
+  }
+
+  /* ---- the t distribution, because a 21 session month is not normal ----
+     At 1,250 observations a normal tail is right to three decimals, but
+     this panel offers a 1M range, which is 21 sessions and 19 degrees of
+     freedom, where the normal would quietly overstate significance. So the
+     p-value is the real two-sided Student t tail, from the regularised
+     incomplete beta, and the 95% interval uses the matching critical value
+     found by bisection on the same function. Standard continued-fraction
+     evaluation; the only thing novel here is that it is not a lookup. */
+  function gln(z){
+    var c=[76.18009172947146,-86.50532032941677,24.01409824083091,
+           -1.231739572450155,0.1208650973866179e-2,-0.5395239384953e-5];
+    var x=z, y=z, tmp=x+5.5; tmp-=(x+0.5)*Math.log(tmp);
+    var ser=1.000000000190015;
+    for(var j=0;j<6;j++) ser+=c[j]/++y;
+    return -tmp+Math.log(2.5066282746310005*ser/x);
+  }
+  function betacf(a,b,x){
+    var MAXIT=200, EPS=3e-12, FPMIN=1e-300;
+    var qab=a+b, qap=a+1, qam=a-1, c=1, d=1-qab*x/qap;
+    if(Math.abs(d)<FPMIN) d=FPMIN;
+    d=1/d; var h=d;
+    for(var m=1;m<=MAXIT;m++){
+      var m2=2*m, aa=m*(b-m)*x/((qam+m2)*(a+m2));
+      d=1+aa*d; if(Math.abs(d)<FPMIN) d=FPMIN;
+      c=1+aa/c; if(Math.abs(c)<FPMIN) c=FPMIN;
+      d=1/d; h*=d*c;
+      aa=-(a+m)*(qab+m)*x/((a+m2)*(qap+m2));
+      d=1+aa*d; if(Math.abs(d)<FPMIN) d=FPMIN;
+      c=1+aa/c; if(Math.abs(c)<FPMIN) c=FPMIN;
+      d=1/d; var del=d*c; h*=del;
+      if(Math.abs(del-1)<EPS) break;
+    }
+    return h;
+  }
+  function ibeta(a,b,x){
+    if(x<=0) return 0;
+    if(x>=1) return 1;
+    var bt=Math.exp(gln(a+b)-gln(a)-gln(b)+a*Math.log(x)+b*Math.log(1-x));
+    return (x<(a+1)/(a+b+2)) ? bt*betacf(a,b,x)/a : 1-bt*betacf(b,a,1-x)/b;
+  }
+  /* two-sided P(|T| > t) on df degrees of freedom */
+  function tp2(t,df){
+    if(!isFinite(t)||df<1) return null;
+    return ibeta(df/2, 0.5, df/(df+t*t));
+  }
+  function tcrit95(df){
+    if(df<1) return 1.96;
+    var lo=0, hi=100;
+    for(var i=0;i<80;i++){
+      var mid=(lo+hi)/2;
+      if(tp2(mid,df)>0.05) lo=mid; else hi=mid;
+    }
+    return (lo+hi)/2;
   }
   function path(svg,vals,w,h,color,pad){
     if(!vals.length) return;
@@ -170,6 +267,44 @@ function mxHistory(sym, ex){
     svg.innerHTML='<polyline fill="none" stroke="'+color+'" stroke-width="1.2" points="'+pts+'"/>'+
       '<text x="'+(pad+2)+'" y="'+(h-4)+'" fill="#555" font-size="9">'+min.toFixed(dp)+'</text>'+
       '<text x="'+(pad+2)+'" y="'+(pad+10)+'" fill="#555" font-size="9">'+max.toFixed(dp)+'</text>';
+  }
+
+  /* THE SCATTER IS THE WHOLE EXPLANATION. Beta, R2 and the p-value are
+     three ways of describing this picture, and most readers will believe
+     the picture first. One dot a session, the fitted line through them,
+     and the axes labelled in per cent so nobody has to decode a decimal. */
+  function scatter(svg, xs, ys, fit){
+    var w=1000, h=260, pad=42;
+    if(!xs.length){ svg.innerHTML=''; return; }
+    var xmin=Math.min.apply(null,xs), xmax=Math.max.apply(null,xs);
+    var ymin=Math.min.apply(null,ys), ymax=Math.max.apply(null,ys);
+    var px=(xmax-xmin)*0.06 || 0.01, py=(ymax-ymin)*0.06 || 0.01;
+    xmin-=px; xmax+=px; ymin-=py; ymax+=py;
+    function X(v){ return pad+(v-xmin)/(xmax-xmin)*(w-2*pad); }
+    function Y(v){ return h-pad-(v-ymin)/(ymax-ymin)*(h-2*pad); }
+    var o='';
+    /* the zero lines, so "no move" is a place on the chart and not a guess */
+    if(xmin<0&&xmax>0) o+='<line x1="'+X(0).toFixed(1)+'" y1="'+(h-pad)+'" x2="'+X(0).toFixed(1)+
+      '" y2="'+pad+'" stroke="#222" stroke-width="1"/>';
+    if(ymin<0&&ymax>0) o+='<line x1="'+pad+'" y1="'+Y(0).toFixed(1)+'" x2="'+(w-pad)+
+      '" y2="'+Y(0).toFixed(1)+'" stroke="#222" stroke-width="1"/>';
+    var r=xs.length>900?1.3:(xs.length>300?1.7:2.2);
+    var op=xs.length>900?0.33:(xs.length>300?0.45:0.6);
+    for(var i=0;i<xs.length;i++)
+      o+='<circle cx="'+X(xs[i]).toFixed(1)+'" cy="'+Y(ys[i]).toFixed(1)+'" r="'+r+
+         '" fill="#33e29a" fill-opacity="'+op+'"/>';
+    if(fit && fit.beta!=null){
+      var y1=fit.alpha+fit.beta*xmin, y2=fit.alpha+fit.beta*xmax;
+      o+='<line x1="'+X(xmin).toFixed(1)+'" y1="'+Y(y1).toFixed(1)+'" x2="'+X(xmax).toFixed(1)+
+         '" y2="'+Y(y2).toFixed(1)+'" stroke="#eaeaeb" stroke-width="1.3" stroke-opacity=".9"/>';
+    }
+    function pc(v){ return (v*100).toFixed(1)+'%'; }
+    o+='<text x="'+pad+'" y="'+(h-6)+'" fill="#666" font-size="9">'+pc(xmin)+'</text>'+
+       '<text x="'+(w-pad)+'" y="'+(h-6)+'" fill="#666" font-size="9" text-anchor="end">'+pc(xmax)+'</text>'+
+       '<text x="4" y="'+(pad+4)+'" fill="#666" font-size="9">'+pc(ymax)+'</text>'+
+       '<text x="4" y="'+(h-pad)+'" fill="#666" font-size="9">'+pc(ymin)+'</text>';
+    svg.setAttribute('viewBox','0 0 '+w+' '+h);
+    svg.innerHTML=o;
   }
 
   function graph(){
@@ -199,21 +334,65 @@ function mxHistory(sym, ex){
       var ratio=rows.map(function(r){return r.a/r.b;});
       var ra=rets(rows,'a'), rb=rets(rows,'b');
       var w=parseInt(document.getElementById('win').value,10)||30;
-      var rolling=[];
-      for(var i=w;i<=ra.length;i++){ var c=corr(ra.slice(i-w,i),rb.slice(i-w,i)); if(c!=null) rolling.push(c); }
+      var rolling=[], rollbeta=[];
+      for(var i=w;i<=ra.length;i++){
+        var c=corr(ra.slice(i-w,i),rb.slice(i-w,i)); if(c!=null) rolling.push(c);
+        var f=ols(rb.slice(i-w,i), ra.slice(i-w,i));
+        if(f && f.beta!=null && isFinite(f.beta)) rollbeta.push(f.beta);
+      }
       var fit=ols(rb,ra);
       var first=ratio[0],last=ratio[ratio.length-1];
       var chg=(last/first-1)*100;
+      function pstr(p){
+        if(p==null) return '—';
+        return p<0.001 ? '<0.001' : p.toFixed(3);
+      }
       document.getElementById('stats').innerHTML=
         [['Pair',a+' / '+b],['Sessions',rows.length],
          ['Ratio now',last.toFixed(4)],
          ['Ratio chg',(chg>0?'+':'')+chg.toFixed(2)+'%',chg>=0?'up':'down'],
          ['Beta',fit.beta==null?'—':fit.beta.toFixed(3)],
+         ['Std error of beta',fit.seB==null?'—':fit.seB.toFixed(3)],
+         ['95% range for beta',(fit.lo==null)?'—':fit.lo.toFixed(3)+' to '+fit.hi.toFixed(3)],
+         ['t-stat',fit.t==null?'—':fit.t.toFixed(2)],
+         ['p-value',pstr(fit.p)],
          ['R²',fit.r2==null?'—':fit.r2.toFixed(3)],
-         ['Alpha',fit.alpha==null?'—':(fit.alpha*100).toFixed(3)+'%'],
+         ['Alpha (daily)',fit.alpha==null?'—':(fit.alpha*100).toFixed(3)+'%'],
+         ['Std error of alpha',fit.seA==null?'—':(fit.seA*100).toFixed(3)+'%'],
          ['Corr (window)',rolling.length?rolling[rolling.length-1].toFixed(3):'—']]
         .map(function(x){ return '<div class="stat"><div class="k">'+x[0]+'</div><div class="v '+(x[2]||'')+'">'+x[1]+'</div></div>'; }).join('');
+
+      /* ---- and what those numbers mean, in a sentence ------------------
+         A p-value is the one statistic readers most often read backwards.
+         It is said here in words, and it is said about the beta only: it
+         does not say the pair is worth trading, it says whether a slope
+         this far from zero would be surprising if the two were unrelated. */
+      var vd=document.getElementById('verdict'), vparts=[];
+      if(fit.p!=null && fit.beta!=null){
+        var strong = fit.p<0.05;
+        vparts.push('<span class="'+(strong?'yes':'no')+'">'+
+          (strong
+            ? 'The link is unlikely to be chance'
+            : 'This could easily be chance')+'</span> (p '+pstr(fit.p)+
+          '): across '+fit.n+' sessions a 1% move in '+b+' went with a '+
+          fit.beta.toFixed(3)+'% move in '+a+' on average, give or take '+
+          fit.seB.toFixed(3)+'.');
+      }
+      if(fit.r2!=null){
+        vparts.push('<b>'+(fit.r2*100).toFixed(1)+'% of '+a+
+          "'s daily movement is shared with "+b+'</b>, so '+
+          (100-fit.r2*100).toFixed(1)+'% of it comes from somewhere else.');
+      }
+      if(rollbeta.length>2){
+        var rbmin=Math.min.apply(null,rollbeta), rbmax=Math.max.apply(null,rollbeta);
+        vparts.push('Measured over a rolling '+w+' sessions the beta has ranged from '+
+          rbmin.toFixed(2)+' to '+rbmax.toFixed(2)+
+          (Math.abs(rbmax-rbmin)>1 ? ', so one number does not describe it.' : '.'));
+      }
+      vd.innerHTML = vparts.join(' ');
       path(document.getElementById('ratio'), ratio, 1000, 170, '#33e29a', 8);
+      scatter(document.getElementById('scatter'), rb, ra, fit);
+      path(document.getElementById('betachart'), rollbeta, 1000, 170, '#e0a340', 8);
       path(document.getElementById('corrchart'), rolling, 1000, 170, '#7f9cf5', 8);
       document.getElementById('note').textContent=(da.name||da.sym||a)+' ('+(da.currency||'')+') vs '+(db.name||db.sym||b)+' ('+(db.currency||'')+') · '+rows[0].t+' → '+rows[rows.length-1].t+' · beta of '+a+' returns on '+b+' returns.';
       document.getElementById('a').value=da.sym||a; document.getElementById('b').value=db.sym||b;
