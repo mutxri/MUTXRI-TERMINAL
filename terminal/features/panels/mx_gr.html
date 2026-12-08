@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><script>(function(){var V='20261208201319';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208201319';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
+<html lang="en"><head><script>(function(){var V='20261208212931';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208212931';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
 <title>GR</title>
 <style>
 :root{--bg:#000;--line:#1c1c1c;--tx:#d8d8d8;--tx3:#7a7a7a;--acc:#33e29a;--down:#ff4d5e}
@@ -100,7 +100,7 @@ svg#scatter{width:100%;height:100%;display:block;overflow:hidden}
   <div class="verdict" id="verdict"></div>
   <div class="note" id="note">Pick two listings on the same exchange. Both legs must have stored history.</div>
 </div>
-<script src="_fresh.js?v=20261208201319"></script>
+<script src="_fresh.js?v=20261208212931"></script>
 <script>
 
 /* ---- where this panel's data comes from --------------------------------
@@ -287,19 +287,45 @@ function mxHistory(sym, ex){
     }
     return (lo+hi)/2;
   }
+  /* ---- the strip under the scatter ----------------------------------
+     This drew into a 1000x170 coordinate space on an SVG that had no
+     viewBox, so the element's user units were plain CSS pixels: in a strip
+     120px tall everything below y=120 was simply cut off, which is why the
+     rolling beta line ran out of the bottom of the panel and the low label
+     was never visible. The viewBox is now declared, so the drawing scales
+     into whatever height the layout gives it. */
   function path(svg,vals,w,h,color,pad){
-    if(!vals.length) return;
+    svg.setAttribute('viewBox','0 0 '+w+' '+h);
+    svg.setAttribute('preserveAspectRatio','none');
+    if(!vals.length){ svg.innerHTML=''; return; }
     var min=Math.min.apply(null,vals),max=Math.max.apply(null,vals);
     if(min===max){min-=1;max+=1;}
     var dp=(Math.abs(max)<10)?4:2;                    // a ratio near 0.003 needs 4dp
-    var pts=vals.map(function(v,i){
-      var x=pad+i*(w-2*pad)/(Math.max(1,vals.length-1));
-      var y=h-pad-(v-min)/(max-min)*(h-2*pad);
-      return x.toFixed(1)+','+y.toFixed(1);
-    }).join(' ');
-    svg.innerHTML='<polyline fill="none" stroke="'+color+'" stroke-width="1.2" points="'+pts+'"/>'+
-      '<text x="'+(pad+2)+'" y="'+(h-4)+'" fill="#555" font-size="9">'+min.toFixed(dp)+'</text>'+
-      '<text x="'+(pad+2)+'" y="'+(pad+10)+'" fill="#555" font-size="9">'+max.toFixed(dp)+'</text>';
+    var L=46;                                         // room for the scale down the left
+    function X(i){ return L+i*(w-L-pad)/(Math.max(1,vals.length-1)); }
+    function Y(v){ return h-pad-(v-min)/(max-min)*(h-2*pad); }
+    var pts=vals.map(function(v,i){ return X(i).toFixed(1)+','+Y(v).toFixed(1); }).join(' ');
+    var o='';
+    /* three gridlines and their values, so a reader can place the line */
+    [0,0.5,1].forEach(function(f){
+      var v=min+(max-min)*f, y=Y(v);
+      o+='<line x1="'+L+'" y1="'+y.toFixed(1)+'" x2="'+(w-pad)+'" y2="'+y.toFixed(1)+
+         '" stroke="#171717" stroke-width="1"/>'+
+         '<text x="'+(L-5)+'" y="'+(y+3.5).toFixed(1)+'" fill="#666" font-size="10" '+
+         'text-anchor="end">'+v.toFixed(dp)+'</text>';
+    });
+    /* zero, when the series straddles it: for a beta or a correlation that
+       line is the whole question, so it is drawn brighter than the grid */
+    if(min<0 && max>0)
+      o+='<line x1="'+L+'" y1="'+Y(0).toFixed(1)+'" x2="'+(w-pad)+'" y2="'+Y(0).toFixed(1)+
+         '" stroke="#3a3a3a" stroke-width="1"/>';
+    o+='<polyline fill="none" stroke="'+color+'" stroke-width="1.4" points="'+pts+'"/>';
+    /* the latest value, named, because that is the one being asked about */
+    var lv=vals[vals.length-1];
+    o+='<circle cx="'+X(vals.length-1).toFixed(1)+'" cy="'+Y(lv).toFixed(1)+'" r="2.6" fill="'+color+'"/>'+
+       '<text x="'+(w-pad-2)+'" y="'+Math.min(h-4, Math.max(11, Y(lv)-7)).toFixed(1)+
+       '" fill="'+color+'" font-size="10" text-anchor="end">'+lv.toFixed(dp)+'</text>';
+    svg.innerHTML=o;
   }
 
   /* ---- THE SCATTER IS THE WHOLE EXPLANATION ---------------------------
