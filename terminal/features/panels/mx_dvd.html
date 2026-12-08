@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en"><head><script>(function(){var V='20261209014006';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261209014006';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
+<title>DVD</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Oxygen+Mono&display=swap" rel="stylesheet">
+<style>
+/* ---------------------------------------------------------------------------
+   DVD, the dividend record for one listing.
+
+   Two sources sit side by side on this panel and are never blended, because
+   they answer different questions and neither is complete.
+
+   FILED    the issuer's own release: announced, book closure, paid, amount,
+            and the PDF it came from. Authoritative and clickable. The NSE
+            corporate action file only reaches back to 2025.
+
+   DERIVED  the pair of price histories on disk, one split adjusted and one
+            split and dividend adjusted. Over any window the ratio between
+            them is the dividends paid as a fraction of the price, which gives
+            a yield history back to the first bar. It is an estimate: the two
+            files come from different endpoints and disagree on the odd close,
+            so it runs a few percent above the filed figure, and for a handful
+            of listings it is well out. Where it disagrees by more than ten
+            percent the panel says so instead of showing the number quietly.
+
+   The panel owns its scrollbar, so the browser's never appears in it.
+--------------------------------------------------------------------------- */
+html{color-scheme:dark;scrollbar-width:none;}
+::-webkit-scrollbar{width:0;height:0;}
+:root{
+  --bg:#121212;--bg2:#191919;--hov:#222225;--surf:#2c2c30;
+  --line:#2c2c30;--line2:#4a4a4a;
+  --tx:#eaeaeb;--tx2:#b5b6b8;--tx3:#999999;--tx4:#666666;
+  --acc:#33e29a;--teal:#1ecfb0;--acc-dim:rgba(51,226,154,.10);
+  --warn:#f5c542;--warn-dim:rgba(245,197,66,.10);--down:#EB4D5C;
+  --mono:'Oxygen Mono','JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);
+  font:12px/1.4 var(--mono);letter-spacing:0}
+#wrap{display:flex;flex-direction:column;height:100%}
+
+/* ---- the command line -------------------------------------------------- */
+.cmd{flex:none;display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;
+  border-bottom:1px solid var(--line);background:var(--bg2)}
+.cmd .t{font-size:13px;letter-spacing:.4px;text-transform:uppercase;color:var(--tx)}
+.cmd .nm{color:var(--tx2);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmd .sp{flex:1}
+.cmd .stamp{color:var(--tx3);font-size:10px;white-space:nowrap}
+input,select,button{font:inherit;font-size:11px;color:var(--tx2);background:var(--hov);
+  border:1px solid var(--line);border-radius:2px;padding:2px 6px;letter-spacing:0}
+button{cursor:pointer;text-transform:uppercase}
+button:hover,select:hover{background:var(--surf);border-color:var(--line2);color:var(--tx)}
+select{background:var(--bg);color:var(--tx)}
+input{width:80px;text-transform:uppercase;background:none;border:0;border-radius:0;
+  color:var(--tx);caret-color:var(--acc);padding:2px 4px;outline:none}
+input::placeholder{color:var(--tx4)}
+input:focus{color:var(--acc)}
+
+/* ---- the top band: readings on the left, the history on the right ------ */
+.body{flex:1;overflow:auto;padding:8px}
+.top{display:grid;grid-template-columns:minmax(260px,320px) 1fr;gap:8px}
+@media (max-width:800px){.top{grid-template-columns:1fr}}
+
+/* the readings are a two column rule grid, label against figure */
+.kv{display:grid;grid-template-columns:auto 1fr;border:1px solid var(--line);
+  align-content:start}
+.kv>div{padding:3px 8px;border-bottom:.5px solid var(--line);line-height:1.3}
+.kv>div:nth-child(4n+1),.kv>div:nth-child(4n+2){background:var(--bg2)}
+.kv .k{color:var(--tx2);white-space:nowrap;border-right:.5px solid var(--line)}
+/* figure hard right, its qualifier to the left of it. The qualifier goes
+   first in the flex order so a long one is clipped by the cell rather than
+   pushing the number out over the chart beside it. */
+.kv .v{display:flex;align-items:baseline;justify-content:flex-end;gap:6px;
+  min-width:0;overflow:hidden;color:var(--acc);font-variant-numeric:tabular-nums;
+  white-space:nowrap}
+.kv .v.plain{color:var(--tx)}
+.kv .v.off{color:var(--tx4)}
+.kv .v.warn{color:var(--warn)}
+.kv .v b{font-weight:400;flex:none}
+.kv .v small{order:-1;flex:0 1 auto;min-width:0;overflow:hidden;
+  text-overflow:ellipsis;color:var(--tx4);font-size:10px}
+
+.chart{border:1px solid var(--line);position:relative;min-height:168px;padding:4px}
+.chart svg{display:block;width:100%;height:168px}
+.lg{position:absolute;right:46px;top:6px;display:flex;gap:10px;font-size:10px;
+  color:var(--tx3);pointer-events:none}
+.lg b{font-weight:400}
+.lg i{display:inline-block;width:8px;height:2px;vertical-align:middle;
+  margin-right:4px;font-style:normal}
+
+/* ---- the filed table --------------------------------------------------- */
+.tw{margin-top:8px;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th{text-align:right;color:var(--tx3);font-weight:400;font-size:11px;padding:3px 8px;
+  line-height:1.2;border-bottom:1px solid var(--line);border-right:.5px solid var(--line);
+  white-space:nowrap;background:var(--bg2);position:sticky;top:0;z-index:2}
+th:last-child{border-right:0}
+td{text-align:right;padding:3px 8px;line-height:1.15;border-bottom:.5px solid var(--line);
+  border-right:.5px solid var(--line);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+td:last-child{border-right:0}
+th.l,td.l{text-align:left}
+tr:nth-child(even) td{background:var(--bg2)}
+tr:hover td{background:var(--hov)}
+td.off{color:var(--tx4)}
+td a{color:var(--tx3);text-decoration:none;border-bottom:1px dotted var(--line2)}
+td a:hover{color:var(--acc);border-bottom-color:var(--acc)}
+.tt{display:flex;align-items:center;gap:8px;padding:3px 8px;background:var(--bg2);
+  border-bottom:1px solid var(--line);font-size:11px;color:var(--tx3)}
+.tt b{color:var(--tx2);font-weight:400}
+.note{color:var(--tx3);font-size:11px;margin:8px 0 0;white-space:normal;line-height:1.45}
+.flag{margin-top:8px;padding:3px 8px;border-left:2px solid var(--warn);
+  background:var(--warn-dim);color:var(--warn);font-size:11px;white-space:normal}
+.empty{color:var(--tx4);padding:40px;text-align:center;letter-spacing:.4px;
+  text-transform:uppercase;font-size:11px}
+.foot{flex:none;border-top:1px solid var(--line);background:var(--bg2);padding:4px 10px;
+  color:var(--tx3);font-size:10px;line-height:1.4}
+</style></head>
+<body><div id="wrap">
+  <div class="cmd">
+    <span class="t">DVD</span>
+    <span class="nm" id="nm"></span>
+    <span class="sp"></span>
+    <input id="sym" placeholder="TICKER" spellcheck="false" aria-label="Ticker">
+    <select id="ex" aria-label="Exchange"><option>NSE</option></select>
+    <button id="go">Run</button>
+    <span class="stamp" id="stamp"></span>
+  </div>
+  <div class="body" id="out"><div class="empty">Loading</div></div>
+  <div class="foot">Filed rows are the issuer's own announcement, book closure and payment dates, each linked to the release they were read from. The yield history is derived from the published adjusted price series and is an estimate.</div>
+</div>
+<script>
+(function(){
+var P = new URLSearchParams(location.search), PP = null;
+try{ PP = new URLSearchParams(parent.location.search); }catch(e){}
+var out = document.getElementById('out'),
+    symI = document.getElementById('sym'),
+    exS = document.getElementById('ex');
+symI.value = (P.get('sym') || (PP && PP.get('sym')) || 'SCOM').toUpperCase();
+
+var DOC = null;
+
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+function n2(v){ return v == null ? null : Number(v).toFixed(2); }
+function pc(v){ return v == null ? null : Number(v).toFixed(2) + '%'; }
+function sgn(v){ return v == null ? null : (v > 0 ? '+' : '') + Number(v).toFixed(2) + '%'; }
+function dash(v, cls){ return v == null || v === ''
+  ? '<span class="off">-</span>'
+  : '<span class="' + (cls || '') + '">' + esc(v) + '</span>'; }
+function host(u){ try{ return new URL(u).hostname.replace(/^www\./, ''); }catch(e){ return 'release'; } }
+
+/* The readings. The filed yield leads because it is the issuer's own figure;
+   the derived one sits under it with its label, and is dropped to grey where
+   this listing's filed and derived totals disagree. */
+function readings(d){
+  var r = [];
+  r.push(['12 month yield',
+    d.yield_filed != null ? pc(d.yield_filed) : pc(d.yield_derived),
+    d.yield_filed != null ? '' : 'warn',
+    d.yield_filed != null ? 'filed' : 'derived']);
+  r.push(['Derived yield', pc(d.yield_derived), d.doubtful ? 'off' : 'plain',
+    d.doubtful ? 'disputed' : 'price series']);
+  r.push(['1 year dividend growth', sgn(d.growth_1y), 'plain',
+    d.growth_1y == null ? '' : 'derived']);
+  r.push(['3 year dividend growth', sgn(d.growth_3y), 'plain',
+    d.growth_3y == null ? '' : 'a year, compounded']);
+  r.push(['Last price', (d.currency || '') + ' ' + n2(d.last_price), 'plain', d.as_of]);
+  r.push(['Payment frequency', d.frequency || null, 'plain',
+    d.frequency ? 'from filed payments' : '']);
+  return '<div class="kv">' + r.map(function(x){
+    var v = x[1] == null || x[1] === ''
+      ? '<b class="off">not on file</b>'
+      : (x[3] ? '<small>' + esc(x[3]) + '</small>' : '') + '<b>' + esc(x[1]) + '</b>';
+    return '<div class="k">' + esc(x[0]) + '</div><div class="v ' + (x[2] || '') + '">' + v + '</div>';
+  }).join('') + '</div>';
+}
+
+/* Yield against price, each on its own scale, over the whole derived run.
+   Two lines rather than two panels: the point of the pair is that a yield can
+   rise because the dividend rose or because the price fell, and the reader
+   should be able to see which. */
+function chart(d){
+  var s = d.series || [];
+  if(s.length < 4) return '<div class="chart"><div class="empty">Not enough history to draw</div></div>';
+  var W = 760, H = 168, L = 34, R = 40, T = 14, B = 18;
+  var ys = s.map(function(p){ return p.y; }), ps = s.map(function(p){ return p.p; });
+  var ylo = 0, yhi = Math.max.apply(null, ys) * 1.1 || 1;
+  var plo = Math.min.apply(null, ps), phi = Math.max.apply(null, ps);
+  var ppad = (phi - plo) * 0.12 || phi * 0.1 || 1; plo -= ppad; phi += ppad;
+  var X = function(i){ return L + i * (W - L - R) / Math.max(1, s.length - 1); };
+  var YY = function(v){ return H - B - (v - ylo) / (yhi - ylo) * (H - T - B); };
+  var YP = function(v){ return H - B - (v - plo) / (phi - plo) * (H - T - B); };
+  var o = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" ' +
+          'role="img" aria-label="Trailing twelve month dividend yield against price">';
+  var i;
+  for(i = 0; i <= 4; i++){
+    var gv = ylo + (yhi - ylo) * i / 4, gy = YY(gv);
+    o += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + gy + '" y2="' + gy +
+         '" stroke="#2c2c30" stroke-width="1"/>' +
+         '<text x="' + (L - 4) + '" y="' + (gy + 3) + '" fill="#999999" font-size="9" ' +
+         'text-anchor="end">' + gv.toFixed(1) + '</text>' +
+         '<text x="' + (W - R + 4) + '" y="' + (gy + 3) + '" fill="#999999" font-size="9">' +
+         Math.round(plo + (phi - plo) * i / 4) + '</text>';
+  }
+  var seen = {};
+  for(i = 0; i < s.length; i++){
+    var yr = s[i].m.slice(0, 4);
+    if(seen[yr] || (s.length > 90 && Number(yr) % 2)) continue;
+    seen[yr] = 1;
+    o += '<text x="' + X(i) + '" y="' + (H - 5) + '" fill="#666666" font-size="9" ' +
+         'text-anchor="middle">' + yr + '</text>';
+  }
+  var py = [], pp = [];
+  for(i = 0; i < s.length; i++){
+    py.push(X(i).toFixed(1) + ',' + YY(s[i].y).toFixed(1));
+    pp.push(X(i).toFixed(1) + ',' + YP(s[i].p).toFixed(1));
+  }
+  o += '<polyline points="' + pp.join(' ') + '" fill="none" stroke="#4a4a4a" stroke-width="1"/>';
+  o += '<polyline points="' + py.join(' ') + '" fill="none" stroke="#33e29a" stroke-width="1.4"/>';
+  var last = s[s.length - 1];
+  o += '<circle cx="' + X(s.length - 1) + '" cy="' + YY(last.y) + '" r="2.2" fill="#33e29a"/>';
+  o += '</svg>';
+  return '<div class="chart">' + o +
+    '<div class="lg"><b><i style="background:#33e29a"></i>Yield ' + pc(last.y) + '</b>' +
+    '<b><i style="background:#4a4a4a"></i>Price ' + n2(last.p) + '</b></div></div>';
+}
+
+function table(d){
+  var ev = d.events || [];
+  var h = '<div class="tw"><div class="tt"><b>Filed dividends</b>' +
+    (ev.length ? ev.length + ' on file' : 'nothing on file') +
+    '<span style="flex:1"></span>NSE issuer releases and forward calendars</div>';
+  if(!ev.length){
+    return h + '<div class="empty">No filed dividend event for this listing</div></div>';
+  }
+  h += '<table><thead><tr><th class="l">Declared</th><th class="l">Book closure</th>' +
+       '<th class="l">Payable</th><th class="l">Curr</th><th>Amount</th>' +
+       '<th class="l">Type</th><th class="l">Source</th></tr></thead><tbody>';
+  ev.forEach(function(e){
+    h += '<tr>' +
+      '<td class="l">' + dash(e.declared) + '</td>' +
+      '<td class="l">' + dash(e.book_closure) + '</td>' +
+      '<td class="l">' + dash(e.payable) + '</td>' +
+      '<td class="l">' + (e.amount != null ? esc(d.currency || '') : '<span class="off">-</span>') + '</td>' +
+      '<td>' + (e.amount != null ? n2(e.amount) : '<span class="off">-</span>') + '</td>' +
+      '<td class="l">' + dash(e.type) + '</td>' +
+      '<td class="l">' + (e.src
+        ? '<a href="' + esc(e.src) + '" target="_blank" rel="noopener">' + esc(host(e.src)) + '</a>'
+        : '<span class="off">-</span>') + '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+
+/* Year by year, filed against derived, so the reader can see for themselves
+   where the two sources part company rather than being told. */
+function years(d){
+  var a = (d.annual || []).slice(-10).reverse();
+  if(!a.length) return '';
+  var h = '<div class="tw"><div class="tt"><b>By year</b>per share' +
+    '<span style="flex:1"></span>filed against the price series</div>' +
+    '<table><thead><tr><th class="l">Year</th><th>Filed</th><th>Derived</th>' +
+    '<th>Difference</th></tr></thead><tbody>';
+  a.forEach(function(r){
+    var diff = (r.filed != null && r.derived > 0)
+      ? (r.derived - r.filed) / r.filed * 100 : null;
+    h += '<tr><td class="l">' + esc(r.year) + '</td>' +
+      '<td>' + (r.filed != null ? n2(r.filed) : '<span class="off">-</span>') + '</td>' +
+      '<td>' + (r.derived > 0 ? n2(r.derived) : '<span class="off">-</span>') + '</td>' +
+      '<td class="' + (diff != null && Math.abs(diff) > 10 ? 'off' : '') + '">' +
+      (diff != null ? sgn(diff) : '<span class="off">-</span>') + '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+
+function render(sym){
+  var d = DOC && DOC.data && DOC.data[sym];
+  document.getElementById('stamp').textContent = DOC ? 'built ' + DOC.built : '';
+  if(!d){
+    document.getElementById('nm').textContent = '';
+    out.innerHTML = '<div class="empty">No dividend record for ' + esc(sym) +
+      ' on ' + esc(exS.value) + '</div>';
+    return;
+  }
+  document.getElementById('nm').textContent = exS.value + ':' + sym;
+  var h = '<div class="top">' + readings(d) + chart(d) + '</div>' + table(d) + years(d);
+  if(d.doubtful){
+    h += '<div class="flag">The filed dividends on this listing do not add up to what the ' +
+      'adjusted price series implies was paid. Either a cycle is missing from the filed ' +
+      'list or the price series carries an adjustment the derivation cannot read, so the ' +
+      'derived figures here are shown but not relied on.</div>';
+  }
+  h += '<div class="note">Filed rows run from ' +
+    esc((DOC.data[sym].events.slice(-1)[0] || {}).date || '-') +
+    '. The derived yield runs from ' + esc(d.first_bar) +
+    ' and is the dividends paid over the previous ' + DOC.window_days +
+    ' days as a fraction of the price, read at each month end off the split adjusted ' +
+    'and the split and dividend adjusted series. It is an estimate: the two series are ' +
+    'fetched separately and disagree on the odd close, which pushes it a little high.</div>';
+  out.innerHTML = h;
+}
+
+function go(){
+  var sym = symI.value.trim().toUpperCase();
+  if(!sym) return;
+  try{ history.replaceState(null, '', '?ex=' + exS.value + '&sym=' + sym); }catch(e){}
+  render(sym);
+}
+
+document.getElementById('go').onclick = go;
+symI.onkeydown = function(e){ if(e.key === 'Enter') go(); };
+exS.onchange = go;
+
+fetch('../../static_data/dividend_events.json?v=' + Date.now())
+  .then(function(r){ return r.json(); })
+  .then(function(d){ DOC = d; render(symI.value.trim().toUpperCase()); })
+  .catch(function(){ out.innerHTML = '<div class="empty">Dividend record not reachable</div>'; });
+})();
+</script>
+</body></html>
