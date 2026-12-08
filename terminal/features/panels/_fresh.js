@@ -158,3 +158,40 @@
     };
   } catch (e) {}
 })();
+
+/* ---- the browser's scrollbar is not part of this terminal ------------------
+ * A panel is its own document, so the shell cannot style what appears inside
+ * it: each panel has to hide its own scrollbar, and the ones that forgot drew
+ * a white OS scrollbar down the side of a black panel.
+ *
+ * Every panel's stylesheet now carries the rule, which is where it belongs: it
+ * applies on the first paint, with no flash. This is the backstop, so a panel
+ * added later cannot reintroduce the white bar by forgetting one line. It only
+ * writes the rule when the document does not already have it, and it appends
+ * LAST so a panel that deliberately styles its own scrollbar still wins.
+ *
+ * Nothing about scrolling changes. scrollbar-width:none hides the bar; the
+ * wheel, the trackpad, the keyboard and programmatic scrolling all still work.
+ */
+(function () {
+  try {
+    var ID = "_mx_noscrollbar";
+    if (document.getElementById(ID)) return;
+    var put = function () {
+      if (document.getElementById(ID)) return;
+      var head = document.head || document.documentElement;
+      if (!head) return;
+      var st = document.createElement("style");
+      st.id = ID;
+      st.textContent =
+        "html{color-scheme:dark;scrollbar-width:none}" +
+        "*{scrollbar-width:none}" +
+        "::-webkit-scrollbar{width:0;height:0}" +
+        "*::-webkit-scrollbar{width:0;height:0}";
+      head.appendChild(st);
+    };
+    put();
+    if (document.readyState === "loading")
+      document.addEventListener("DOMContentLoaded", put, { once: true });
+  } catch (e) {}
+})();
