@@ -3,7 +3,7 @@
 Signup/login/logout with pbkdf2-hashed passwords (stdlib only) and
 token sessions. Users stored in MongoDB 'users' collection when available,
 else a local users.json file. NEVER stores plaintext passwords."""
-import hashlib, hmac, json, os, re, secrets, time, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, os, re, secrets, time, urllib.parse, urllib.request
 
 _DB = None          # set by afri_server (Mongo db) if available
 _USE_MONGO = False
@@ -25,15 +25,109 @@ except Exception:                                     # pragma: no cover
         return None
 
 
+# FREE CONSUMER MAILBOXES vs A COMPANY DOMAIN.
+# The anti-bot rules below are written for the addresses a script types, and a
+# script types them at a free provider. A company domain is a different kind of
+# address: somebody had to own the domain and run a mail server on it before the
+# mailbox could exist, which is most of the proof the fake guard is reaching for.
+# This list is only used to tell the two apart, never to refuse anything: an
+# address at a provider that is not listed is treated as a company address.
+_FREE_MAIL_DOMAINS = {
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "yahoo.co.in",
+    "yahoo.fr", "yahoo.de", "yahoo.ca", "yahoo.com.au", "ymail.com", "rocketmail.com",
+    "outlook.com", "outlook.co.uk", "hotmail.com", "hotmail.co.uk", "hotmail.fr",
+    "live.com", "live.co.uk", "msn.com", "passport.com",
+    "icloud.com", "me.com", "mac.com",
+    "aol.com", "aim.com",
+    "proton.me", "protonmail.com", "protonmail.ch", "pm.me",
+    "zoho.com", "zohomail.com", "yandex.com", "yandex.ru", "ya.ru",
+    "gmx.com", "gmx.de", "gmx.net", "web.de", "t-online.de", "freenet.de",
+    "mail.ru", "inbox.ru", "list.ru", "bk.ru",
+    "tutanota.com", "tuta.io", "fastmail.com", "hushmail.com",
+    "rediffmail.com", "qq.com", "foxmail.com", "163.com", "126.com",
+    "sina.com", "naver.com", "daum.net", "hanmail.net",
+    "orange.fr", "wanadoo.fr", "free.fr", "laposte.net", "sfr.fr",
+    "libero.it", "virgilio.it", "alice.it", "tiscali.it",
+    "terra.com.br", "uol.com.br", "bol.com.br",
+}
+
+
+def _is_company_domain(dom):
+    """True when dom is not one of the free consumer mail providers above."""
+    dom = (dom or "").lower().strip().strip(".")
+    if not dom or "." not in dom:
+        return False
+    return dom not in _FREE_MAIL_DOMAINS
+
+
 def _mailbox_key(email):
-    """The identity Google itself uses: dots and +tags are not a new person."""
+    """The one mailbox an address reaches, so variants cannot become accounts.
+
+    Two rules, and only two, because each has to be true of the receiving server:
+      * "+tag" subaddressing (RFC 5233) is delivered to the address before the
+        plus, at every provider that implements it, and no provider treats it as
+        a separate mailbox. So the tag is dropped everywhere - including on a
+        company domain, which is what stopped alice+1@acme.com, alice+2@acme.com
+        and so on from each becoming an account.
+      * Dots are ignored by Google alone. On a company domain a.smith@ and
+        asmith@ are genuinely two different people, so dots are kept there. That
+        distinction is the whole reason this is not one rule.
+    """
     addr = (email or "").lower().strip()
     if "@" not in addr:
         return addr
     local, _, dom = addr.rpartition("@")
+    base = local.split("+", 1)[0]
     if dom in ("gmail.com", "googlemail.com"):
-        return "gmail:" + local.split("+", 1)[0].replace(".", "")
-    return dom + ":" + local
+        return "gmail:" + base.replace(".", "")
+    return dom + ":" + (base or local)
+
+
+# AN ADDRESS AT A COMPANY IS NOT A FIXTURE.
+# cleanup_fakes.classify refuses a list of test-shaped local parts on ANY domain,
+# and that list holds entries a real company mailbox genuinely uses: a single
+# initial (a@, t@) is how a small firm addresses its first employee, and abc@ or
+# xyz@ turn up as department boxes. Refusing those cost the product real
+# corporate signups. The rule is relaxed for a company domain, and ONLY for the
+# genuinely ambiguous local parts - a short alphanumeric one, or 'demo'/'sample'.
+# Everything that is a fixture whatever the domain (test, bot, fake, dummy,
+# noreply, null ...) is still refused, and every domain rule - example.com, the
+# disposable-inbox services - is untouched.
+_COMPANY_OK_LOCALS = {"demo", "sample"}
+
+
+def _signup_refusal(email, name=""):
+    """(refuse, why) for a signup. Honours the shared classifier, with the
+    company-domain relaxation described above. Never raises."""
+    try:
+        fake, why = _classify_fake(email, name or "")
+    except Exception:
+        return False, ""
+    if not fake:
+        return False, ""
+    addr = (email or "").lower().strip()
+    local, _, dom = addr.rpartition("@")
+    if not _is_company_domain(dom):
+        return True, why
+    # Only a local-part refusal is softened; a bad domain, a fixture name or a
+    # malformed address still stands.
+    if not (str(why).startswith("local part ") or why == "test-shaped local part"):
+        return True, why
+    base = local.split("+", 1)[0]
+    if base in _COMPANY_OK_LOCALS:
+        return False, ""
+    if len(base) <= 3 and base.isalnum():
+        return False, ""
+    return True, why
+
+
+_PROVIDER_LABELS = {"google": "Google", "microsoft": "Microsoft"}
+
+
+def _provider_label(provider):
+    """The provider's name as a person spells it, for a message they will read."""
+    p = str(provider or "").lower().strip()
+    return _PROVIDER_LABELS.get(p, p.title() or "your provider")
 
 
 def _mail_configured():
@@ -41,8 +135,64 @@ def _mail_configured():
 
 
 def _new_code():
-    import random
-    return "%06d" % random.randint(0, 999999)
+    """A six-digit confirmation code from the system CSPRNG.
+
+    This used to come from random.randint, which is a Mersenne Twister seeded
+    from the clock: the codes it produces are predictable from each other, so a
+    caller who sees one code can narrow the next. secrets is the right source
+    for anything that stands in for proof of identity."""
+    return "%06d" % secrets.randbelow(1000000)
+
+
+# HOW LONG A CODE LIVES, AND HOW OFTEN IT MAY BE GUESSED.
+# Six digits is a million-wide space, which a script walks in minutes if nothing
+# stops it. So a code dies after VERIFY_TTL_SECONDS, a wrong guess is counted,
+# and VERIFY_MAX_TRIES wrong guesses void the code entirely - the address then
+# needs a fresh one, which only the real mailbox receives. A resend is refused
+# inside VERIFY_RESEND_SECONDS so the send path cannot be used to mail-bomb an
+# address either.
+VERIFY_TTL_SECONDS = int(os.environ.get("VERIFY_TTL_SECONDS", "86400") or 86400)
+VERIFY_MAX_TRIES = 8
+VERIFY_RESEND_SECONDS = 60
+
+
+def _code_hash(code, salt):
+    return hashlib.sha256((salt + ":" + str(code)).encode()).hexdigest()
+
+
+def _attach_verify_code(record):
+    """Put a fresh code on an account record and return the plaintext to mail.
+
+    The code is stored as a salted hash, never in the clear. A confirmation code
+    is a credential for the length of its life: anything with read access to the
+    user table could previously verify any pending account by reading the column
+    it was waiting on."""
+    code = _new_code()
+    salt = secrets.token_hex(8)
+    now = time.time()
+    record["verified"] = False
+    record["verify_salt"] = salt
+    record["verify_hash"] = _code_hash(code, salt)
+    record["verify_sent"] = now
+    record["verify_expires"] = now + VERIFY_TTL_SECONDS
+    record["verify_tries"] = 0
+    # Never keep the plaintext alongside the hash, and clear any plaintext an
+    # older record is still carrying.
+    record["verify_code"] = None
+    return code
+
+
+def _verify_pending(u):
+    """True when this account still has to prove it owns its mailbox.
+
+    Reads both shapes: the hashed code written from now on, and the plaintext
+    `verify_code` on an account created before this change, so nobody who signed
+    up yesterday is either locked out or waved through."""
+    if not isinstance(u, dict):
+        return False
+    if u.get("verified"):
+        return False
+    return bool(u.get("verify_hash") or u.get("verify_code"))
 
 
 _SESSIONS = {}  # in-process cache only: token -> {email, exp}
@@ -264,6 +414,26 @@ def _all_users():
         return []
 
 
+def _find_user_by_mailbox(email):
+    """The account that owns the MAILBOX this address reaches, if any.
+
+    _find_user matches the stored string exactly. An OAuth provider can hand
+    back a form of the address that differs from the one typed at signup (a
+    "+tag", or dots in a Gmail address), and matching only the string would then
+    create a second account for a person who already has one. Falls back to
+    None, and never raises."""
+    key = _mailbox_key(email)
+    if not key or "@" not in (email or ""):
+        return None
+    try:
+        for u in _all_users():
+            if _mailbox_key(u.get("email")) == key:
+                return dict(u)
+    except Exception:
+        pass
+    return None
+
+
 def _update_user(email, patch):
     """Apply a partial change to one account, on either store."""
     email = (email or "").lower().strip()
@@ -378,16 +548,270 @@ def _cb_url(host, provider):
     host = (host or "").strip()
     return "https://%s/api/auth/oauth/%s/callback" % (host, provider)
 
-_OAUTH_STATE = {}   # state -> {provider, exp}
+_OAUTH_STATE = {}   # state -> {provider, exp, nonce, verifier}
 _OAUTH_CODES = {}   # one-time code -> {email, name, exp}
+
+
+def _prune_oauth_state():
+    """Drop expired handshakes. Without this the dict grows for the life of the
+    process on every abandoned sign-in."""
+    now = time.time()
+    for k in [k for k, v in list(_OAUTH_STATE.items()) if (v or {}).get("exp", 0) < now]:
+        _OAUTH_STATE.pop(k, None)
+    for k in [k for k, v in list(_OAUTH_CODES.items()) if (v or {}).get("exp", 0) < now]:
+        _OAUTH_CODES.pop(k, None)
+
+
+# ---------------------------------------------------------------------------
+# MICROSOFT (Entra ID) SIGN IN.
+#
+# Why this provider and this endpoint: the v2.0 endpoint on the /common
+# authority accepts BOTH a personal Microsoft account and a work or school
+# account, so one registration covers a reader using outlook.com and a reader
+# whose company runs its own tenant. That second case is the reason this exists.
+#
+# Authorization code flow with PKCE, never implicit. The implicit flow returns
+# the token in the URL fragment, which means it lands in browser history, in the
+# Referer of anything the page then loads, and in any proxy log on the way. PKCE
+# ties the code to the one handshake that started it, so a code intercepted on
+# the redirect is useless without the verifier, which never leaves this process.
+#
+# The ID token is checked, not read. See _jwt_claims_verified.
+# ---------------------------------------------------------------------------
+_MS_TENANT = (os.environ.get("MICROSOFT_TENANT", "") or "common").strip() or "common"
+_MS_AUTHORITY = "https://login.microsoftonline.com/%s" % urllib.parse.quote(_MS_TENANT, safe="")
+# Microsoft's own identifiers for the two multi-tenant authorities. The issuer a
+# token actually carries is the SIGNING tenant's own GUID, so these are never
+# compared against an issuer; they only say which authority was asked.
+_MS_ANY_TENANT = ("common", "organizations", "consumers")
+_MS_SCOPE = "openid profile email offline_access"
+_JWKS_CACHE = {}        # jwks_uri -> {"keys": {kid: pem}, "exp": ts}
+_OIDC_CACHE = {}        # authority -> {"doc": {...}, "exp": ts}
+
+
+def _ms_client():
+    return (os.environ.get("MICROSOFT_CLIENT_ID", "").strip(),
+            os.environ.get("MICROSOFT_CLIENT_SECRET", "").strip())
+
+
+def _b64u_decode(s):
+    s = str(s or "")
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def _b64u_encode(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _pkce_pair():
+    """(verifier, challenge) for S256, per RFC 7636. The verifier is 43 to 128
+    characters from the unreserved set; 32 random bytes base64url-encoded is 43."""
+    verifier = _b64u_encode(secrets.token_bytes(32))
+    challenge = _b64u_encode(hashlib.sha256(verifier.encode("ascii")).digest())
+    return verifier, challenge
+
+
+def _oidc_doc(authority):
+    """The provider's own discovery document, cached for an hour.
+
+    Every endpoint and the JWKS location come from here rather than from a
+    constant in this file, so a provider that moves a URL does not break the
+    flow and, more importantly, the issuer this code trusts is the issuer the
+    provider publishes."""
+    hit = _OIDC_CACHE.get(authority)
+    if hit and hit.get("exp", 0) > time.time():
+        return hit["doc"]
+    url = authority.rstrip("/") + "/v2.0/.well-known/openid-configuration"
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    doc = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+    _OIDC_CACHE[authority] = {"doc": doc, "exp": time.time() + 3600}
+    return doc
+
+
+def _oidc_authorize_url():
+    """The authorize endpoint from discovery, with the documented v2.0 URL as a
+    fallback so a discovery hiccup does not take sign-in down."""
+    try:
+        return _oidc_doc(_MS_AUTHORITY)["authorization_endpoint"]
+    except Exception:
+        return _MS_AUTHORITY + "/oauth2/v2.0/authorize"
+
+
+def _jwks_key(jwks_uri, kid, allow_refetch=True):
+    """The public key for kid, as a cryptography RSA public key.
+
+    Cached for an hour and refetched once on a miss, because the provider rolls
+    its signing keys and a kid this process has never seen is the normal result
+    of a roll, not an attack."""
+    hit = _JWKS_CACHE.get(jwks_uri)
+    if not hit or hit.get("exp", 0) <= time.time() or (kid not in hit["keys"] and allow_refetch):
+        req = urllib.request.Request(jwks_uri, headers={"Accept": "application/json"})
+        doc = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+        keys = {}
+        for k in (doc.get("keys") or []):
+            if k.get("kty") != "RSA" or not k.get("kid") or not k.get("n") or not k.get("e"):
+                continue
+            keys[k["kid"]] = k
+        hit = {"keys": keys, "exp": time.time() + 3600}
+        _JWKS_CACHE[jwks_uri] = hit
+    jwk = hit["keys"].get(kid)
+    if not jwk:
+        return None
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    n = int.from_bytes(_b64u_decode(jwk["n"]), "big")
+    e = int.from_bytes(_b64u_decode(jwk["e"]), "big")
+    return rsa.RSAPublicNumbers(e, n).public_key()
+
+
+def _jwt_claims_verified(id_token, audience, jwks_uri, issuer_template, nonce,
+                         leeway=120):
+    """Return the claims of id_token only if the token is genuinely valid.
+
+    Everything an ID token is worth depends on this function, so each check is
+    here on purpose:
+      * alg must be RS256, taken from the key we fetched - never from the token.
+        A token that asks for "none", or for an HMAC keyed on the public key, is
+        refused outright; that confusion is the classic JWT forgery.
+      * the signature must verify against the provider's published JWKS key for
+        the token's kid.
+      * iss must be the issuer the provider publishes. On a multi-tenant
+        authority the published value contains {tenantid}, which the signing
+        tenant's own tid claim fills in - so the issuer is pinned to the tenant
+        that actually signed, and a token from one tenant cannot claim another's.
+      * aud must be exactly our client id. Without this, a token minted for any
+        other application registered with the same provider would be accepted.
+      * nonce must equal the nonce this process generated for this one
+        handshake, which is what stops a token replayed from elsewhere.
+      * exp, nbf and iat are enforced with a small clock leeway.
+    Raises ValueError with the reason on any failure, so the caller cannot
+    mistake an unchecked token for a checked one.
+    """
+    from cryptography.hazmat.primitives import hashes, serialization  # noqa: F401
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.exceptions import InvalidSignature
+    parts = str(id_token or "").split(".")
+    if len(parts) != 3:
+        raise ValueError("id_token is not a JWS")
+    head = json.loads(_b64u_decode(parts[0]).decode())
+    if head.get("alg") != "RS256":
+        raise ValueError("unexpected id_token alg %r" % head.get("alg"))
+    kid = head.get("kid")
+    if not kid:
+        raise ValueError("id_token has no kid")
+    key = _jwks_key(jwks_uri, kid)
+    if key is None:
+        raise ValueError("signing key not published for kid")
+    signing_input = (parts[0] + "." + parts[1]).encode("ascii")
+    try:
+        key.verify(_b64u_decode(parts[2]), signing_input,
+                   padding.PKCS1v15(), hashes.SHA256())
+    except InvalidSignature:
+        raise ValueError("id_token signature does not verify")
+    claims = json.loads(_b64u_decode(parts[1]).decode())
+    aud = claims.get("aud")
+    aud_list = aud if isinstance(aud, list) else [aud]
+    if not audience or audience not in [str(a) for a in aud_list]:
+        raise ValueError("id_token audience is not this application")
+    want_iss = str(issuer_template or "")
+    if "{tenantid}" in want_iss:
+        tid = str(claims.get("tid") or "")
+        if not tid:
+            raise ValueError("id_token has no tid for a multi-tenant issuer")
+        want_iss = want_iss.replace("{tenantid}", tid)
+    if str(claims.get("iss") or "") != want_iss:
+        raise ValueError("id_token issuer is not the expected authority")
+    if nonce and str(claims.get("nonce") or "") != str(nonce):
+        raise ValueError("id_token nonce does not match this sign-in")
+    now = time.time()
+    exp = float(claims.get("exp") or 0)
+    if not exp or now > exp + leeway:
+        raise ValueError("id_token has expired")
+    nbf = float(claims.get("nbf") or 0)
+    if nbf and now + leeway < nbf:
+        raise ValueError("id_token is not valid yet")
+    iat = float(claims.get("iat") or 0)
+    if iat and now + leeway < iat:
+        raise ValueError("id_token was issued in the future")
+    return claims
+
+
+def _ms_exchange(code, cb, verifier):
+    """Trade the authorization code for tokens, presenting the PKCE verifier."""
+    cid, csec = _ms_client()
+    doc = _oidc_doc(_MS_AUTHORITY)
+    form = {"client_id": cid, "code": code, "redirect_uri": cb,
+            "grant_type": "authorization_code", "code_verifier": verifier,
+            "scope": _MS_SCOPE}
+    # A web app registration is a confidential client and must present the
+    # secret as well as the verifier. A registration made as a public client
+    # (single-page application) has no secret, and PKCE alone is the proof -
+    # which is why this is conditional rather than required.
+    if csec:
+        form["client_secret"] = csec
+    req = urllib.request.Request(
+        doc["token_endpoint"], data=urllib.parse.urlencode(form).encode(),
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 "Accept": "application/json"}, method="POST")
+    return json.loads(urllib.request.urlopen(req, timeout=25).read().decode()), doc
+
+
+def _ms_identity(code, cb, st):
+    """(email, name, extra) for a Microsoft sign-in, or raise ValueError.
+
+    The address comes from the verified ID token only. 'email' is the claim to
+    prefer; a work or school account often carries its mailbox in
+    preferred_username instead, which is the tenant's own UPN for that user and
+    is as authoritative as the tenant itself. Nothing is read from an
+    unauthenticated userinfo call, and nothing is read from the token until
+    _jwt_claims_verified has passed."""
+    cid, _csec = _ms_client()
+    tok, doc = _ms_exchange(code, cb, st.get("verifier") or "")
+    id_token = tok.get("id_token") or ""
+    if not id_token:
+        raise ValueError("Microsoft returned no id_token")
+    claims = _jwt_claims_verified(
+        id_token, cid, doc["jwks_uri"], doc.get("issuer") or "", st.get("nonce") or "")
+    email = str(claims.get("email") or "").strip().lower()
+    if not email:
+        upn = str(claims.get("preferred_username") or "").strip().lower()
+        if _EMAIL_RE.match(upn):
+            email = upn
+    if not email:
+        raise ValueError("this Microsoft account exposes no email address")
+    name = str(claims.get("name") or "").strip()
+    extra = {"ms_oid": str(claims.get("oid") or ""), "ms_tid": str(claims.get("tid") or "")}
+    return email, name, extra
 
 
 def oauth_start(provider, host):
     """Return the provider authorize URL (or an error string if unconfigured)."""
     provider = (provider or "").lower()
+    _prune_oauth_state()
     state = secrets.token_hex(16)
     _OAUTH_STATE[state] = {"provider": provider, "exp": time.time() + 600}
     cb = _cb_url(host, provider)
+    if provider == "microsoft":
+        cid, _sec = _ms_client()
+        if not cid:
+            return {"ok": False, "error": "Microsoft sign-in is not configured yet."}
+        nonce = secrets.token_hex(16)
+        verifier, challenge = _pkce_pair()
+        _OAUTH_STATE[state].update({"nonce": nonce, "verifier": verifier})
+        qs = urllib.parse.urlencode({
+            "client_id": cid,
+            "response_type": "code",
+            "redirect_uri": cb,
+            "response_mode": "query",
+            "scope": _MS_SCOPE,
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            # Always show the account picker. Without it a shared machine
+            # silently signs the previous person back in.
+            "prompt": "select_account",
+        })
+        return {"ok": True, "url": _oidc_authorize_url() + "?" + qs}
     if provider == "google":
         cid = os.environ.get("GOOGLE_CLIENT_ID", "")
         if not cid:
@@ -412,28 +836,79 @@ def _gg_profile(token):
 
 def oauth_callback(provider, code, state, host, user_agent="", ip=""):
     """Exchange the provider code, find/create the account, return a one-time
-    frontend code (redirect target) — never put the session token in a URL."""
+    frontend code (redirect target): never put the session token in a URL."""
     fail = "https://mutxriterminal.com/terminal/?oauth=error"
     st = _OAUTH_STATE.pop(state or "", None)
     if not st or st.get("provider") != provider or st.get("exp", 0) < time.time() or not code:
         return fail
     cb = _cb_url(host, provider)
+    extra = {}
     try:
         if provider == "google":
             tok = _gg_access_token(code, cb); email, name = _gg_profile(tok)
+        elif provider == "microsoft":
+            email, name, extra = _ms_identity(code, cb, st)
         else:
             return fail
-    except Exception:
+    except Exception as e:
+        # The reason stays in the server output; the browser only learns that the
+        # handshake failed, because the detail is about our own configuration.
+        print("[auth] %s sign-in failed: %s: %s"
+              % (provider, type(e).__name__, str(e)[:160]), flush=True)
         return fail
     email = (email or "").lower().strip()
-    if not email:
+    if not email or not _EMAIL_RE.match(email):
         return fail
-    u = _find_user(email)
+    # ONE PERSON, ONE ACCOUNT.
+    # Match on the mailbox, not the literal string, so a provider that hands back
+    # a +tagged or dotted form of an address somebody already signed up with
+    # lands on that account instead of making a second one for the same person.
+    u = _find_user(email) or _find_user_by_mailbox(email)
     is_new = not u
     if is_new:
         u = {"email": email, "name": (name or "")[:80], "pw": _hash_password(secrets.token_hex(16)),
-             "created": time.time(), "oauth": provider, "devices": []}
+             "created": time.time(), "oauth": provider, "oauth_providers": [provider],
+             # The provider asserted this address, which is the same proof the
+             # six-digit code exists to obtain, so the account starts confirmed.
+             "verified": True, "verified_at": time.time(),
+             "devices": []}
+        u.update({k: v for k, v in (extra or {}).items() if v})
         _save_user(u)
+    else:
+        email = (u.get("email") or email).lower().strip()
+        patch = {}
+        provs = [str(p).lower() for p in (u.get("oauth_providers") or
+                                          ([u["oauth"]] if u.get("oauth") else []))]
+        if provider not in provs:
+            provs.append(provider)
+            patch["oauth_providers"] = provs
+        # LINKING MUST NOT TAKE THE PASSWORD DOOR AWAY.
+        # 'oauth' names the provider last used successfully, and login() refuses a
+        # password when 'oauth' is set and pw_set is not. An account created with
+        # email and password before this change carries no pw_set, so merely
+        # linking a provider to it would have told its owner their own password
+        # was not valid. An account that was NOT created by a provider has a
+        # password its owner chose, and that is recorded here before 'oauth' is
+        # written. An account created by a provider holds only random filler and
+        # is left alone.
+        if not u.get("oauth") and not u.get("pw_set") and u.get("pw"):
+            patch["pw_set"] = True
+        if u.get("oauth") != provider:
+            patch["oauth"] = provider
+        # Signing in through the provider PROVES the mailbox, so an account that
+        # was still waiting on a code is confirmed here and the code is dropped.
+        if _verify_pending(u):
+            patch.update({"verified": True, "verified_at": time.time(),
+                          "verify_code": None, "verify_hash": None,
+                          "verify_salt": None, "verify_expires": None,
+                          "verify_tries": 0})
+        for k, v in (extra or {}).items():
+            if v and not u.get(k):
+                patch[k] = v
+        if not (u.get("name") or "").strip() and (name or "").strip():
+            patch["name"] = (name or "")[:80]
+        if patch:
+            _update_user(email, patch)
     _record_signin(email, u.get("name", ""), provider,
                    "signup" if is_new else "signin", ip, user_agent)
 
@@ -449,7 +924,8 @@ def oauth_exchange(one_time_code):
     token = _issue_token(rec["email"])
     u = _find_user(rec["email"])
     return {"ok": True, "token": token, "email": rec["email"], "name": rec.get("name", ""),
-            "username": (u or {}).get("username", ""), "owner": _is_owner(rec["email"])}
+            "username": (u or {}).get("username", ""), "owner": _is_owner(rec["email"]),
+            "provider": str((u or {}).get("oauth") or "").lower(), "verified": True}
 
 # MAILER (2026-09-29): the deployed backend had NO sending code at all. afri_server.py
 # does `import auth_api`, which resolves to THIS file, so signups on the live site sent
@@ -573,27 +1049,32 @@ def signup(email, password, name="", username="", ip="", user_agent=""):
     # REFUSE AN ADDRESS NOBODY CAN RECEIVE MAIL AT. Test/disposable domains and
     # fixture local parts are rejected outright, with the reason, instead of being
     # written to the user table and cleaned up later.
-    _fake, _why = _classify_fake(email, (name or ""))
+    _fake, _why = _signup_refusal(email, (name or ""))
     if _fake:
         return {"ok": False, "error": "Use an email address you can receive mail at (%s)" % _why}
-    # A dotted or +tagged Gmail address is the SAME mailbox, so it cannot become a
-    # second account: every existing user is compared on the mailbox key, not the
+    # A +tagged address is the SAME mailbox on every domain, and a dotted Gmail
+    # address is the same mailbox at Google, so neither can become a second
+    # account: every existing user is compared on the mailbox key, not the
     # literal string.
     _my_key = _mailbox_key(email)
     for _u in _all_users():
         if _mailbox_key(_u.get("email")) == _my_key:
+            _other = (_u.get("email") or "")
+            if _other.lower().strip() == email:
+                return {"ok": False, "error": "An account with this email already exists"}
             return {"ok": False,
-                    "error": "An account with this email already exists (dots and +tags in a Gmail "
-                             "address are the same mailbox)"}
+                    "error": "An account already exists for this mailbox (%s). A \"+tag\" never "
+                             "makes a second mailbox, and nor do dots in a Gmail address." % _other}
     _existing = _find_user(email)
     if _existing:
         # Point Google users at the door that actually opens. Deliberately NOT
         # setting a password here: that would let anyone who knows the address
         # take over an OAuth account. They sign in with Google first.
         if _existing.get("oauth") and not _existing.get("pw_set"):
+            _prov = _provider_label(_existing.get("oauth"))
             return {"ok": False, "oauth": _existing.get("oauth"),
                     "error": "This email already signs in with %s. Use \"Continue with %s\"."
-                             % (_existing.get("oauth").title(), _existing.get("oauth").title())}
+                             % (_prov, _prov)}
         return {"ok": False, "error": "An account with this email already exists"}
     record = {
         "email": email,
@@ -605,6 +1086,13 @@ def signup(email, password, name="", username="", ip="", user_agent=""):
         "username_explicit": bool((username or "").strip()),
         "username_history": [],
         "pw": _hash_password(password),
+        # This password was CHOSEN by the person signing up, so password login is
+        # allowed on this account for good. login() reads pw_set to tell a real
+        # password from the unguessable filler an OAuth-created account carries,
+        # and only set_password used to write it - so an account made here looked
+        # password-less the moment a provider was linked to it, and the person's
+        # own password stopped working. It is recorded at the point it is chosen.
+        "pw_set": True,
         "created": time.time(),
     }
     # PROOF OF OWNERSHIP. A code is generated at signup and mailed to the address;
@@ -612,24 +1100,33 @@ def signup(email, password, name="", username="", ip="", user_agent=""):
     # Gmail address never receives the code, so it can never be used. When no mail
     # credentials are configured the check cannot run, and the account is marked
     # verified so a signup still works instead of dead-ending.
+    # PROOF OF OWNERSHIP IS NOW THE DOOR, NOT A NOTE ON THE FILE.
+    # A code was already generated and mailed here, but signup handed back a
+    # session token in the same breath, so the brand-new unverified account was
+    # fully usable until the session idled out - the check only ever bit on the
+    # NEXT sign-in. Nothing is issued until the code comes back.
+    plain_code = None
     if _mail_configured():
-        record["verified"] = False
-        record["verify_code"] = _new_code()
-        record["verify_sent"] = time.time()
+        plain_code = _attach_verify_code(record)
     else:
         record["verified"] = True
     _save_user(record)
     # send the welcome email without letting a mail failure break signup
     try:
-        _send_confirmation_email(email, record["name"], code=record.get("verify_code"))
+        _send_confirmation_email(email, record["name"], code=plain_code)
     except Exception:
         pass
     _record_signin(email, record["name"], "password", "signup", ip, user_agent)
+    if plain_code is not None:
+        return {"ok": True, "email": email, "name": record["name"],
+                "username": record["username"], "owner": _is_owner(email),
+                "verified": False, "verify_required": True,
+                "message": "Enter the 6-digit code we sent to %s to finish creating "
+                           "your account." % email}
     token = _issue_token(email)
     return {"ok": True, "token": token, "email": email, "name": record["name"],
             "username": record["username"], "owner": _is_owner(email),
-            "verified": bool(record.get("verified")),
-            "verify_required": bool(record.get("verify_code"))}
+            "verified": True, "verify_required": False}
 
 def verify_signup(email, code):
     """Confirm the address by the code mailed at signup.
@@ -639,19 +1136,75 @@ def verify_signup(email, code):
     this is the call that flips it.
     """
     email = (email or "").lower().strip()
-    code = (code or "").strip().replace(" ", "")
+    code = (code or "").strip().replace(" ", "").replace("-", "")
     u = _find_user(email)
     if not u:
         return {"ok": False, "error": "No account for that address"}
     if u.get("verified"):
         return {"ok": True, "verified": True, "already": True, "email": email}
-    want = str(u.get("verify_code") or "")
-    if not want:
-        return {"ok": False, "error": "No code is outstanding for this account"}
-    if code != want:
-        return {"ok": False, "error": "That code is not right"}
-    _update_user(email, {"verified": True, "verified_at": time.time(), "verify_code": None})
+    salt = u.get("verify_salt") or ""
+    want_hash = str(u.get("verify_hash") or "")
+    legacy = str(u.get("verify_code") or "")      # an account created before hashing
+    if not want_hash and not legacy:
+        return {"ok": False, "error": "No code is outstanding for this account",
+                "resend": True}
+    # A code that has run out of life, or out of guesses, is dead. Only the real
+    # mailbox can get another one, which is the point of the whole exercise.
+    exp = u.get("verify_expires") or 0
+    if exp and time.time() > exp:
+        return {"ok": False, "error": "That code has expired. Ask for a new one.",
+                "resend": True}
+    tries = int(u.get("verify_tries") or 0)
+    if tries >= VERIFY_MAX_TRIES:
+        return {"ok": False, "error": "Too many wrong codes for this address. Ask for a "
+                                      "new one.", "resend": True}
+    ok = False
+    if len(code) == 6 and code.isdigit():
+        if want_hash and salt:
+            ok = hmac.compare_digest(_code_hash(code, salt), want_hash)
+        elif legacy:
+            ok = hmac.compare_digest(code, legacy)
+    if not ok:
+        _update_user(email, {"verify_tries": tries + 1})
+        left = VERIFY_MAX_TRIES - (tries + 1)
+        return {"ok": False, "error": "That code is not right"
+                                      + (" (%d attempts left)" % left if left > 0 else ""),
+                "resend": left <= 0}
+    _update_user(email, {"verified": True, "verified_at": time.time(),
+                         "verify_code": None, "verify_hash": None, "verify_salt": None,
+                         "verify_expires": None, "verify_tries": 0})
     return {"ok": True, "verified": True, "email": email, "token": _issue_token(email)}
+
+
+def resend_code(email):
+    """Mail a fresh confirmation code to an account that is still unverified.
+
+    Without this a code that expired, got used up by wrong guesses or simply
+    never arrived left the account permanently stuck: it could not sign in and
+    could not sign up again either, because the address was taken. The reply
+    never says whether the address has an account, so this is not a way to find
+    out who is registered."""
+    email = (email or "").lower().strip()
+    done = {"ok": True, "sent": True,
+            "message": "If that address has an account waiting to be confirmed, a new "
+                       "code is on its way."}
+    if not _EMAIL_RE.match(email):
+        return {"ok": False, "error": "A valid email is required"}
+    u = _find_user(email)
+    if not u or u.get("verified") or not _mail_configured():
+        return done
+    last = float(u.get("verify_sent") or 0)
+    if last and time.time() - last < VERIFY_RESEND_SECONDS:
+        return {"ok": False, "error": "A code was just sent. Give it a minute before "
+                                      "asking for another."}
+    patch = {}
+    code = _attach_verify_code(patch)
+    _update_user(email, patch)
+    try:
+        _send_confirmation_email(email, u.get("name", ""), code=code)
+    except Exception:
+        pass
+    return done
 
 
 def login(email, password, ip="", user_agent=""):
@@ -663,13 +1216,14 @@ def login(email, password, ip="", user_agent=""):
     # credentials, they looked right, they always failed). Say what is actually
     # wrong instead.
     if u and u.get("oauth") and not u.get("pw_set"):
+        _pl = _provider_label(u.get("oauth"))
         return {"ok": False, "oauth": u.get("oauth"),
                 "error": "This account was created with %s. Use \"Continue with %s\" to sign in."
-                         % (u.get("oauth").title(), u.get("oauth").title())}
+                         % (_pl, _pl)}
     # AN UNVERIFIED ACCOUNT CANNOT SIGN IN while mail is configured: the address has
     # not proved it exists. The message names the next step rather than saying the
     # password is wrong.
-    if u and u.get("verify_code") and not u.get("verified") and _mail_configured():
+    if u and _verify_pending(u) and _mail_configured():
         return {"ok": False, "verify_required": True, "email": u.get("email"),
                 "error": "Confirm your email first. Enter the 6-digit code we sent to %s."
                          % u.get("email")}
@@ -834,6 +1388,12 @@ def me(token):
     return {"ok": True, "email": s["email"], "name": (u or {}).get("name", ""),
             "username": (u or {}).get("username", ""), "owner": owner,
             "provider": str(prov).lower(),
+            # The client can show the account as confirmed. A live session only
+            # ever belongs to a confirmed account now, so this is never False
+            # for a session minted after this change.
+            "verified": not _verify_pending(u or {}),
+            "providers": [str(p).lower() for p in ((u or {}).get("oauth_providers") or
+                                                   ([prov] if (u or {}).get("oauth") else []))],
             "access": "lifetime" if owner else "standard",
             "idle_seconds": None if owner else IDLE_SECONDS}
 
@@ -1042,6 +1602,14 @@ def handle_auth(path, q):
         return set_name((q.get("token") or [""])[0], (q.get("name") or [""])[0])
     if action == "verify":
         return verify_signup((q.get("email") or [""])[0], (q.get("code") or [""])[0])
+    if action == "resend":
+        return resend_code((q.get("email") or [""])[0])
+    if action == "providers":
+        # Which doors the shell should draw. A button for a provider with no
+        # client id configured only ever produces an error, so it is not offered.
+        return {"ok": True, "email": True,
+                "google": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()),
+                "microsoft": bool(_ms_client()[0])}
     if action == "purge_fakes":
         return admin_purge_fakes((q.get("key") or [""])[0], (q.get("token") or [""])[0],
                                  dry=(q.get("dry") or [""])[0].lower() in ("1", "true", "yes"))
