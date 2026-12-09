@@ -39,7 +39,7 @@
   Vanilla JS, terminal tokens, no build step.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261208223542';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208223542';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261209143602';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261209143602';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MUTXRI TERMINAL - FISCAL</title>
@@ -80,6 +80,8 @@
   .sec-t{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--tx)}
   .sec-c{font-family:var(--mono);font-size:9.5px;color:var(--tx3);margin-left:auto}
 
+  .gnote{padding:7px 10px;margin:0;background:rgba(245,197,66,.07);
+    border-bottom:1px solid var(--line);color:#f5c542;font-size:11px;line-height:1.45}
   .views{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));
          border-bottom:1px solid var(--line);background:var(--bg3)}
   .views button{background:transparent;border:0;border-right:1px solid var(--line);
@@ -239,7 +241,7 @@
   <div class="fis-foot" id="fisFoot"></div>
 </div>
 
-<script src="_fresh.js?v=20261208223542"></script>
+<script src="_fresh.js?v=20261209143602"></script>
 <script>
 (function(){
 "use strict";
@@ -272,11 +274,15 @@ var PAIR = {
     'fy2025-26-original-ceiling': {against:'fy2025-26-approved',          yoy:false}
   },
   SA: {
+    'mtbps-fy2026-27-revised':      {against:'fy2026-27-budget-estimate',  yoy:false},
+    'mtbps-fy2025-26-outcome':      {against:'fy2025-26-revised-estimate', yoy:false},
     'fy2026-27-budget-estimate':    {against:'fy2025-26-revised-estimate', yoy:true},
     'fy2025-26-revised-estimate':   {against:'fy2026-27-budget-estimate',  yoy:false}
   }
 };
 var BTN = {
+  'mtbps-fy2026-27-revised':'FY26/27 MTBPS',
+  'mtbps-fy2025-26-outcome':'FY25/26 outcome',
   'fy2026-27-bps-projection':'FY26/27 projection',
   'fy2025-26-approved':'FY25/26 approved',
   'fy2025-26-original-ceiling':'FY25/26 original',
@@ -284,6 +290,8 @@ var BTN = {
   'fy2025-26-revised-estimate':'FY25/26 revised'
 };
 var SHORT = {
+  'mtbps-fy2026-27-revised':'FY26/27 MTBPS',
+  'mtbps-fy2025-26-outcome':'FY25/26 outcome',
   'fy2026-27-bps-projection':'FY26/27 BPS proj',
   'fy2025-26-approved':'FY25/26 approved',
   'fy2025-26-original-ceiling':'FY25/26 original',
@@ -301,10 +309,21 @@ function n(v){ return isNum(v) ? Number(v) : null; }
 
 /* Money, in the unit the file states (KES million, ZAR million). One decimal is
    the precision the Treasury tables print; nothing is rounded away silently. */
-function fm(v){
+function fm(v, step){
   if(!isNum(v)) return null;
-  return Number(v).toLocaleString('en-US',{minimumFractionDigits:1, maximumFractionDigits:1});
+  var x = Number(v);
+  /* step is the view's precision_zar_million: the smallest amount its source
+     actually printed. Round to it and drop the decimal, so a figure claims the
+     precision the Treasury published and not a digit more. */
+  if(step && step > 1){
+    return (Math.round(x / step) * step).toLocaleString('en-US',
+      {minimumFractionDigits:0, maximumFractionDigits:0});
+  }
+  return x.toLocaleString('en-US',{minimumFractionDigits:1, maximumFractionDigits:1});
 }
+/* a comparison is only as precise as the blunter of the two views in it */
+function stepOf(v){ return (v && v.precision_zar_million) || 1; }
+function coarser(a, b){ return Math.max(stepOf(a), stepOf(b)); }
 function fp(v){
   if(!isNum(v)) return null;
   var x = Number(v);
@@ -393,7 +412,29 @@ function renderBudget(){
     ? esc(SHORT[v.id] || v.id) + ' minus ' + esc(SHORT[against.id] || against.id)
     : 'no second view to measure against';
 
-  var h = '<div class="sec">' +
+  /* WHEN A TREASURY HAS PUBLISHED AGAIN, SAY SO HERE. These figures are the
+     latest that have been transcribed by hand, which is not always the latest
+     that exist, and a reader comparing the panel against the news needs to
+     know which. check_gov_sources.py writes the block this reads. */
+  var sc = D.budget.source_check || null;
+  var warn = '';
+  if(sc){
+    var due = (sc.documents_due_and_not_read || []);
+    var dead = (sc.links || []).filter(function(l){ return l.state === 'wrong'; });
+    if(due.length){
+      warn += '<div class="gnote">' + esc(due.map(function(x){ return x.document; }).join(', ')) +
+        (due.length === 1 ? ' has been published and nothing here is read from it yet. '
+                          : ' have been published and nothing here is read from them yet. ') +
+        'The figures below are the latest transcribed, not the latest published.</div>';
+    }
+    if(dead.length){
+      warn += '<div class="gnote">' + dead.length +
+        ' source link' + (dead.length === 1 ? '' : 's') +
+        ' no longer serves its document. The figures are unaffected; the link is.</div>';
+    }
+  }
+
+  var h = '<div class="sec">' + warn +
     '<div class="sec-h"><span class="sec-n">01</span>' +
       '<span class="sec-t">Budget by sector</span>' +
       '<span class="sec-c">' + esc(D.budget.jurisdiction || '') + ' | ' + esc(unit) + '</span>' +
@@ -406,18 +447,25 @@ function renderBudget(){
             : 'A revision inside one financial year, not a year on year movement.')
         : 'this view has no paired view in the file.') +
       ' Both amounts are printed in the row; the percentage is computed from them. ' +
-      '<b>Estimates only</b>: no outturn figure is carried in this file.' +
+      (v.figure_kind === 'outcome'
+        ? '<b>Outcome</b>: this view is money that was spent, not an estimate.'
+        : '<b>Estimate</b>: this view is a budgeted or revised figure, not outturn.') +
+      (stepOf(v) > 1
+        ? ' Its source prints rand billion to one decimal, so every figure here is exact to the nearest R' + stepOf(v) + ' million.'
+        : '') +
     '</span>' +
     /* the same rule, said in one line, for a window too narrow to spend four
        lines on it: the column header above already names both views */
     '<span class="lgN"><b>Change</b> = ' + esc(SHORT[v.id] || v.id) +
       (against ? ' minus ' + esc(SHORT[against.id] || against.id) : '') +
-      '; both amounts are in the row, the percentage is computed from them. Estimates only.</span>' +
+      '; both amounts are in the row, the percentage is computed from them. ' +
+      (v.figure_kind === 'outcome' ? 'Outcome, not an estimate.' : 'Estimate, not outturn.') + '</span>' +
     '</div>' +
     '<div class="cols"><span>Sector</span><span>Allocation</span>' +
       '<span class="hchg">' + head + '<i>' + sub + '</i></span><span>View</span></div>';
 
   var rows = (v.sectors||[]);
+  var vStep = stepOf(v), pStep = coarser(v, against);
   var sumCur = 0, sumPrev = 0, countedCur = 0, countedPrev = 0;
   /* the same sector in the paired view, matched on the name the source prints */
   var prevOf = {};
@@ -430,8 +478,8 @@ function renderBudget(){
 
     var split;
     if(isNum(s.recurrent_gross) || isNum(s.development_gross)){
-      split = '<b>recurrent</b> ' + (isNum(s.recurrent_gross) ? fm(s.recurrent_gross) : 'not printed') +
-              ' &nbsp;<b>development</b> ' + (isNum(s.development_gross) ? fm(s.development_gross) : 'not printed');
+      split = '<b>recurrent</b> ' + (isNum(s.recurrent_gross) ? fm(s.recurrent_gross, stepOf(v)) : 'not printed') +
+              ' &nbsp;<b>development</b> ' + (isNum(s.development_gross) ? fm(s.development_gross, stepOf(v)) : 'not printed');
     } else if(juris() === 'SA'){
       split = '<b>no current and capital split</b> in this table';
     } else {
@@ -442,9 +490,9 @@ function renderBudget(){
     if(a !== null && b !== null && b !== 0){
       var d = a - b, p = (d / b) * 100;
       chgCls = d > 0 ? 'up' : (d < 0 ? 'dn' : 'flat');
-      chgHtml = '<span class="amt">' + sgn(d) + fm(d) + '</span>' +
+      chgHtml = '<span class="amt">' + sgn(d) + fm(d, pStep) + '</span>' +
                 '<span class="pct">' + fp(p) + '</span>' +
-                '<span class="ins">' + fm(b) + ' to ' + fm(a) + '</span>';
+                '<span class="ins">' + fm(b, pStep) + ' to ' + fm(a, pStep) + '</span>';
     } else if(a !== null && b === null){
       chgHtml = '<span class="dash" title="the paired view carries no figure for this sector, so no change can be computed">-</span>' +
                 '<span class="ins">no paired figure</span>';
@@ -459,13 +507,13 @@ function renderBudget(){
     var vTitle = v.label + ' | ' + (srcT.table || '') + ' | ' + (srcT.column || '') +
                  ' | ' + (srcT.row || '') + ' | ' + (srcT.page || '');
     var chgTitle = (a!==null && b!==null)
-      ? fm(a) + ' minus ' + fm(b) + ' = ' + fm(a-b) + ' (' + fp(b?((a-b)/b)*100:null) + ')'
+      ? fm(a, pStep) + ' minus ' + fm(b, pStep) + ' = ' + fm(a-b, pStep) + ' (' + fp(b?((a-b)/b)*100:null) + ')'
       : 'change not computed: one of the two figures is absent';
 
     return '<div class="srow">' +
       '<div><div class="sn"><span class="code">' + esc(s.code || '') + '</span>' + esc(sectorName(s)) + '</div>' +
         '<div class="spl">' + split + '</div></div>' +
-      '<div class="alloc">' + (a!==null ? fm(a) : '-') + '<span class="u">' + esc(cur) + ' m</span></div>' +
+      '<div class="alloc">' + (a!==null ? fm(a, vStep) : '-') + '<span class="u">' + esc(cur) + ' m</span></div>' +
       '<div class="chg ' + chgCls + '" title="' + esc(chgTitle) + '"><span class="chg-l">change</span>' + chgHtml + '</div>' +
       '<div class="vcell"><span class="vt' + (viewIdx===0?' on':'') + '" title="' + esc(vTitle) + '">' +
         esc(SHORT[v.id] || v.financial_year || '') + '</span></div>' +
@@ -475,8 +523,8 @@ function renderBudget(){
   /* the figures this table adds up to, and what it does not cover */
   var foot = '';
   if(countedCur){
-    foot += countedCur + ' sector lines shown: <b>' + fm(sumCur) + '</b> ' + esc(cur) + ' million in ' + esc(v.label) + '.';
-    if(countedPrev) foot += ' The same lines in ' + esc(against.label) + ': <b>' + fm(sumPrev) + '</b> ' + esc(cur) + ' million.';
+    foot += countedCur + ' sector lines shown: <b>' + fm(sumCur, vStep) + '</b> ' + esc(cur) + ' million in ' + esc(v.label) + '.';
+    if(countedPrev) foot += ' The same lines in ' + esc(against.label) + ': <b>' + fm(sumPrev, stepOf(against)) + '</b> ' + esc(cur) + ' million.';
   }
   if(juris() === 'KE' && D.budget.reconciliation){
     var r = D.budget.reconciliation;
@@ -488,7 +536,7 @@ function renderBudget(){
   }
   if(juris() === 'SA' && D.budget.reconciliation){
     var rs = D.budget.reconciliation;
-    foot += '<br>Functions do not include debt service: <b>' + fm(rs.debt_service_costs_fy2026_27) + '</b> ' +
+    foot += '<br>Functions do not include debt service. In the February 2026 Budget Review: <b>' + fm(rs.debt_service_costs_fy2026_27) + '</b> ' +
             esc(cur) + ' million of debt-service costs and <b>' + fm(rs.contingency_reserve_fy2026_27) +
             '</b> million of contingency reserve sit beside the function rows. Allocated by function plus those two lines equals consolidated expenditure of <b>' +
             fm(rs.consolidated_expenditure_fy2026_27) + '</b> million, as the table prints it.';
