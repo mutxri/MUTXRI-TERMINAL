@@ -2,7 +2,7 @@
 
 <html lang="en">
 
-<head><script>(function(){var V='20261208223542';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208223542';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261209223826';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261209223826';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <script>/* the site is behind Cloudflare; until Always Use HTTPS is on, this closes the common case client-side. It cannot protect the first request - only an HSTS header does that. */
 if(location.protocol==='http:'&&location.hostname!=='localhost'&&location.hostname!=='127.0.0.1'){location.replace('https://'+location.host+location.pathname+location.search+location.hash);}</script>
@@ -1618,7 +1618,8 @@ h1,h2,h3,.stat .n{font-family:var(--disp);}
     </div>
 
     <div class="auth-social">
-      <button class="btn" type="button" onclick="socialAuth('google')"><span>G</span> Continue with Google</button>
+      <button class="btn" type="button" data-prov="google" onclick="socialAuth('google')"><span>G</span> Continue with Google</button>
+      <button class="btn" type="button" data-prov="microsoft" onclick="socialAuth('microsoft')"><span style="color:#00a4ef">&#9632;</span> Continue with Microsoft</button>
 <div class="auth-note">By continuing you agree to the <a href="/terms.html" style="color:var(--acc)">Terms of Service</a> and <a href="/privacy.html" style="color:var(--acc)">Privacy Policy</a>.</div>
       
     </div>
@@ -1637,6 +1638,23 @@ h1,h2,h3,.stat .n{font-family:var(--disp);}
         <input type="password" id="authPwd" placeholder="At least 8 characters" />
       </div>
       <button class="btn btn-primary" type="submit" id="authSubmit">REGISTER</button>
+    </form>
+
+    <!-- The mailed-code step. A signup no longer hands back a session: the
+         server issues one only once a 6-digit code sent to the address comes
+         back, so the mailbox is proved before the terminal opens. This replaces
+         the form rather than sitting under it, because until the code returns
+         there is no account to sign in to. -->
+    <form class="auth-form" id="authVerify" style="display:none" onsubmit="return verifyAuth(event)">
+      <div class="auth-note" id="authVerifyTo" style="margin-bottom:10px"></div>
+      <label>6-DIGIT CODE</label>
+      <input type="text" id="authCode" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code" style="text-align:center;letter-spacing:.5em;font-size:18px" />
+      <button class="btn btn-primary" type="submit">CONFIRM EMAIL</button>
+      <div class="auth-note" style="margin-top:10px">
+        <a href="#" onclick="resendAuth();return false;">Send me another code</a>
+        &nbsp;·&nbsp;
+        <a href="#" onclick="cancelVerify();return false;">Use a different address</a>
+      </div>
     </form>
 
     <div class="auth-msg" id="authMsg"></div>
@@ -1958,6 +1976,104 @@ function socialAuth(provider){
     .catch(function(){ msg.className = "auth-msg err"; msg.textContent = "Could not reach the sign-in server."; });
 }
 
+// ===== confirming an email address =====
+var pendingEmail = "";
+function showVerify(addr){
+  pendingEmail = addr || "";
+  var f = document.getElementById("authForm"); if(f) f.style.display = "none";
+  var o = document.querySelector(".auth-or"); if(o) o.style.display = "none";
+  var sc = document.querySelector(".auth-social"); if(sc) sc.style.display = "none";
+  var v = document.getElementById("authVerify"); if(v) v.style.display = "";
+  var to = document.getElementById("authVerifyTo");
+  if(to) to.textContent = "We sent a 6-digit code to " + pendingEmail + ". Enter it to finish creating your account.";
+  var c = document.getElementById("authCode");
+  if(c){ c.value = ""; setTimeout(function(){ c.focus(); }, 60); }
+}
+function cancelVerify(quiet){
+  var v = document.getElementById("authVerify");
+  if(!v || v.style.display === "none") return;   // nothing open, nothing to undo
+  pendingEmail = "";
+  v.style.display = "none";
+  var f = document.getElementById("authForm"); if(f) f.style.display = "";
+  var o = document.querySelector(".auth-or"); if(o) o.style.display = "";
+  var sc = document.querySelector(".auth-social"); if(sc) sc.style.display = "";
+  if(!quiet){
+    var m = document.getElementById("authMsg");
+    if(m){ m.className = "auth-msg"; m.textContent = ""; }
+  }
+}
+function verifyAuth(e){
+  if(e) e.preventDefault();
+  var msg = document.getElementById("authMsg");
+  var code = (document.getElementById("authCode").value || "").replace(/\D/g, "");
+  if(code.length !== 6){
+    msg.className = "auth-msg err";
+    msg.textContent = "Enter the 6-digit code from the email.";
+    return false;
+  }
+  msg.className = "auth-msg";
+  msg.textContent = "Confirming...";
+  fetch(AUTH_API + "/api/auth/verify", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({email: pendingEmail, code: code})})
+    .then(function(r){ return r.json().catch(function(){ return {ok:false, error:"Server error"}; }); })
+    .then(function(d){
+      if(d && d.ok && d.token){
+        try{ localStorage.setItem("mt_token", d.token); localStorage.setItem("mt_email", d.email || pendingEmail); }catch(err){}
+        msg.className = "auth-msg ok";
+        msg.textContent = "Address confirmed - opening the terminal...";
+        setTimeout(function(){ location.href = "terminal/"; }, 900);
+        return;
+      }
+      if(d && d.ok){
+        cancelVerify(true);
+        switchAuth("login");
+        msg.className = "auth-msg ok";
+        msg.textContent = "Address confirmed. Sign in to continue.";
+        return;
+      }
+      msg.className = "auth-msg err";
+      msg.textContent = (d && d.error) ? d.error : "That code did not work.";
+    })
+    .catch(function(){
+      msg.className = "auth-msg err";
+      msg.textContent = "Could not reach the sign-in server. Try again shortly.";
+    });
+  return false;
+}
+function resendAuth(quiet){
+  if(!pendingEmail) return;
+  var msg = document.getElementById("authMsg");
+  if(!quiet){ msg.className = "auth-msg"; msg.textContent = "Sending a new code..."; }
+  fetch(AUTH_API + "/api/auth/resend", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({email: pendingEmail})})
+    .then(function(r){ return r.json().catch(function(){ return {ok:false}; }); })
+    .then(function(d){
+      if(quiet) return;
+      msg.className = (d && d.ok) ? "auth-msg ok" : "auth-msg err";
+      msg.textContent = (d && d.ok) ? (d.message || "A new code is on its way.") : ((d && d.error) || "Could not send a new code.");
+    })
+    .catch(function(){ if(!quiet){ msg.className = "auth-msg err"; msg.textContent = "Could not reach the sign-in server."; } });
+}
+
+// Only draw a provider button the backend can actually complete: asking for a
+// provider with no client id configured only ever produces an error, so that
+// door is not offered. The default is to leave both alone, so a backend too old
+// to answer this route, or a network blip, never hides a door that works.
+(function(){
+  try{
+    fetch((window.AUTH_API || "https://mutxri-terminal.onrender.com") + "/api/auth/providers")
+      .then(function(r){ return r.json().catch(function(){ return null; }); })
+      .then(function(d){
+        if(!d || !d.ok) return;
+        ["google", "microsoft"].forEach(function(p){
+          if(d[p] === false){
+            var b = document.querySelector('.auth-social .btn[data-prov="' + p + '"]');
+            if(b) b.style.display = "none";
+          }
+        });
+      })
+      .catch(function(){});
+  }catch(e){}
+})();
+
 function switchAuth(mode){
   var isLogin = mode === "login";
   var t1 = document.getElementById("tab-signup"), t2 = document.getElementById("tab-login");
@@ -1976,34 +2092,35 @@ function switchAuth(mode){
     pwd.placeholder = isLogin ? "Your password" : "At least 8 characters";
     pwd.setAttribute("autocomplete", isLogin ? "current-password" : "new-password");
   }
-  // ACCOUNTS ARE CREATED WITH GOOGLE. The terminal refuses any session that did not
-  // come through Google, so a password registration here produced a user who signed up
-  // successfully and was then turned away at the door. New registrations therefore go
-  // through the Google button only. EXISTING password accounts keep the login form, so
-  // nobody who already has one loses access while migrating.
+  // THE EMAIL FORM IS A DOOR AGAIN, IN BOTH MODES.
+  // It used to be hidden on REGISTER, with a note sending people to Google,
+  // because the terminal refused any session that had not come through Google:
+  // a password registration here created a user who was then turned away at the
+  // door. That is no longer true. The terminal now accepts google, microsoft and
+  // email alike, and an email session is only ever issued after a code mailed to
+  // the address comes back, so it proves the mailbox just as a provider does.
+  // Hiding the form was a symptom of that old rule, and it is what a reader with
+  // a company address ran into: no way in that did not involve a Google account.
   var aForm = document.getElementById("authForm");
   var aOr = document.querySelector(".auth-or");
-  if(aForm) aForm.style.display = isLogin ? "" : "none";
-  if(aOr) aOr.style.display = isLogin ? "" : "none";
+  if(aForm) aForm.style.display = "";
+  if(aOr) aOr.style.display = "";
+  // the old "sign up above with Google" line, removed if an earlier visit left
+  // it in the DOM
   var gOnly = document.getElementById("authGoogleOnly");
-  if(!gOnly){
-    var host = document.getElementById("authMsg");
-    if(host && host.parentNode){
-      gOnly = document.createElement("div");
-      gOnly.id = "authGoogleOnly";
-      gOnly.className = "auth-note";
-      gOnly.style.marginTop = "14px";
-      gOnly.style.lineHeight = "1.55";
-      gOnly.textContent = "Sign up above with Google. Your MUTXRI account is created the first time you continue.";
-      host.parentNode.insertBefore(gOnly, host.nextSibling);
-    }
-  }
-  if(gOnly) gOnly.style.display = isLogin ? "none" : "";
+  if(gOnly && gOnly.parentNode) gOnly.parentNode.removeChild(gOnly);
+  // leaving the confirmation step open while the tabs are used would strand it
+  cancelVerify(true);
 
-  var social = document.querySelector(".auth-social button");
-  if(social){
-    social.innerHTML = '<span>G</span> ' + (isLogin ? "SIGN IN WITH GOOGLE" : "SIGN UP WITH GOOGLE");
-  }
+  // Both provider buttons get the verb, not just the first one. This used to
+  // select a single button, so once Microsoft was added beside Google it would
+  // have kept the one label while Google's changed with the tab.
+  var LABEL = {google: ['<span>G</span> ', "GOOGLE"],
+               microsoft: ['<span style="color:#00a4ef">&#9632;</span> ', "MICROSOFT"]};
+  Object.keys(LABEL).forEach(function(p){
+    var b2 = document.querySelector('.auth-social .btn[data-prov="' + p + '"]');
+    if(b2) b2.innerHTML = LABEL[p][0] + (isLogin ? "SIGN IN WITH " : "SIGN UP WITH ") + LABEL[p][1];
+  });
 
   var btn = document.getElementById("authSubmit");
   if(btn) btn.textContent = isLogin ? "LOGIN" : "REGISTER";
@@ -2055,13 +2172,33 @@ function submitAuth(e){
     return fetch(AUTH_API + "/api/auth/" + action, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)})
       .then(function(r){ return r.json().catch(function(){ throw new Error("bad json"); }); })
       .then(function(d){
-        if(d && d.ok){
+        // A SIGNUP THAT IS WAITING ON A CODE HANDS BACK NO TOKEN.
+        // Storing d.token unconditionally wrote an empty string, sent the
+        // visitor to the terminal, and the terminal then threw them straight
+        // back out because an empty token is no session. An absent token is
+        // read for what it is: go and confirm the address.
+        if(d && d.ok && !d.token && d.verify_required){
+          showVerify(d.email || email);
+          msg.className = "auth-msg ok";
+          msg.textContent = d.message || "Enter the code we just emailed you.";
+          return;
+        }
+        if(d && d.ok && d.token){
           // fall back to what was typed: a response without an email field would
           // otherwise wipe the address we prefill next time
-          try{ localStorage.setItem("mt_token", d.token || ""); localStorage.setItem("mt_email", d.email || email); }catch(err){}
+          try{ localStorage.setItem("mt_token", d.token); localStorage.setItem("mt_email", d.email || email); }catch(err){}
           msg.className = "auth-msg ok";
           msg.textContent = mode === "login" ? "Welcome back - opening the terminal..." : "Account created - opening the terminal...";
           setTimeout(function(){ location.href = "terminal/"; }, 900);
+          return;
+        }
+        // signing in was refused because the address was never confirmed: same
+        // step, and a fresh code so there is one to type
+        if(d && d.verify_required){
+          showVerify(d.email || email);
+          msg.className = "auth-msg err";
+          msg.textContent = d.error || "Confirm your email to continue.";
+          resendAuth(true);
           return;
         }
         msg.className = "auth-msg err";
