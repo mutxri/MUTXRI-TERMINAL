@@ -3,7 +3,7 @@
      Godel black+mint, Oxygen Mono. Vanilla JS, no build. Reads the published
      static_data/screener_<EX>.json snapshot; no sample rows are shipped. -->
 <html lang="en">
-<head><script>(function(){var V='20261208223542';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261208223542';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261209141903';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261209141903';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - Screener</title>
@@ -36,6 +36,10 @@
   .fld label{font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--tx3);}
   .fld select,.fld input{background:var(--bg4);border:1px solid var(--line2);border-radius:2px;color:var(--tx);font-family:var(--mono);font-size:12px;padding:5px 8px;outline:none;}
   .fld select:focus,.fld input:focus{border-color:var(--acc);}
+  /* an open <select> list is drawn by the OS, not the page, and came up white
+     on a black terminal until these two lines said otherwise */
+  .fld select option{background:#1f1f1f;color:var(--tx);}
+  .fld select option:checked{background:var(--acc);color:#00110b;}
   .fld input{width:80px;}
   .scr-actions{margin-left:auto;display:flex;gap:8px;}
   .btn{background:transparent;border:1px solid var(--line2);border-radius:2px;color:var(--tx2);font-family:var(--mono);font-size:11px;padding:6px 12px;cursor:pointer;}
@@ -72,6 +76,7 @@
     <div class="fld"><label>Price max</label><input id="fPmax" type="number" step="any"/></div>
     <div class="fld"><label>Chg% min</label><input id="fCmin" type="number" step="any"/></div>
     <div class="fld"><label>Vol min</label><input id="fVmin" type="number" step="any"/></div>
+    <div class="fld"><label>Mkt cap min (M)</label><input id="fMmin" type="number" step="any"/></div>
     <div class="fld"><label>Div yld min</label><input id="fDmin" type="number" step="any"/></div>
     <div class="scr-actions">
       <button class="btn" id="bReset">Reset</button>
@@ -85,7 +90,7 @@
   </div>
   <div class="foot"><span id="src">-</span></div>
 </div>
-<script src="_fresh.js?v=20261208223542"></script>
+<script src="_fresh.js?v=20261209141903"></script>
 <script>
 (function(){
   "use strict";
@@ -101,14 +106,15 @@
     {k:"ticker",l:"Ticker",n:false},{k:"name",l:"Company",n:false},
     {k:"exchange",l:"Exch",n:false},{k:"sector",l:"Sector",n:false},
     {k:"price",l:"Price",n:true},{k:"chgPct",l:"Chg%",n:true},
-    {k:"volume",l:"Volume",n:true},{k:"divYield",l:"Div%",n:true},
+    {k:"volume",l:"Volume",n:true},{k:"marketCap",l:"Mkt cap",n:true},
+    {k:"divYield",l:"Div%",n:true},
     {k:"live",l:"Feed",n:false}
   ];
   function $(id){return document.getElementById(id);}
   function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
   function readFilters(){
     var ex=(state.ex?[state.ex]:[]);
-    return {exchange:ex,sector:$("fSec").value||"",price_min:$("fPmin").value,price_max:$("fPmax").value,chg_min:$("fCmin").value,vol_min:$("fVmin").value,div_yield_min:$("fDmin").value};
+    return {exchange:ex,sector:$("fSec").value||"",price_min:$("fPmin").value,price_max:$("fPmax").value,chg_min:$("fCmin").value,vol_min:$("fVmin").value,mcap_min:$("fMmin").value,div_yield_min:$("fDmin").value};
   }
   function localFilter(rows,f){
     function ok(v,mn,mx){if(mn!==""&&(v==null||v<parseFloat(mn)))return false;if(mx!==""&&(v==null||v>parseFloat(mx)))return false;return true;}
@@ -118,6 +124,9 @@
       if(!ok(s.price,f.price_min,f.price_max))return false;
       if(f.chg_min!==""&&(s.chgPct==null||s.chgPct<parseFloat(f.chg_min)))return false;
       if(f.vol_min!==""&&(s.volume==null||s.volume<parseFloat(f.vol_min)))return false;
+      // the box is in millions, because a cap is written with nine or twelve
+      // digits and nobody types those
+      if(f.mcap_min!==""&&(s.marketCap==null||s.marketCap<parseFloat(f.mcap_min)*1e6))return false;
       if(f.div_yield_min!==""&&(s.divYield==null||s.divYield<parseFloat(f.div_yield_min)))return false;
       return true;
     });
@@ -128,6 +137,13 @@
     has.sort(function(a,b){if(a[k]<b[k])return desc?1:-1;if(a[k]>b[k])return desc?-1:1;return 0;});
     none.sort(function(a,b){return (a.ticker||"")<(b.ticker||"")?-1:1;});
     return has.concat(none);
+  }
+  function cap(v){
+    if(v==null)return '<span class="muted">-</span>';
+    var a=Math.abs(v),u=[[1e12,"T"],[1e9,"B"],[1e6,"M"],[1e3,"K"]];
+    for(var i=0;i<u.length;i++)if(a>=u[i][0])
+      return (v/u[i][0]).toFixed(a/u[i][0]>=100?0:(a/u[i][0]>=10?1:2))+u[i][1];
+    return Number(v).toFixed(0);
   }
   function fmt(v,dp){return v==null?'<span class="muted">-</span>':Number(v).toLocaleString(undefined,{minimumFractionDigits:dp,maximumFractionDigits:dp});}
   function head(){
@@ -161,36 +177,54 @@
         '<td class="num">'+fmt(r.price,2)+"</td>"+
         '<td class="num '+cc+'">'+ct+"</td>"+
         '<td class="num">'+(r.volume==null?'<span class="muted">-</span>':fmt(r.volume,0))+"</td>"+
+        '<td class="num"'+(r.sharesSource?' title="'+esc(r.shares)+' shares, '+esc(r.sharesSource)+'"':"")+">"+cap(r.marketCap)+"</td>"+
         '<td class="num">'+(state.hasDiv===false?"":(r.divYield==null?'<span class="muted">-</span>':Number(r.divYield).toFixed(2)))+"</td>"+
         "<td>"+feed+"</td></tr>";
     }).join("");
     $("cnt").textContent=rows.length+(rows.length===1?" match":" matches");
     // Say the empty dividend column ONCE in the footer, not once per row.
     if(!state.dataErr){
-      $("src").textContent = (state.hasDiv===false)
-        ? ("Dividend yield: not on file for "+state.ex+" (no dividend feed is wired to this screener).")
-        : (window.STATIC_MODE?"":"source: /api/screener");
+      var bits=[];
+      if(state.asOf)bits.push("prices "+state.asOf);
+      if(state.hasDiv===false)
+        bits.push("no dividend record is published for "+state.ex+", so Div% is empty");
+      else if(state.yieldSrc)bits.push("Div% is "+state.yieldSrc);
+      if(state.capCount!=null)
+        bits.push("market cap on "+state.capCount+" of "+state.rows.length
+                  +", a sourced share count times the price");
+      $("src").textContent=bits.join("  ·  ");
     }
   }
   function sectors(rows){
     var set={};rows.forEach(function(s){if(s.sector)set[s.sector]=true;});
-    var sel=$("fSec"),cur=sel.value;
-    sel.innerHTML='<option value="">All</option>'+Object.keys(set).sort().map(function(s){return "<option>"+esc(s)+"</option>";}).join("");
-    if(cur)sel.value=cur;
+    var names=Object.keys(set).sort(),sig=names.join("");
+    var sel=$("fSec");
+    if(sel.getAttribute("data-list")===sig)return;   // same board, same list
+    var cur=sel.value;
+    sel.innerHTML='<option value="">All sectors</option>'
+      +names.map(function(s){return '<option value="'+esc(s)+'">'+esc(s)+"</option>";}).join("");
+    sel.setAttribute("data-list",sig);
+    // a sector saved from last time can only be selected once its option
+    // exists, which is here and not in restore()
+    var want=state.wantSector||cur;
+    if(want&&names.indexOf(want)>=0){sel.value=want;}
+    state.wantSector=null;
   }
   function save(f){try{localStorage.setItem(LS,JSON.stringify(f));}catch(e){}}
   function restore(){try{var f=JSON.parse(localStorage.getItem(LS)||"null");if(!f)return;
     
-    if(f.sector)$("fSec").value=f.sector;$("fPmin").value=f.price_min||"";$("fPmax").value=f.price_max||"";
-    $("fCmin").value=f.chg_min||"";$("fVmin").value=f.vol_min||"";$("fDmin").value=f.div_yield_min||"";}catch(e){}}
+    if(f.sector)state.wantSector=f.sector;$("fPmin").value=f.price_min||"";$("fPmax").value=f.price_max||"";
+    $("fCmin").value=f.chg_min||"";$("fVmin").value=f.vol_min||"";$("fMmin").value=f.mcap_min||"";
+    $("fDmin").value=f.div_yield_min||"";}catch(e){}}
   function q(f){var p=[];if(f.exchange.length)p.push("exchange="+encodeURIComponent(f.exchange.join(",")));
     if(f.sector)p.push("sector="+encodeURIComponent(f.sector));
-    ["price_min","price_max","chg_min","vol_min","div_yield_min"].forEach(function(k){if(f[k]!==""&&f[k]!=null)p.push(k+"="+encodeURIComponent(f[k]));});
+    ["price_min","price_max","chg_min","vol_min","mcap_min","div_yield_min"].forEach(function(k){if(f[k]!==""&&f[k]!=null)p.push(k+"="+encodeURIComponent(f[k]));});
     p.push("sort="+state.sort,"dir="+state.dir);return p.join("&");}
   function run(){
     var f=readFilters();save(f);
     fetch((window.STATIC_MODE ? "../../static_data/screener_"+state.ex+".json" : ENDPOINT+"?"+q(f))).then(function(r){if(!r.ok)throw 0;return r.json();})
-      .then(function(d){state.dataErr=false;state.rows=d.stocks||[];state.hasDiv=state.rows.some(function(r){return r.divYield!=null;});$("src").textContent=window.STATIC_MODE?"":"source: /api/screener";sectors(state.rows);head();body();})
+      .then(function(d){state.dataErr=false;state.rows=d.stocks||[];state.hasDiv=state.rows.some(function(r){return r.divYield!=null;});
+        state.asOf=d.asOf||null;state.yieldSrc=d.yieldSource||null;state.capCount=d.withCap;$("src").textContent=window.STATIC_MODE?"":"source: /api/screener";sectors(state.rows);head();body();})
       .catch(function(){state.dataErr=true;state.rows=[];$("src").textContent="no screener snapshot for "+state.ex;body();});
   }
   function csv(){
@@ -201,7 +235,7 @@
     a.href=URL.createObjectURL(b);a.download="mx_screener.csv";a.click();URL.revokeObjectURL(a.href);
   }
   function reset(){Array.prototype.forEach.call(document.querySelectorAll(".scr-filters input"),function(i){i.value="";});
-    $("fSec").value="";
+    $("fSec").value="";state.wantSector=null;
     try{localStorage.removeItem(LS);}catch(e){}run();}
   window.showScreener=function(){var el=$("screener");if(el)el.scrollIntoView({behavior:"smooth"});};
   function init(){
@@ -211,7 +245,7 @@
     
     $("bRun").onclick=run;$("bCsv").onclick=csv;$("bReset").onclick=reset;
     $("fSec").onchange=run;
-    ["fPmin","fPmax","fCmin","fVmin","fDmin"].forEach(function(id){
+    ["fPmin","fPmax","fCmin","fVmin","fMmin","fDmin"].forEach(function(id){
       var el=$(id); if(el){el.oninput=function(){clearTimeout(window.__scrT);window.__scrT=setTimeout(run,250);};}
     });
     run();}
