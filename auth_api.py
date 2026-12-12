@@ -77,6 +77,18 @@ def _mailbox_key(email):
     if "@" not in addr:
         return addr
     local, _, dom = addr.rpartition("@")
+    # A TRAILING DOT IS THE SAME HOST. "gmail.com." is the fully qualified form
+    # of "gmail.com": DNS and every mail server resolve the two to one place and
+    # deliver to one inbox. It is a different STRING though, so it used to make
+    # a different key, and the one-mailbox-one-account rule this function exists
+    # to enforce could be walked straight past by typing one extra dot. The
+    # Gmail branch below was skipped along with it, so alice.b@gmail.com. kept
+    # its dots and every dotted spelling became an account of its own. _EMAIL_RE
+    # accepts the form (its last group allows dots), so it arrived here from the
+    # signup form, and the verification mail reached the real inbox, so the
+    # account could be confirmed. _is_company_domain already normalised this
+    # way; the two disagreeing was the whole defect.
+    dom = dom.strip().strip(".")
     base = local.split("+", 1)[0]
     if dom in ("gmail.com", "googlemail.com"):
         return "gmail:" + base.replace(".", "")
