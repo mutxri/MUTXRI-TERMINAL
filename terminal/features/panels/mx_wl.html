@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>WL</title>
+<!-- WATCHLIST - the names you are following, their prices, their moves, and a
+     way to act on one.
+
+     IT SHARES THE QUOTE MONITOR'S LISTS. A watchlist the reader builds twice is
+     not a watchlist, so this panel reads and writes the SAME localStorage key
+     QM uses (mx_qm_lists_<EX>). A name added in either shows in both, and a tab
+     renamed in one is renamed in the other.
+
+     THE PRICES COME FROM THE SAME PLACE AS EVERY OTHER QUOTE PANEL. It
+     subscribes to MXQuotes in _fresh.js rather than reading a board of its own,
+     so a price here cannot disagree with FOCUS, QM or the heatmap beside it,
+     and it says how old the figure is instead of implying it is a tick.
+
+     BUY AND SELL OPEN THE TICKET, THEY DO NOT PLACE ONE. The buttons hand the
+     security and the side to the TRADE panel and bring it up; the reader fills
+     in size and submits there. Nothing on this panel can send an order. -->
+<style>
+html{color-scheme:dark;scrollbar-width:none;}
+::-webkit-scrollbar{width:0;height:0;}
+:root{--bg:#000;--pnl:#0a0a0a;--line:#1c1c1c;--tx:#d8d8d8;--tx3:#7a7a7a;--acc:#33e29a;--up:#33e29a;--down:#ff4d5e}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:12px/1.35 'Oxygen Mono',ui-monospace,SFMono-Regular,Menlo,monospace;height:100%}
+#wrap{display:flex;flex-direction:column;height:100%}
+.bar{display:flex;align-items:center;gap:6px;height:30px;padding:0 8px;border-bottom:1px solid var(--line);background:#0d0d0d;flex:none}
+.bar .t{letter-spacing:.07em;text-transform:uppercase;color:var(--tx);font-size:11px}
+.bar .sp{flex:1}
+button,select,input{font:inherit;color:var(--tx);background:#141414;border:1px solid var(--line);border-radius:2px;padding:2px 6px;font-size:11px}
+button:hover{background:#1d1d1d;cursor:pointer}
+input{min-width:120px}
+.tabs{display:flex;gap:4px;align-items:center;height:28px;padding:0 8px;border-bottom:1px solid var(--line);background:#080808;flex:none;overflow-x:auto}
+.tab{padding:2px 9px;border:1px solid var(--line);border-radius:2px;cursor:pointer;font-size:11px;white-space:nowrap}
+.tab.on{background:#161616;border-color:#333;color:var(--acc)}
+.tablewrap{flex:1;overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:11.5px}
+thead th{position:sticky;top:0;background:#0d0d0d;border-bottom:1px solid #262626;text-align:right;padding:4px 8px;color:var(--tx3);font-weight:400;white-space:nowrap;z-index:2}
+thead th.l{text-align:left}
+tbody td{border-bottom:1px solid #131313;padding:3px 8px;text-align:right;white-space:nowrap}
+tbody td.l{text-align:left}
+tbody tr:hover{background:#111}
+.sym{color:var(--tx);cursor:pointer}
+.sym:hover{color:var(--acc);text-decoration:underline}
+.up{color:var(--up)}.down{color:var(--down)}.dim{color:var(--tx3)}
+/* a price that has just moved is marked for a moment, so a change in a list
+   the reader is not staring at is still noticed */
+@keyframes wlflash{from{background:#15301f}to{background:transparent}}
+@keyframes wlflashd{from{background:#301518}to{background:transparent}}
+td.fup{animation:wlflash .9s ease-out}
+td.fdn{animation:wlflashd .9s ease-out}
+.act{display:inline-flex;gap:4px}
+/* B and S, not BUY and SELL: a single letter keeps the action column narrow
+   enough that the prices stay the widest thing on the row. A fixed width and a
+   centred glyph stop the pair shifting from row to row, and the full word is on
+   the hover title so the letter is never the only thing saying what it does. */
+.act button{width:20px;padding:1px 0;font-size:11px;line-height:1.55;
+  border-radius:2px;text-align:center;font-weight:700;letter-spacing:0}
+.b-buy{color:var(--up);border-color:#1d4634}
+.b-buy:hover{background:var(--up);color:#00160e;border-color:var(--up)}
+.b-sell{color:var(--down);border-color:#4a1f25}
+.b-sell:hover{background:var(--down);color:#1a0000;border-color:var(--down)}
+.rm{color:#444;cursor:pointer;padding-left:6px}
+.rm:hover{color:var(--down)}
+.foot{height:24px;display:flex;align-items:center;gap:10px;padding:0 8px;border-top:1px solid var(--line);color:var(--tx3);font-size:10.5px;flex:none}
+.src:before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:#555b63;margin-right:5px;vertical-align:middle}
+.src.live{color:var(--acc)}
+.src.live:before{background:var(--acc);animation:wlpulse 1.8s ease-in-out infinite}
+@keyframes wlpulse{0%,100%{opacity:1}50%{opacity:.25}}
+.empty{padding:18px 10px;color:var(--tx3);font-size:11.5px;line-height:1.7}
+#addbox{position:absolute;z-index:9;background:#111;border:1px solid #2a2a2a;min-width:260px;max-height:230px;overflow:auto;display:none}
+#addbox div{padding:3px 8px;cursor:pointer;font-size:11px;display:flex;justify-content:space-between;gap:12px}
+#addbox div:hover{background:#1e1e1e}
+</style>
+<script src="_fresh.js?v=20261214002421"></script>
+</head>
+<body><div id="wrap">
+  <div class="bar">
+    <span class="t">Watchlist</span>
+    <span id="exlbl" class="dim"></span>
+    <span class="sp"></span>
+    <input id="addin" placeholder="add ticker…" autocomplete="off" spellcheck="false">
+  </div>
+  <div class="tabs" id="tabs"></div>
+  <div class="tablewrap">
+    <table id="tbl">
+      <thead><tr>
+        <th class="l">Ticker</th><th class="l">Name</th>
+        <th>Last</th><th>Chg</th><th>Chg %</th><th class="l">Trade</th>
+      </tr></thead>
+      <tbody id="body"></tbody>
+    </table>
+    <div class="empty" id="empty" style="display:none"></div>
+  </div>
+  <div class="foot"><span id="cnt"></span><span class="sp" style="flex:1"></span><span id="src" class="src"></span></div>
+  <div id="addbox"></div>
+</div>
+<script>
+(function(){
+  var Q  = new URLSearchParams(location.search);
+  var EX = (Q.get('ex') || 'NSE').toUpperCase();
+  var ST = { lists:null, active:null, rows:[], bySym:{}, prev:{} };
+  function $(id){ return document.getElementById(id); }
+  function num(v){ if(v==null||v==='') return null; var n=Number(String(v).replace(/,/g,'')); return isFinite(n)?n:null; }
+  function fmt(v,d){ return v==null ? '-' : Number(v).toLocaleString(undefined,{minimumFractionDigits:(d==null?2:d),maximumFractionDigits:(d==null?2:d)}); }
+
+  // THE SAME STORE THE QUOTE MONITOR USES, deliberately. See the note at the top.
+  function listsKey(){ return 'mx_qm_lists_' + EX; }
+  function saveLists(){ try{ localStorage.setItem(listsKey(), JSON.stringify(ST.lists)); }catch(e){} }
+  function loadLists(){
+    try{ ST.lists = JSON.parse(localStorage.getItem(listsKey()) || 'null'); }catch(e){ ST.lists = null; }
+    if(!ST.lists || typeof ST.lists !== 'object' || !Object.keys(ST.lists).length){
+      // seeded from the board by market cap, the same way QM seeds its Main list,
+      // so a reader who has never built one still opens on something real
+      var top = ST.rows.slice()
+        .sort(function(a,b){ return (num(b.marketCap)||0) - (num(a.marketCap)||0); })
+        .slice(0,12).map(function(r){ return r.sym; });
+      ST.lists = { Main: top };
+      saveLists();
+    }
+    if(!ST.active || !ST.lists[ST.active]) ST.active = Object.keys(ST.lists)[0];
+  }
+
+  function renderTabs(){
+    var t = $('tabs'); t.innerHTML = '';
+    Object.keys(ST.lists).forEach(function(name){
+      var d = document.createElement('div');
+      d.className = 'tab' + (name === ST.active ? ' on' : '');
+      d.textContent = name;
+      d.onclick = function(){ ST.active = name; renderTabs(); render(); };
+      t.appendChild(d);
+    });
+  }
+
+  // ---- handing a ticket to the TRADE panel ---------------------------------
+  // The side travels in the terminal's own store rather than in the url,
+  // because the panel the reader wants may ALREADY be open: re-opening it with
+  // a different query string would reload a ticket they might be part way
+  // through. TRADE reads this on load and listens for it while it is up.
+  // Nothing here places an order; the reader submits in TRADE.
+  function openTicket(sym, side){
+    try{
+      localStorage.setItem('mx_trade_intent', JSON.stringify(
+        { sym:String(sym||'').toUpperCase(), side:side, ex:EX, ts:Date.now() }));
+    }catch(e){}
+    try{
+      var p = window.parent;
+      if(p && p !== window){
+        if(typeof p.openStock === 'function') p.openStock(String(sym||'').toUpperCase());
+        if(p.MTPanelWins && typeof p.MTPanelWins.open === 'function') p.MTPanelWins.open('trade');
+      }
+    }catch(e){}
+  }
+  function pick(sym){
+    try{
+      var p = window.parent;
+      if(p && p !== window && typeof p.openStock === 'function') p.openStock(String(sym||'').toUpperCase());
+    }catch(e){}
+  }
+
+  function render(){
+    var syms = (ST.lists && ST.lists[ST.active]) || [];
+    var tb = $('body'), em = $('empty');
+    tb.innerHTML = '';
+    if(!syms.length){
+      em.style.display = '';
+      em.textContent = 'This list is empty. Type a ticker above to add one.';
+      $('cnt').textContent = '0 securities';
+      return;
+    }
+    em.style.display = 'none';
+    syms.forEach(function(sym){
+      var r = ST.bySym[sym] || { sym:sym };
+      var tr = document.createElement('tr');
+      var px = r.price, pct = r.chgPct, chg = r.chg;
+      var cls = pct == null ? 'dim' : (pct > 0 ? 'up' : (pct < 0 ? 'down' : 'dim'));
+      tr.innerHTML =
+        '<td class="l"><span class="sym">' + sym + '</span></td>' +
+        '<td class="l dim">' + (r.name ? String(r.name).slice(0,28) : '') + '</td>' +
+        '<td class="px">' + (px == null ? '<span class="dim">-</span>' : fmt(px)) + '</td>' +
+        '<td class="' + cls + '">' + (chg == null ? '-' : (chg > 0 ? '+' : '') + fmt(chg)) + '</td>' +
+        '<td class="' + cls + '">' + (pct == null ? '-' : (pct > 0 ? '+' : '') + fmt(pct) + '%') + '</td>' +
+        '<td class="l"><span class="act">' +
+          '<button class="b-buy"  type="button" title="Buy ' + sym + '">B</button>' +
+          '<button class="b-sell" type="button" title="Sell ' + sym + '">S</button>' +
+        '</span><span class="rm" title="remove">&times;</span></td>';
+      tr.querySelector('.sym').onclick   = function(){ pick(sym); };
+      tr.querySelector('.b-buy').onclick = function(){ openTicket(sym,'BUY'); };
+      tr.querySelector('.b-sell').onclick= function(){ openTicket(sym,'SELL'); };
+      tr.querySelector('.rm').onclick    = function(){
+        ST.lists[ST.active] = syms.filter(function(x){ return x !== sym; });
+        saveLists(); render();
+      };
+      // mark a price that has moved since the last tick
+      var p0 = ST.prev[sym];
+      if(p0 != null && px != null && px !== p0){
+        var cell = tr.querySelector('.px');
+        cell.classList.add(px > p0 ? 'fup' : 'fdn');
+      }
+      if(px != null) ST.prev[sym] = px;
+      tb.appendChild(tr);
+    });
+    $('cnt').textContent = syms.length + (syms.length === 1 ? ' security' : ' securities');
+  }
+
+  function paintSource(d){
+    var el = $('src');
+    if(!window.MXQuotes){ el.textContent = ''; return; }
+    if(MXQuotes.isLive(d)){ el.textContent = 'LIVE'; el.className = 'src live'; return; }
+    var t = MXQuotes.stampOf(d);
+    el.className = 'src';
+    el.textContent = t ? ('as of ' + t) : 'published board';
+  }
+
+  var booted = false;
+  function onQuotes(d, err){
+    if(err || !d) return;
+    ST.rows = (d.stocks || []).map(function(s){
+      var price = s.price != null ? s.price : s.ltp;
+      var prev  = s.prevClose != null ? s.prevClose : null;
+      // THE CHANGE IS DERIVED FROM THE TWO PRICES, not read from a field.
+      // chg and chgPct both carried the percent on every NSE row, so a Chg
+      // column beside a Chg % column printed one number twice. The feed is
+      // fixed, and this stays derived anyway: price minus previous close is
+      // unambiguous and cannot be mislabelled, and the stored field is only
+      // the fallback for a row that gives no previous close.
+      return { sym:(s.sym || s.ticker), name:s.name, price:price,
+               chg:((price != null && prev != null) ? (price - prev) : (s.chg != null ? s.chg : null)),
+               chgPct:(s.chgPct != null ? s.chgPct : null), marketCap:s.marketCap };
+    });
+    ST.bySym = {};
+    ST.rows.forEach(function(r){ if(r.sym) ST.bySym[r.sym] = r; });
+    if(!booted){ booted = true; loadLists(); renderTabs(); }
+    paintSource(d);
+    render();
+  }
+
+  // ---- add a ticker --------------------------------------------------------
+  var addin = $('addin'), box = $('addbox');
+  function closeBox(){ box.style.display = 'none'; }
+  addin.addEventListener('input', function(){
+    var q = addin.value.trim().toUpperCase();
+    if(!q){ closeBox(); return; }
+    var hits = ST.rows.filter(function(r){
+      return String(r.sym||'').indexOf(q) === 0 ||
+             String(r.name||'').toUpperCase().indexOf(q) >= 0;
+    }).slice(0,12);
+    if(!hits.length){
+      box.innerHTML = '<div class="dim">no ' + EX + ' security matches "' + q + '"</div>';
+    }else{
+      box.innerHTML = '';
+      hits.forEach(function(r){
+        var d = document.createElement('div');
+        d.innerHTML = '<b>' + r.sym + '</b><span class="dim">' + (r.name||'').slice(0,26) + '</span>';
+        d.onclick = function(){
+          var cur = ST.lists[ST.active] || [];
+          if(cur.indexOf(r.sym) < 0) cur.push(r.sym);
+          ST.lists[ST.active] = cur; saveLists();
+          addin.value = ''; closeBox(); render();
+        };
+        box.appendChild(d);
+      });
+    }
+    var b = addin.getBoundingClientRect();
+    box.style.left = Math.max(4, b.left) + 'px';
+    box.style.top  = (b.bottom + 2) + 'px';
+    box.style.display = 'block';
+  });
+  addin.addEventListener('blur', function(){ setTimeout(closeBox, 180); });
+
+  $('exlbl').textContent = '· ' + EX;
+
+  if(window.MXQuotes){ MXQuotes.subscribe(EX, onQuotes); }
+  else { onQuotes({stocks:[]}, null); }
+})();
+</script></body></html>

@@ -51,7 +51,7 @@
   licence and a real execution venue, nothing here may look like a live order.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261214000016';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261214000016';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261214002421';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261214002421';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - TRADE (PAPER)</title>
@@ -489,7 +489,7 @@
   </section>
 </div>
 
-<script src="_fresh.js?v=20261214000016"></script>
+<script src="_fresh.js?v=20261214002421"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
@@ -697,6 +697,44 @@
   var START = {JSE: 10000000, NGX: 5000000, NSE: 1000000, EGX: 500000};
 
   var side = "BUY", cur = "", asOf = "", listed = 0, quotes = {}, checkedAt = 0, busy = false;
+
+  // ---- A TICKET HANDED OVER FROM THE WATCHLIST ----------------------------
+  // WL's BUY and SELL buttons do not place anything. They write the security
+  // and the side here and bring this panel up; the reader still fills in size
+  // and submits. The handover travels in the terminal's own store rather than
+  // in the url because this panel may ALREADY be open, and re-opening it with a
+  // new query string would reload a ticket somebody is part way through.
+  //
+  // It is consumed once and cleared, so re-opening TRADE later does not replay
+  // an old intent, and anything older than thirty seconds is ignored: a stale
+  // key from a previous session must never quietly flip a ticket to SELL.
+  function takeIntent(){
+    var raw = null;
+    try{ raw = localStorage.getItem("mx_trade_intent"); }catch(e){ return null; }
+    if(!raw) return null;
+    try{ localStorage.removeItem("mx_trade_intent"); }catch(e){}
+    var it = null;
+    try{ it = JSON.parse(raw); }catch(e){ return null; }
+    if(!it || !it.sym) return null;
+    if(!it.ts || (Date.now() - it.ts) > 30000) return null;
+    return it;
+  }
+  function applyIntent(it){
+    if(!it) return;
+    try{
+      if(it.side === "BUY" || it.side === "SELL"){
+        side = it.side;
+        var btns = document.querySelectorAll(".side button[data-side]");
+        Array.prototype.forEach.call(btns, function(b){
+          b.classList.toggle("on", b.getAttribute("data-side") === side);
+        });
+      }
+    }catch(e){}
+  }
+  // while this panel is open, another window writing an intent reaches it here
+  window.addEventListener("storage", function(ev){
+    if(ev && ev.key === "mx_trade_intent" && ev.newValue) applyIntent(takeIntent());
+  });
   var mktState = "";   // the exchange's own reported state, when it publishes one (NSE)
 
   function $(id){ return document.getElementById(id); }
@@ -2363,6 +2401,10 @@
 
   setMode((Q.get("mode") === "live" || Q.get("mode") === "broker" || Q.get("view") === "broker") ? "broker" : "paper");
   BRK.loadLinks();
+  // a ticket handed over by the WATCHLIST, if one is waiting: this sets the
+  // side the reader pressed. The security itself arrives the ordinary way,
+  // through the desk's selection, so nothing special is needed for it.
+  applyIntent(takeIntent());
   syncTicket();
   // The book view is the default. The last choice is remembered so the panel
   // reopens the way it was left, and the book file is loaded once here. Its
