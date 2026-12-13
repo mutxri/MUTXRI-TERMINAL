@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261213120610';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261213120610';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261213121241';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261213121241';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -2701,7 +2701,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261213120610"></script>
+<script src="tickerfix.js?v=20261213121241"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -6681,7 +6681,7 @@ async function loadListing(ex){
     renderWatchlist($('q').value);
     buildTape(ex);            // tape now shows the new exchange immediately
     primeQuotes(ex);          // then refresh with live quotes
-    if(ex === currentEx) renderProfileIdle(ex, __selGen0);
+    if(ex === currentEx) openDefaultSecurity(ex, __selGen0);
   }catch(e){ mxFetchFailQuiet('listing fail', e); }
 }
 
@@ -6959,7 +6959,7 @@ function switchExchange(ex){
     buildTapeFromListing(currentEx);
     renderWatchlist($('q').value);
     primeQuotes(currentEx);
-    renderProfileIdle(currentEx);
+    openDefaultSecurity(currentEx);
   }
   // open panel windows carry ?ex= too, so they follow the market switch
   if(window.MTPanelWins) window.MTPanelWins.syncExchange();
@@ -7083,45 +7083,43 @@ function rowChange(s, q){
 // a caller passes the moment it ASKED for the render, and a board render that a
 // selection has overtaken returns without drawing.
 var __mkSelGen = 0;
-// THE COMPANY PROFILE RAIL WITH NO COMPANY CHOSEN.
-// This used to paint a whole market board here: the board's name, its advance
-// decline count, and its top gainers, losers and most active. None of that is a
-// company profile, and all of it was a SECOND COPY of what CORP already draws
-// under MARKET OVERVIEW, which has Indices, Market Stats, Top Gainers, Top
-// Losers and Top Movers (owner, 2026-12-13: "THIS INFORMATION SHOULD NOT BE IN
-// THE COMPANY PROFILE IT SHOULD BE IN CORP").
+// EVERY BOARD OPENS ON A SECURITY.
+// This rail has had two wrong answers for the empty state. It used to paint a
+// whole market board, which is not a company profile and was a second copy of
+// what CORP draws. It then asked the reader to pick something, which is a rail
+// explaining itself instead of doing its job (owner, 2026-12-13: "there should
+// a default stock for each exchange, not this take them out").
 //
-// Two copies of one board drift apart, and the copy sitting in a rail named for
-// a company teaches a reader the wrong place to look. The rail now says what it
-// is waiting for and names the panel that holds the board, so the answer to
-// "where are the movers" is one place rather than two.
-function renderProfileIdle(ex, asOfGen){
-  // THE SELECTION GUARD STAYS. loadListing is async and paints this rail when
-  // it lands; a reader who chose a security while it was in flight would have
-  // their quote sheet replaced by this idle text. That is the same search flake
-  // the counter above was added for, and it does not care whether what lands on
-  // top is a board or a sentence.
+// So each board names one security to open on. These are bellwethers, written
+// down rather than computed: ranking by traded value would hand the reader a
+// different company every morning, and JSE and EGX publish no value to rank by
+// at all. Each one was checked against its own listing file.
+const DEFAULT_SEC = {
+  NSE: 'SCOM',      // Safaricom, the largest and most traded on the board
+  NGX: 'DANGCEM',   // Dangote Cement
+  JSE: 'NPN.JO',    // Naspers
+  EGX: 'COMI'       // Commercial International Bank, carried as EGS60121C018.CA
+};
+
+function openDefaultSecurity(ex, asOfGen){
+  // The same selection guard the market board carried. loadListing is async;
+  // a reader who chose a security while it was in flight must not have that
+  // choice overwritten when this lands.
   const _gen = (asOfGen === undefined) ? __mkSelGen : asOfGen;
   if(_gen !== __mkSelGen) return;
-  const el = $('rightInfo');
-  if(!el) return;
-  // not a security: whatever the last selection left behind must not sit here
-  try{ mkRailClear(); }catch(e){}
-  el.innerHTML =
-    '<div style="padding:14px 12px;font-family:var(--mono);font-size:11px;' +
-         'color:var(--tx3);line-height:1.7">' +
-      '<div style="color:var(--tx2);letter-spacing:.06em;font-size:10px;' +
-           'margin-bottom:6px">COMPANY PROFILE</div>' +
-      'Pick a security to see its profile: the quote, what it does, its price ' +
-      'history, counterparties, holders and filings.' +
-      '<div style="margin-top:10px">The board for ' + esc(ex) + ', with indices, ' +
-      'gainers, losers and movers, is in CORP.</div>' +
-      '<button type="button" class="des-fnb" data-panel="corp" data-sym="" ' +
-              'style="margin-top:9px" title="Open the CORP market overview">' +
-        '<span class="des-fnc">CORP</span>' +
-        '<span class="des-fnl">Market Overview</span>' +
-      '</button>' +
-    '</div>';
+  const rows = (listing[ex] || []).filter(function(s){ return s && (s.sym || s.ticker); });
+  if(!rows.length) return;
+  // A SELECTION THAT BELONGS TO THIS BOARD IS THE READER'S AND IS LEFT ALONE.
+  // Only a board with nothing shown for it opens its default, so arriving on
+  // ?sym=, or coming back to a board, never loses the security in front of you.
+  if(curSec && rows.some(function(s){ return (s.sym || s.ticker) === curSec; })) return;
+  const want = String(DEFAULT_SEC[ex] || '').toUpperCase();
+  let row = want ? rows.find(function(s){
+    return [s.sym, s.ticker].some(function(k){ return String(k || '').toUpperCase() === want; });
+  }) : null;
+  // a board whose bellwether is suspended or delisted still opens on something
+  if(!row) row = rows[0];
+  try{ openStock(row.sym || row.ticker); }catch(e){}
 }
 
 // ===== Tape helpers =====
@@ -9801,7 +9799,7 @@ function openStock(sym){
   // the selection BEFORE this one, one click behind, which reads as a delay and
   // as the previous security refusing to go away.
   curSec = sym;
-  // every selection bumps the counter read by renderProfileIdle(): a rail
+  // every selection bumps the counter read by openDefaultSecurity(): a rail
   // render that was already in flight when the reader chose this security must
   // not land on top of the quote sheet drawn below
   __mkSelGen++;
