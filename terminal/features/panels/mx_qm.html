@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><script>(function(){var V='20261213232339';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261213232339';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
+<html lang="en"><head><script>(function(){var V='20261214000016';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261214000016';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
 <title>QM</title>
 <style>
 /* The panel owns its chrome, so the browser's scrollbar does not appear in
@@ -57,7 +57,7 @@ th .caret{color:var(--acc)}
   <div class="foot"><span id="cnt"></span><span id="asof" class="sp" style="flex:1"></span><span id="msg"></span></div>
   <div id="addbox"></div>
 </div>
-<script src="_fresh.js?v=20261213232339"></script>
+<script src="_fresh.js?v=20261214000016"></script>
 <script>
 
 /* ---- where this panel's data comes from --------------------------------
@@ -110,18 +110,30 @@ function mxFirst(urls){
 }
 function mxSnapshot(ex){
   ex = String(ex || 'NSE').toUpperCase();
-  return mxJSON('/api/parity/snapshot?ex=' + encodeURIComponent(ex))
-    .then(function(d){ MX_SRC = 'parity api'; return d; })
-    .catch(function(){
-      return mxFirst(['../../static_data/market_' + ex + '.json',
-                      '../../static_data/heatmap_' + ex + '.json'])
-        .then(function(d){
-          d.stocks = d.stocks || [];
-          d.count = d.stocks.length;
-          d.exchange = d.exchange || ex;
-          MX_SRC = 'static snapshot';
-          return d;
-        });
+  // ONE SOURCE, NOT FIVE. This helper had been copied into four panels, each
+  // with its own fallback order and its own idea of what to call the result,
+  // which meant four different answers to "how old is this price" and a live
+  // feed that would have had to be switched on four times. It now defers to
+  // MXQuotes in _fresh.js, which every quote panel shares: same cache policy,
+  // same fallback, same honest source. The signature is unchanged, so every
+  // existing caller here works as it did.
+  if(window.MXQuotes){
+    return MXQuotes.once(ex).then(function(d){
+      MX_SRC = MXQuotes.isLive(d) ? 'live feed' : 'published board';
+      d.stocks = d.stocks || [];
+      d.count = d.stocks.length;
+      d.exchange = d.exchange || ex;
+      return d;
+    });
+  }
+  return mxFirst(['../../static_data/market_' + ex + '.json',
+                  '../../static_data/heatmap_' + ex + '.json'])
+    .then(function(d){
+      d.stocks = d.stocks || [];
+      d.count = d.stocks.length;
+      d.exchange = d.exchange || ex;
+      MX_SRC = 'published board';
+      return d;
     });
 }
 (function(){
@@ -317,14 +329,42 @@ function mxSnapshot(ex){
     var a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='qm_'+EX+'_'+ST.active+'.csv'; a.click();
   };
 
-  // ---- load
-  mxSnapshot(EX).then(function(snap){
-    ST.snap=snap;
-    ST.rows=(snap.stocks||[]).map(norm);
-    loadLists(ST.rows);
-    renderTabs(); renderHead(); render();
-  }).catch(function(e){
-    document.getElementById('msg').textContent='snapshot failed: '+e.message;
-  });
+  // ---- load, and KEEP reading
+  // The quote monitor is a page of prices, and it used to read them once, when
+  // it was opened, and then hold that page for as long as the window stayed up.
+  // A monitor that does not move is a screenshot. It now reads through
+  // MXQuotes, the one source in _fresh.js that every quote panel shares, so it
+  // follows a live feed the moment one is configured and falls back to the
+  // published board until then - and says which it is doing rather than
+  // implying the faster one.
+  //
+  // Only the FIRST payload builds the lists and the tabs. A rebuild on every
+  // tick would re-seed a watchlist the reader has edited and throw away the tab
+  // they are on, so later payloads repaint the PRICES and nothing else.
+  var booted = false;
+  function onQuotes(snap, err){
+    if(err || !snap){
+      if(!booted) document.getElementById('msg').textContent =
+        'snapshot failed: ' + ((err && err.message) || 'unreadable');
+      return;                                  // a missed tick keeps the last page up
+    }
+    ST.snap = snap;
+    ST.rows = (snap.stocks||[]).map(norm);
+    try{
+      MX_SRC = (window.MXQuotes && MXQuotes.isLive(snap)) ? 'live feed' : 'published board';
+    }catch(e){}
+    if(!booted){
+      booted = true;
+      loadLists(ST.rows);
+      renderTabs(); renderHead();
+    }
+    render();
+  }
+  if(window.MXQuotes){
+    MXQuotes.subscribe(EX, onQuotes);
+  }else{
+    mxSnapshot(EX).then(function(snap){ onQuotes(snap, null); })
+                  .catch(function(e){ onQuotes(null, e); });
+  }
 })();
 </script></body></html>

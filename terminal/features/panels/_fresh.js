@@ -195,3 +195,171 @@
       document.addEventListener("DOMContentLoaded", put, { once: true });
   } catch (e) {}
 })();
+
+/* ---------------------------------------------------------------------------
+ * MXQuotes - ONE place that knows where a price comes from.
+ *
+ * WHY THIS EXISTS. Four panels had each grown their own private copy of a
+ * mxSnapshot() helper (ALERTS, QM, MOST, SECF), FOCUS had no live read at all,
+ * and every one of them described its own source differently. That is four
+ * answers to the single most important question the terminal is asked: how old
+ * is this price. It is also why a live feed could not simply be switched on -
+ * it would have had to be switched on five times, in five slightly different
+ * shapes, and any one of them missed would have gone on quietly serving the
+ * published board while the panel beside it moved.
+ *
+ * THE CACHE PROBLEM THIS HAD TO SOLVE FIRST. The wrapper above stamps every
+ * static_data read with ?v=<build>, which is deliberate and correct: it makes
+ * the url stable so repeat reads are served from cache, and it changes on every
+ * publish so nothing stale survives one. But a POLL is the one read where that
+ * is exactly wrong. A panel left open holds the build stamp it loaded with, so
+ * every poll asks for a url the browser already has an answer for, and is
+ * served that answer for as long as the window stays open. A sixty second timer
+ * against a cached url is not a refresh, it is a timer. So the poll carries its
+ * own time stamp, which the wrapper leaves alone because the url already has a
+ * query string, and asks for it no-store.
+ *
+ * WHAT COUNTS AS LIVE. Not "the request succeeded". Every route here can be
+ * served the published board, and the board is stamped with the session it was
+ * built from, so a payload that stamps itself is a SNAPSHOT and says so, with
+ * its own as-of. Only an unstamped payload from a configured live endpoint may
+ * call itself live. Today there is no such endpoint: /api/parity/ is refused
+ * off a development host and is not implemented on the backend at all, so in
+ * production every caller here resolves to the board and every panel says
+ * SNAPSHOT. That is the honest state, and it is the point of the seam: when the
+ * NSE feed arrives it is configured ONCE, below, and every panel that
+ * subscribes goes live together.
+ */
+(function () {
+  if (window.MXQuotes) return;
+
+  // Set this to a url and every subscribing panel goes live. It is read at
+  // call time, not captured, so the shell may set it after the panels load.
+  if (!("MX_LIVE_QUOTES" in window)) window.MX_LIVE_QUOTES = null;
+
+  var BOARD = "../../static_data/market_";
+  var POLL_MS = 20000;        // how often a live source is asked
+  var BOARD_MS = 60000;       // how often the published board is re-read
+  var feeds = {};             // ex -> {subs, timer, last, inflight}
+
+  function devHost() {
+    var h = location.hostname;
+    return h === "localhost" || h === "127.0.0.1" || h === "[::1]" ||
+           /\.localhost$/.test(h) || /\.test$/.test(h);
+  }
+
+  function getJSON(u, bust) {
+    var url = u + (u.indexOf("?") < 0 ? "?" : "&") + "t=" + Date.now();
+    return fetch(bust ? url : u, bust ? { cache: "no-store" } : undefined)
+      .then(function (r) {
+        if (!r.ok) throw new Error(r.status + " " + u.split("/").pop());
+        var ct = (r.headers.get("content-type") || "").toLowerCase();
+        if (ct.indexOf("json") < 0) throw new Error("not JSON: " + u.split("/").pop());
+        return r.json();
+      });
+  }
+
+  // The board stamps itself with the session it was built from. That stamp is
+  // what makes it a snapshot rather than a feed, so it is carried through and
+  // never discarded.
+  function stampOf(d) {
+    if (!d) return null;
+    return d.asOf || d.as_of || d.asof || d.generated || d.updated || null;
+  }
+
+  function fetchOnce(ex) {
+    var live = window.MX_LIVE_QUOTES;
+    var board = BOARD + encodeURIComponent(ex) + ".json";
+    var p;
+    if (live) {
+      var u = String(live).replace(/\{ex\}/gi, encodeURIComponent(ex));
+      if (u === String(live)) u += (u.indexOf("?") < 0 ? "?" : "&") + "ex=" + encodeURIComponent(ex);
+      p = getJSON(u, true).then(function (d) {
+        d = d || {};
+        d.stocks = d.stocks || d.rows || [];
+        // a live endpoint that hands back a stamped payload is handing back the
+        // board, and is reported as the board
+        d.__source = stampOf(d) ? "board" : "live";
+        return d;
+      })["catch"](function () { return null; });
+    } else if (devHost()) {
+      p = getJSON("/api/parity/snapshot?ex=" + encodeURIComponent(ex), true)
+        .then(function (d) {
+          d = d || {}; d.stocks = d.stocks || []; d.__source = stampOf(d) ? "board" : "live"; return d;
+        })["catch"](function () { return null; });
+    } else {
+      p = Promise.resolve(null);
+    }
+    return p.then(function (d) {
+      if (d && d.stocks && d.stocks.length) return d;
+      return getJSON(board, true).then(function (b) {
+        b = b || {}; b.stocks = b.stocks || []; b.__source = "board"; return b;
+      });
+    });
+  }
+
+  function emit(ex, payload, err) {
+    var f = feeds[ex];
+    if (!f) return;
+    f.subs.slice().forEach(function (cb) {
+      try { cb(payload, err || null); } catch (e) {}
+    });
+  }
+
+  function tick(ex) {
+    var f = feeds[ex];
+    if (!f || f.inflight) return;
+    if (document.hidden) return;          // a window nobody is looking at asks for nothing
+    f.inflight = true;
+    fetchOnce(ex).then(function (d) {
+      f.inflight = false;
+      var sig = JSON.stringify([d.__source, stampOf(d), (d.stocks || []).length,
+                                (d.stocks || []).map(function (r) { return r.price; })]);
+      if (sig === f.last) return;         // nothing moved: do not wake the panels
+      f.last = sig;
+      f.payload = d;
+      emit(ex, d);
+    })["catch"](function (e) {
+      f.inflight = false;
+      emit(ex, null, e);                  // a missed poll is reported, never thrown
+    });
+  }
+
+  window.MXQuotes = {
+    // cb(payload, err). Called on every CHANGE, and once immediately if a
+    // payload is already in hand. Returns an unsubscribe function.
+    subscribe: function (ex, cb) {
+      ex = String(ex || "NSE").toUpperCase();
+      var f = feeds[ex] || (feeds[ex] = { subs: [], timer: null, last: null, payload: null, inflight: false });
+      f.subs.push(cb);
+      if (f.payload) { try { cb(f.payload, null); } catch (e) {} }
+      if (!f.timer) {
+        f.timer = setInterval(function () { tick(ex); },
+                              window.MX_LIVE_QUOTES ? POLL_MS : BOARD_MS);
+        tick(ex);
+        document.addEventListener("visibilitychange", function () {
+          if (!document.hidden) tick(ex);   // catch up the moment it is looked at
+        });
+      }
+      return function () {
+        var i = f.subs.indexOf(cb);
+        if (i >= 0) f.subs.splice(i, 1);
+        if (!f.subs.length && f.timer) { clearInterval(f.timer); f.timer = null; }
+      };
+    },
+    // the source of the payload in hand: "live", "board", or null if none yet
+    sourceOf: function (d) { return d && d.__source ? d.__source : null; },
+    stampOf: stampOf,
+    isLive: function (d) { return !!d && d.__source === "live" && !stampOf(d); },
+    refresh: function (ex) { tick(String(ex || "NSE").toUpperCase()); },
+    // a single read, for a panel that wants the board once rather than a feed.
+    // It still goes through this module, so it gets the same cache policy and
+    // the same honest source reporting as a subscriber.
+    once: function (ex) {
+      ex = String(ex || "NSE").toUpperCase();
+      var f = feeds[ex];
+      if (f && f.payload) return Promise.resolve(f.payload);
+      return fetchOnce(ex);
+    }
+  };
+})();

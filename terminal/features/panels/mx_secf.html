@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><script>(function(){var V='20261213232339';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261213232339';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
+<html lang="en"><head><script>(function(){var V='20261214000016';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261214000016';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
 <title>SECF</title>
 <style>
 /* The panel owns its chrome, so the browser's scrollbar does not appear in
@@ -41,7 +41,7 @@ tbody tr:hover,tbody tr.sel{background:#141414}
   </tr></thead><tbody id="body"></tbody></table></div>
   <div class="foot"><span id="cnt"></span><span class="sp" style="flex:1"></span><span id="hint" class="dim"></span></div>
 </div>
-<script src="_fresh.js?v=20261213232339"></script>
+<script src="_fresh.js?v=20261214000016"></script>
 <script>
 
 /* ---- where this panel's data comes from --------------------------------
@@ -94,18 +94,30 @@ function mxFirst(urls){
 }
 function mxSnapshot(ex){
   ex = String(ex || 'NSE').toUpperCase();
-  return mxJSON('/api/parity/snapshot?ex=' + encodeURIComponent(ex))
-    .then(function(d){ MX_SRC = 'parity api'; return d; })
-    .catch(function(){
-      return mxFirst(['../../static_data/market_' + ex + '.json',
-                      '../../static_data/heatmap_' + ex + '.json'])
-        .then(function(d){
-          d.stocks = d.stocks || [];
-          d.count = d.stocks.length;
-          d.exchange = d.exchange || ex;
-          MX_SRC = 'static snapshot';
-          return d;
-        });
+  // ONE SOURCE, NOT FIVE. This helper had been copied into four panels, each
+  // with its own fallback order and its own idea of what to call the result,
+  // which meant four different answers to "how old is this price" and a live
+  // feed that would have had to be switched on four times. It now defers to
+  // MXQuotes in _fresh.js, which every quote panel shares: same cache policy,
+  // same fallback, same honest source. The signature is unchanged, so every
+  // existing caller here works as it did.
+  if(window.MXQuotes){
+    return MXQuotes.once(ex).then(function(d){
+      MX_SRC = MXQuotes.isLive(d) ? 'live feed' : 'published board';
+      d.stocks = d.stocks || [];
+      d.count = d.stocks.length;
+      d.exchange = d.exchange || ex;
+      return d;
+    });
+  }
+  return mxFirst(['../../static_data/market_' + ex + '.json',
+                  '../../static_data/heatmap_' + ex + '.json'])
+    .then(function(d){
+      d.stocks = d.stocks || [];
+      d.count = d.stocks.length;
+      d.exchange = d.exchange || ex;
+      MX_SRC = 'published board';
+      return d;
     });
 }
 // WHY THIS TAKES THE EXCHANGE. The caller filters the results down to the

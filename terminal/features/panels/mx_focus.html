@@ -46,7 +46,7 @@
   labels), no provider credits, no injected LIVE/EOD badges, no build step.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261213232339';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261213232339';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261214000016';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261214000016';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - FOCUS</title>
@@ -200,6 +200,17 @@
     .fx-fill .fx-chg{font-size:min(13vh,10vw);text-align:center}
   }
   #fxFoot{flex:0 0 auto;display:none}
+
+/* the age of the price, beside the ticker. A dot that pulses green is a claim
+   that the number is moving right now, so it is drawn ONLY for a genuinely
+   unstamped live payload; a dated board gets the plain dot and prints its date. */
+.fx-src{font:600 9.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+  letter-spacing:.08em;color:#6e757e;white-space:nowrap;margin-left:8px;
+  display:inline-flex;align-items:center;gap:5px;}
+.fx-src:before{content:"";width:5px;height:5px;border-radius:50%;background:#555b63;}
+.fx-src.live{color:#33e29a;}
+.fx-src.live:before{background:#33e29a;animation:fxpulse 1.8s ease-in-out infinite;}
+@keyframes fxpulse{0%,100%{opacity:1}50%{opacity:.25}}
 </style>
 </head>
 <body>
@@ -207,6 +218,7 @@
 <div class="fx" id="fx">
   <div class="fx-bar">
     <span class="fx-t2"><b id="fxTkr">FOCUS</b> &middot; <span id="fxEx">-</span></span>
+    <span class="fx-src" id="fxSrc"></span>
     <div class="fx-sw">
       <input id="fxQ" type="text" autocomplete="off" spellcheck="false"
              placeholder="SEARCH A SECURITY" aria-label="Search a security">
@@ -224,7 +236,7 @@
   <div class="fx-foot" id="fxFoot">-</div>
 </div>
 
-<script src="_fresh.js?v=20261213232339"></script>
+<script src="_fresh.js?v=20261214000016"></script>
 <script>
 (function () {
   "use strict";
@@ -930,14 +942,82 @@
              _p.__mtSelection.row &&
              window.__mtApplySelection(_p.__mtSelection)) return;
         }catch(e){}
+        try{
+          var _r0 = matchRow(board.stocks || [], REQ);
+          if(_r0) lastSeen = String(_r0.price) + "|" + String(_r0.chgPct) + "|" + String(board.asOf || "");
+        }catch(e){}
+        paintSource(board);   // the first price carries its age too, not just later ones
         render(REQ, board, null, null, null, null);
         return loadExtras(board, REQ).then(function(x){
           render(REQ, board, x.hist, null, x.hold, x.ana);
         }).catch(function(){});
       })
       .catch(function(e){ render(REQ, null, null, e && e.message ? e.message : "unreadable"); });
+    startPolling();
     announceReady();
   }
+  // ---- THE CARD KEEPS READING THE BOARD -------------------------------
+  // FOCUS is the price card, and until now it read the board once, when it was
+  // opened or when the security changed, and then sat on that figure for as
+  // long as the window stayed open. A desk left open across a session was
+  // showing a quote from whenever it happened to be opened, with nothing on it
+  // saying so. The board behind it is republished every thirty minutes by the
+  // NSE live job, so the card was the only reason the figure was old.
+  //
+  // It re-reads the SAME file the first paint read, and repaints through the
+  // SAME render() every other path uses, so there is no second drawing of the
+  // card that could disagree with the first. Three things hold it back:
+  //
+  //   * a hidden tab asks for nothing. A panel nobody is looking at should not
+  //     be pulling a 43KB board off the CDN every minute, and it repaints the
+  //     moment it is looked at again.
+  //   * an open suggestion list is left alone, because repainting underneath
+  //     somebody who is choosing a security would take the list away mid-click.
+  //   * an unchanged price does not repaint. Most polls change nothing, and a
+  //     repaint that changes nothing still costs a flash of relayout.
+  //
+  // The extras (history, holders, valuation) are NOT re-fetched: they move on
+  // filings, not on the tape, and re-requesting four files a minute for data
+  // that changes quarterly is how a panel becomes the reason a page is slow.
+  var lastSeen = null, unsub = null;
+  function onQuotes(board, err){
+    if(err || !board || !REQ) return;
+    var sug = $("fxSug");
+    if(sug && /\bon\b/.test(sug.className || "")) return;   // leave an open list alone
+    var row = matchRow(board.stocks || [], REQ);
+    if(!row) return;
+    var sig = String(row.price) + "|" + String(row.chgPct) + "|" +
+              String((window.MXQuotes && MXQuotes.stampOf(board)) || "");
+    if(sig === lastSeen) return;          // nothing moved; leave the card alone
+    lastSeen = sig;
+    paintSource(board);
+    render(REQ, board, null, null, null, null);
+    loadExtras(board, REQ).then(function(x){
+      render(REQ, board, x.hist, null, x.hold, x.ana);
+    })['catch'](function(){});
+  }
+  // THE CARD SAYS HOW OLD ITS PRICE IS. A number with no age on it is the one
+  // thing this panel must never show: the whole claim of the terminal is that a
+  // figure can be traced, and "when" is half of that. LIVE is printed only for
+  // a payload that carries no as-of stamp from a configured live source; the
+  // published board prints its own stamp instead, so a thirty minute old price
+  // cannot pass itself off as a tick.
+  function paintSource(board){
+    try{
+      var el = $("fxSrc");
+      if(!el || !window.MXQuotes) return;
+      if(MXQuotes.isLive(board)){ el.textContent = "LIVE"; el.className = "fx-src live"; return; }
+      var t = MXQuotes.stampOf(board);
+      el.textContent = t ? ("AS OF " + String(t).toUpperCase()) : "PUBLISHED BOARD";
+      el.className = "fx-src";
+    }catch(e){}
+  }
+  function startPolling(){
+    if(!window.MXQuotes) return;          // a panel opened standalone still paints once
+    if(unsub) unsub();
+    unsub = MXQuotes.subscribe(EX, onQuotes);
+  }
+
   // tell the shell this document is ready to be handed the selection
   function announceReady(){
     try{

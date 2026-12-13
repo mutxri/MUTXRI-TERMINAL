@@ -7,7 +7,7 @@
      Never renders invented rows.
      LIVE DATA appears only when wired to the bundled Python server (see README). -->
 <html lang="en">
-<head><script>(function(){var V='20261213232339';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261213232339';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261214000016';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261214000016';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - Heatmap</title>
@@ -265,19 +265,19 @@
     <div class="sp-list" id="spList"></div>
   </div>
 </div>
-<script src="_fresh.js?v=20261213232339"></script>
+<script src="_fresh.js?v=20261214000016"></script>
 <script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
 <!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
-<script src="../../static_data/mx_chart_tools.js?v=20261213232339"></script>
+<script src="../../static_data/mx_chart_tools.js?v=20261214000016"></script>
 <script>
 // The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
 // checkout has not copied it there yet, so fall back to the tracked source that
 // sits beside this panel. Without either copy the panel still runs: it hides the
 // promise of tools it cannot deliver and says so on the indicator line.
-if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261213232339"><\/script>'); }
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261214000016"><\/script>'); }
 </script>
-<script src="../../static_data/nse_heatmap_charts.js?v=20261213232339"></script>
-<script src="../../static_data/nse_ir_adapter.js?v=20261213232339"></script>
+<script src="../../static_data/nse_heatmap_charts.js?v=20261214000016"></script>
+<script src="../../static_data/nse_ir_adapter.js?v=20261214000016"></script>
 <script>
 (function(){
   "use strict";
@@ -470,9 +470,18 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
   // status is honest about WHERE the rows came from: a live exchange feed, a
   // dated snapshot on disk, or nothing at all. There is no SAMPLE state any
   // more - a heatmap of invented prices must never be shown.
+  // A MAP HAS TO SAY WHAT SIZES ITS TILES. The same picture means two
+  // different things depending on whether a big tile is a big company or a
+  // busy one, and a reader cannot tell them apart by looking. The basis is
+  // printed next to the as-of stamp, and it is read from the rows rather than
+  // assumed, so a fallback to traded value says so instead of passing itself
+  // off as market cap.
+  function basisText(){
+    return " \u00b7 sized by " + SIZE_BASIS;
+  }
   function setStatus(mode,note){
-    if(mode==="live"){ $("dot").className="dot live"; $("statusTxt").textContent="LIVE"; return; }
-    if(mode==="snapshot"){ $("dot").className="dot"; $("statusTxt").textContent="SNAPSHOT"+(note?" "+note:""); return; }
+    if(mode==="live"){ $("dot").className="dot live"; $("statusTxt").textContent="LIVE"+basisText(); return; }
+    if(mode==="snapshot"){ $("dot").className="dot"; $("statusTxt").textContent="SNAPSHOT"+(note?" "+note:"")+basisText(); return; }
     $("dot").className="dot"; $("statusTxt").textContent="data unavailable";
   }
   // A fetch that SUCCEEDED is not a live feed. Every path here can be served the
@@ -496,7 +505,7 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
 
   // ---- sector drill-down: click a sector label or a cell to see the
   //      securities in that industry ----
-  var currentRows=[];
+  var currentRows=[], SIZE_BASIS="market cap";
   // THE REDRAW THE SHELL CAN ASK FOR. Everything in this panel lives inside one
   // closure, so neither the window layer nor a resize observer outside it can reach
   // draw(). This is the only door in: redraw the map at whatever box the canvas now
@@ -573,15 +582,54 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
   function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
     // close on backdrop click
   document.addEventListener("click",function(e){if(e.target&&e.target.id==="sectorPanel")e.target.classList.remove("open");});
+  // WHAT SIZES A TILE, AND WHY THE SCALE DEPENDS ON IT.
+  //
+  // The rows now arrive sized by MARKET CAP (rebuild_heatmaps.py), with traded
+  // value kept only for a security whose share count is not sourced. Each row
+  // says which it is in weightBasis, and the two cannot share a scale:
+  //
+  //   turnover  must be log-scaled. Dollar volumes here span 20K to 50B, about
+  //             2.5 million to one, and on raw ratios every small cap is a
+  //             sliver. log10 compresses that to roughly 6:1.
+  //
+  //   marketCap must NOT be. A treemap of a market is read as "how much of
+  //             this market is that company", and only the raw number says it.
+  //             Log10 would put Safaricom at 12.1 against a small bank at 8,
+  //             a ratio of 1.5:1 for a company that is genuinely about half
+  //             the Nairobi board: a map where everything looks the same size
+  //             is not a map. TradingView sizes on the raw cap for the same
+  //             reason.
+  //
+  // So the scale follows the basis the rows actually carry, decided once per
+  // load from the rows themselves rather than assumed, because the live
+  // /api/heatmap route may still send turnover weights.
   function normalize(rows){
+    var byCap = rows.filter(function(x){ return x.weightBasis === "marketCap"; }).length;
+    var useCap = byCap > rows.length / 2;
+    SIZE_BASIS = useCap ? "market cap" : "traded value";
+    // a security with no sourced share count cannot be placed on a cap scale,
+    // so it takes the smallest tile on the map rather than being sized by a
+    // measure the rest of the map is not using
+    var floor = 0;
+    if(useCap){
+      var caps = rows.map(function(x){ return Number(x.marketCap) || 0; })
+                     .filter(function(v){ return v > 0; }).sort(function(a,b){return a-b;});
+      floor = caps.length ? caps[0] * 0.6 : 1;
+    }
     return rows.map(function(x){
-      var rawW = x.weight||x.volume||x.mcap||1;
-      // log-scale the size metric: dollar volumes span 20K -> 50B (2.5M:1),
-      // raw ratios make the small caps invisible. log10 compresses to ~6:1.
-      var w = Math.max(1, Math.log10(1 + rawW));
+      var w;
+      if(useCap){
+        w = Number(x.marketCap) || Number(x.weight) || 0;
+        w = (w > 0 && x.weightBasis === "marketCap") ? w : floor;
+      }else{
+        var rawW = x.weight||x.volume||x.mcap||1;
+        w = Math.max(1, Math.log10(1 + rawW));
+      }
       return {ticker:x.short||x.ticker||(x.sym||"").split(".")[0],name:x.name,
         sym:x.sym||x.ticker||null,
         chgPct:(x.chgPct==null?null:Number(x.chgPct)),weight:w,
+        marketCap:(Number(x.marketCap)||null),
+        sized:(useCap && x.weightBasis === "marketCap") ? "cap" : (useCap ? "unsourced" : "turnover"),
         sector:x.sector||"Other",eod:!!x.eod||!!EOD_MARKETS[activeEx]};
     });
   }
