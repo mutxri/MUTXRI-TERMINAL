@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261213093945';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261213093945';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261213095600';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261213095600';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -874,7 +874,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261213093945"></script>
+<script src="_fresh.js?v=20261213095600"></script>
 <script>
 (function(){
   'use strict';
@@ -1642,7 +1642,28 @@
             countryBasis:nd(String((e && e.countryBasis) || ''))
           });
         });
-        c.emptyMsg = 'no ' + catDef(tp.k).one + ' for ' + nm + ' in ' + file;
+        /* An empty category is not always an absence of research. Where the
+           issuer's own accounts STATE that no counterparty reaches the
+           disclosure threshold, the file carries that sentence as a disclosure,
+           and saying "no customer record on file" would describe our own
+           coverage when the company has already answered the question. Say what
+           the filing says, and cite the page, so the reader can tell a disclosed
+           absence from a gap. */
+        var disc = null, dl = (G.rec && G.rec.disclosures) || [];
+        for(var di = 0; di < dl.length; di++){
+          if(dl[di] && dl[di].category === tp.k && dl[di].state === 'no_entity_named'){
+            disc = dl[di]; break;
+          }
+        }
+        if(disc && !c.items.length){
+          var dsrc = (disc.source && (disc.source.page ? ' p' + disc.source.page : '')) || '';
+          c.emptyMsg = nd(String(disc.quote || '')) +
+                       ' (' + nd(String(disc.statedBy || 'issuer')) + ', FY' +
+                       nd(String(disc.fiscalYear || '')) + dsrc + ')';
+          c.discState = 'no_entity_named';
+        } else {
+          c.emptyMsg = 'no ' + catDef(tp.k).one + ' for ' + nm + ' in ' + file;
+        }
       }
       cats.push(c);
     });
@@ -2612,8 +2633,12 @@
       meta('sel', String(k || '').toUpperCase());
       return;
     }
+    /* "0 ON FILE" over "NONE DISCLOSED" reads as two different claims about the
+       same thing. Where the issuer disclosed that there is none, the count says
+       so once, in the filing's terms. */
     var count = c.state === 'fail' ? 'FILE NOT READ'
-      : (c.total + (c.k === 'laws' ? ' OF ' + (c.ofTotal || 0) + ' ACTS' : ' ON FILE'));
+      : (!c.total && c.discState === 'no_entity_named' ? 'NONE, PER THE FILING'
+      : (c.total + (c.k === 'laws' ? ' OF ' + (c.ofTotal || 0) + ' ACTS' : ' ON FILE')));
     var head = '<div class="chead"><b>' + t(c.n) + '</b><span class="cc">' + t(count) +
       '</span></div>';
     meta('sel', c.n + ' | ' + count);
@@ -2623,7 +2648,12 @@
       return;
     }
     if(!c.items.length){
-      box.innerHTML = head + '<div class="emp"><b>NONE ON FILE</b> ' + t(c.emptyMsg) + '</div>';
+      /* "NONE ON FILE" describes OUR coverage. When the issuer's accounts state
+         that no counterparty reaches the threshold, the company has answered the
+         question and the reader should see that, not a line about our records. */
+      box.innerHTML = head + '<div class="emp"><b>' +
+        (c.discState === 'no_entity_named' ? 'NONE DISCLOSED' : 'NONE ON FILE') +
+        '</b> ' + t(c.emptyMsg) + '</div>';
       return;
     }
     var h = head, onMap = 0;
