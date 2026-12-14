@@ -22,8 +22,23 @@ except Exception as _e:
 HOST, PORT = "0.0.0.0", int(os.environ.get("PORT", "8081"))
 # CORS: only the terminal's own origin may read API responses (never wildcard —
 # auth tokens + user data are returned here, so * would let any site read them)
+#
+# app.mutxriterminal.com is the terminal served at its own subdomain, through a
+# Cloudflare Worker that proxies it from mutxriterminal.com/terminal/ (see
+# deploy/cloudflare/app-subdomain-worker.js). The browser sends the SUBDOMAIN as
+# the Origin on every API call from there, so without this entry the subdomain
+# loads but every signed-in request fails: the terminal would look fine and do
+# nothing. It is the same site and the same operator, not a third party, which
+# is why it belongs on the list and a wildcard still does not.
+#
+# ALLOWED_ORIGINS in the environment OVERRIDES this default entirely rather than
+# adding to it, so if Render sets that variable the subdomain has to be added
+# there too; this default only covers a deployment that does not set it.
 ALLOWED_ORIGINS = {o.strip() for o in
-    os.environ.get("ALLOWED_ORIGINS", "https://mutxriterminal.com,https://www.mutxriterminal.com")
+    os.environ.get("ALLOWED_ORIGINS",
+                   "https://mutxriterminal.com,"
+                   "https://www.mutxriterminal.com,"
+                   "https://app.mutxriterminal.com")
     .split(",") if o.strip()}
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range={rng}&interval={ivl}"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
