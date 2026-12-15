@@ -7,7 +7,7 @@
      Never renders invented rows.
      LIVE DATA appears only when wired to the bundled Python server (see README). -->
 <html lang="en">
-<head><script>(function(){var V='20261215053605';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215053605';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261215054451';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215054451';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - Heatmap</title>
@@ -265,19 +265,19 @@
     <div class="sp-list" id="spList"></div>
   </div>
 </div>
-<script src="_fresh.js?v=20261215053605"></script>
+<script src="_fresh.js?v=20261215054451"></script>
 <script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
 <!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
-<script src="../../static_data/mx_chart_tools.js?v=20261215053605"></script>
+<script src="../../static_data/mx_chart_tools.js?v=20261215054451"></script>
 <script>
 // The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
 // checkout has not copied it there yet, so fall back to the tracked source that
 // sits beside this panel. Without either copy the panel still runs: it hides the
 // promise of tools it cannot deliver and says so on the indicator line.
-if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261215053605"><\/script>'); }
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261215054451"><\/script>'); }
 </script>
-<script src="../../static_data/nse_heatmap_charts.js?v=20261215053605"></script>
-<script src="../../static_data/nse_ir_adapter.js?v=20261215053605"></script>
+<script src="../../static_data/nse_heatmap_charts.js?v=20261215054451"></script>
+<script src="../../static_data/nse_ir_adapter.js?v=20261215054451"></script>
 <script>
 (function(){
   "use strict";
@@ -633,29 +633,13 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
         sector:x.sector||"Other",eod:!!x.eod||!!EOD_MARKETS[activeEx]};
     });
   }
-  // The live feed is /api/heatmap, which does not exist on the served origin.
-  // The real rows ship as static_data/heatmap_<EX>.json, so the fallback reads
-  // THAT (a dated snapshot, labelled as such) and never the SAMPLE treemap.
-  // Only if both sources fail does the canvas go to an honest empty state.
-  function load(){
-    // NO BASE, NO CALL. The shell clears window.API_BASE the moment it decides
-    // the back end is unreachable - a cold start on the host is enough - and a
-    // frame opened after that would build the bare path "/api/heatmap", which
-    // resolves against the static host and is a guaranteed 404 in the console
-    // plus a wasted round trip before the snapshot loads. With no base there is
-    // nothing live to ask, so the panel reads the dated snapshot directly.
-    if(!API_BASE){ loadSnapshot(); return; }
-    fetch(ENDPOINT+"?exchange="+encodeURIComponent(activeEx))
-      .then(function(r){if(!r.ok)throw 0;return r.json();})
-      .then(function(d){
-        var rows;
-        if(d.sectors){rows=[];d.sectors.forEach(function(s){(s.cells||[]).forEach(function(c){c.sector=s.sector;rows.push(c);});});}
-        else rows=d.stocks||[];
-        if(!rows.length) throw 0;
-        draw(normalize(rows));setStatusFromPayload(d);
-      })
-      .catch(function(){ loadSnapshot(); });
-  }
+  // ONE SOURCE: static_data/heatmap_<EX>.json, built with the board the watchlist,
+  // the company sheet and every other panel read. /api/heatmap is not asked any more
+  // (2026-12-15): it answers from an old list with no date on it, so whenever the
+  // back end was up this map said LIVE over stale figures, ABSA +0.20% on a day the
+  // board closed it at -2.57%. If the file fails the canvas goes to an honest empty
+  // state.
+  function load(){ loadSnapshot(); }
   function loadSnapshot(){
     // A POLL HAS TO ASK A QUESTION THE CACHE CANNOT ANSWER. _fresh.js stamps
     // every static_data read with ?v=<build>, which is right for an ordinary
