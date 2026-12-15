@@ -1674,7 +1674,13 @@ class Handler(SimpleHTTPRequestHandler):
             if len(parts) >= 5:
                 provider, action = parts[3], parts[4]
                 if action == "start":
-                    out = auth_api.oauth_start(provider, self.headers.get("Host", ""))
+                    # The Origin header is the page the browser is on, set by the
+                    # browser itself and not by the page, so it says truthfully
+                    # where this sign-in began. auth_api checks it against its own
+                    # list before sending anyone back to it; it is a hint, not a
+                    # permission.
+                    out = auth_api.oauth_start(provider, self.headers.get("Host", ""),
+                                               self.headers.get("Origin", ""))
                     self.json(out)
                     return
                 if action == "callback":
