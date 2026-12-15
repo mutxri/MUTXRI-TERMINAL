@@ -2,7 +2,7 @@
 
 <html lang="en">
 
-<head><script>(function(){var V='20261215032028';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215032028';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261215032652';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215032652';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <!-- THE TERMINAL'S FRONT DOOR, IN ONE PLACE (owner, 2026-12-15).
      The terminal now answers on its own subdomain, app.mutxriterminal.com,
@@ -2430,44 +2430,32 @@ document.addEventListener("visibilitychange", function(){
   if(!document.hidden && __token()) __verifySession();
 });
 
+// AUTH NOW LIVES ON THE TERMINAL'S OWN ORIGIN (owner, 2026-12-15).
+//
+// This page used to sign people in itself, in a modal, writing the session to
+// localStorage. That worked only while the terminal was served from this same
+// host. It is now on app.mutxriterminal.com, and localStorage is scoped per
+// origin: a token written here is simply not readable there. A visitor who
+// signed up was bounced straight back to a sign-in gate, their session
+// stranded on the wrong domain.
+//
+// So the landing page no longer authenticates anybody. Every entry point hands
+// off to the terminal's own gate, which already runs the whole flow (email,
+// six digit code, Google) and writes the session on the origin that uses it.
+// ?page= picks which form it opens.
+//
+// The modal markup and its helpers below are left in place but are no longer
+// reachable from here. Removing them is a tidy-up of its own, not something to
+// fold into a fix for live breakage.
 function openAuth(mode){
-
-  // already signed in - go straight through instead of asking again
-  if(__SIGNED_IN){ location.href = window.MX_TERMINAL; return; }
-  __verifySession(function(ok){ if(ok) location.href = window.MX_TERMINAL; });
-
-  switchAuth(mode || "signup");
-
-  // remember the address from last time so returning users only type a password
-  try{
-    var last = localStorage.getItem("mt_email") || "";
-    var em = document.getElementById("authEmail");
-    if(em && last && !em.value) em.value = last;
-  }catch(err){}
-
-  document.getElementById("authModal").classList.add("open");
-
-  // focus what the user still has to fill in
-  setTimeout(function(){
-    var em = document.getElementById("authEmail"), pw = document.getElementById("authPwd");
-    var target = (em && em.value && pw) ? pw : em;
-    if(target) target.focus();
-  }, 60);
-
+  location.href = window.MX_TERMINAL + "?page=" + ((mode === "login") ? "login" : "register");
 }
 
-// ===== gate: entering the terminal requires sign-in =====
-document.addEventListener("click", function(e){
-  var el = e.target;
-  while(el && el !== document && !(el.tagName === "A" && el.getAttribute && /^\/?terminal\//.test(el.getAttribute("href") || ""))) el = el.parentNode;
-  if(!el || el === document) return;
-  var tok = "";
-  try{ tok = localStorage.getItem("mt_token") || ""; }catch(err){}
-  if(!tok){
-    e.preventDefault();
-    openAuth("login");
-  }
-});
+// The click interceptor that used to stand in front of terminal links is gone.
+// It matched href="/terminal/..." to force sign-in before entry, and those
+// links now point at another host, so it had already stopped matching
+// anything. The gate on the terminal does this job, for every arrival rather
+// than only the ones that come through a click on this page.
 
 function closeAuth(){
 
