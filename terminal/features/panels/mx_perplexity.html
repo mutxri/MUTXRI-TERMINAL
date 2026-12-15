@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261216022043';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216022043';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261216023223';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216023223';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -383,7 +383,15 @@
   .gsme .nm{color:var(--acc);font-weight:700}
   .lawbasis{font-size:7px;letter-spacing:.06em;color:var(--tx3);padding:5px 8px;line-height:1.5;
     border-top:1px solid var(--line);background:var(--bg)}
-  .lawempty{font-size:8px;color:var(--tx3);padding:9px 8px;line-height:1.5}
+  /* An empty filter answers on the map, not only in the TABLE view the reader
+   may never open. Sits over the graph, replaced by the next chip click. */
+.catnote{position:absolute;left:50%;top:44px;transform:translateX(-50%);z-index:40;
+  max-width:min(560px,92%);padding:9px 12px;border:1px solid var(--line2);
+  border-radius:7px;background:rgba(14,14,14,.97);color:var(--tx2);
+  font-size:11px;line-height:1.6;pointer-events:none;box-shadow:0 6px 22px rgba(0,0,0,.6);}
+.catnote b{color:var(--tx);}
+.catnote .w{color:var(--tx3);}
+.lawempty{font-size:8px;color:var(--tx3);padding:9px 8px;line-height:1.5}
   /* THE STATUS LINE IS OUT (owner, 2026-12-08). "31 NODES | 31 EDGES |
      TURNED, EVERY NODE THE MODEL HOLDS" was the panel narrating itself to
      a reader who can see the field. The counts are in the legend, broken
@@ -874,7 +882,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261216022043"></script>
+<script src="_fresh.js?v=20261216023223"></script>
 <script>
 (function(){
   'use strict';
@@ -1556,6 +1564,33 @@
   ];
   var CATCAP = {customers:6, suppliers:6, competitors:6, peers:6, partners:6, holders:6, laws:6, hop2:8};
 
+  // WHY A FILTER CAN COME BACK EMPTY, said on the map. relationships_<EX>.json
+  // records a counterparty only where a filing or a cited web source NAMES it and
+  // infers nothing from a sector, so an empty category is usually a true answer
+  // about the world rather than a gap in the file. The two must not look alike.
+  function catNote(k){
+    // The graph lives in .gwrap, whatever the view mode draws into it. Looking for
+    // an id first missed it entirely and the note never appeared.
+    var host = document.querySelector('.gwrap') ||
+               (MAP.svg && MAP.svg.parentNode) || document.getElementById('c_rel');
+    var old = document.getElementById('catnote');
+    if(old && old.parentNode) old.parentNode.removeChild(old);
+  if(!k || !host) return;
+    var list = (G.rec && G.rec[k]) || [];
+    if(list.length) return;                  // there is something to show: the map shows it
+    var d = catDef(k);
+    var nm = nd(String((G.row && G.row.name) || (G.row && G.row.sym) || 'this security'));
+    var ex = (G.row && G.row.ex) || '';
+    var el = document.createElement('div');
+    el.id = 'catnote';
+    el.className = 'catnote';
+    el.innerHTML = '<b>No ' + (d.one || 'record') + ' named for ' + nm + '.</b> ' +
+      '<span class="w">relationships_' + ex + '.json carries one only where a filing or a ' +
+      'cited source names it, and infers nothing from the sector. This is an absence of a ' +
+      'named source, not a blank record.</span>';
+    if(getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    host.appendChild(el);
+  }
   function catDef(k){
     for(var i = 0; i < CATS.length; i++){ if(CATS[i].k === k) return CATS[i]; }
     return {k:k, n:String(k || '').toUpperCase(), c:GREY, one:'record'};
@@ -4763,6 +4798,7 @@
           markNode(MAP.svg);
         }
         paintSel();
+        catNote(G.cat);
       });
     });
     var zo = document.getElementById('zout');

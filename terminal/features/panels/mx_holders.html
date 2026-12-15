@@ -13,7 +13,7 @@
   ?ex=NGX&sym=DANGCEM
 -->
 <html lang="en">
-<head><script>(function(){var V='20261216022043';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216022043';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261216023223';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216023223';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - HOLDERS</title>
@@ -52,6 +52,17 @@
   .empty b { color:var(--tx2); font-weight:500; }
   .foot { padding:8px 14px; border-top:1px solid var(--line); color:var(--tx3); font-family:var(--mono); font-size:10px; line-height:1.6; }
   .warn { color:#e0a340; }
+
+/* ---- ownership pie ------------------------------------------------- */
+.h-pie{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;margin:0 0 14px;}
+.h-pie svg{flex:none;}
+.h-pie .lg{flex:1 1 220px;min-width:200px;font-size:11.5px;line-height:1.75;}
+.h-pie .lg div{display:flex;align-items:baseline;gap:7px;}
+.h-pie .sw{width:9px;height:9px;border-radius:2px;flex:none;position:relative;top:1px;}
+.h-pie .nm{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.h-pie .vl{font-variant-numeric:tabular-nums;color:var(--tx);}
+.h-pie .nomi{color:var(--tx3);}
+.h-pie .cap{font-size:10.5px;color:var(--tx3);margin-top:6px;line-height:1.6;}
 </style>
 </head>
 <body>
@@ -66,7 +77,7 @@
   <div class="foot" id="hFoot">-</div>
 </div>
 
-<script src="_fresh.js?v=20261216022043"></script>
+<script src="_fresh.js?v=20261216023223"></script>
 <script>
 (function () {
   "use strict";
@@ -178,6 +189,7 @@
       h += '<div class="h-sec"><h3>Notes</h3><div class="sub">' +
         rec.notes.map(esc).join("<br>") + "</div></div>";
 
+    h += drawPie(rec);
     var tables = "";
     tables += holderTable(rec.substantial, "Substantial holders (5% and above)");
     tables += holderTable(rec.promoters, "Promoters and close relatives");
@@ -195,6 +207,82 @@
     $("hFoot").textContent = "Coverage " + shown + "/" + (cov.securitiesListed || 0) +
       " on " + (LABEL[EX] || EX) + " · generated " + ((file && file.generated) || "-") +
       " · figures are shown as printed by the named source; a dash in the source is never shown as a zero";
+  }
+
+  // Ten steps around the terminal's own hues, mint first so the largest holder
+  // reads as the accent the rest of the product uses for "this one".
+  var PIE_COL = ["#3ddc97","#5aa9e6","#f2b134","#e05263","#9b8cf0",
+                 "#49c5b6","#e8825a","#7fb069","#c56cd6","#4e9ad6"];
+
+  function pieSlices(rec){
+    var rows = (rec && rec.substantial) || [];
+    var out = [], sum = 0;
+    rows.forEach(function(r){
+      var p = (r && typeof r.pct === "number") ? r.pct : null;
+      if(p === null || !(p > 0)) return;          // a dash is never a zero slice
+      out.push({ name: r.name || "unnamed", pct: p, nominee: !!r.note });
+      sum += p;
+    });
+    return { rows: out, sum: sum };
+  }
+
+  function drawPie(rec){
+    var s = pieSlices(rec);
+    if(!s.rows.length) return "";
+    var R = 74, C = 86, IN = 44;           // donut: the hole carries the total
+    var parts = s.rows.slice();
+    var rest = 100 - s.sum;
+    // Only a genuine remainder is drawn. Nothing is rescaled to force a circle.
+    var hasRest = rest > 0.05;
+    if(hasRest) parts.push({ name: "Everyone else", pct: rest, rest: true });
+
+    var a = -Math.PI / 2, svg = "";
+    parts.forEach(function(p, idx){
+      var frac = p.pct / (hasRest ? 100 : (s.sum || 1));
+      var a2 = a + frac * Math.PI * 2;
+      var col = p.rest ? "#2a2a2a" : PIE_COL[idx % PIE_COL.length];
+      if(frac >= 0.9999){
+        svg += '<circle cx="' + C + '" cy="' + C + '" r="' + R + '" fill="' + col + '"/>';
+      } else {
+        var x1 = C + R * Math.cos(a),  y1 = C + R * Math.sin(a);
+        var x2 = C + R * Math.cos(a2), y2 = C + R * Math.sin(a2);
+        svg += '<path d="M ' + C + ' ' + C + ' L ' + x1.toFixed(2) + ' ' + y1.toFixed(2) +
+               ' A ' + R + ' ' + R + ' 0 ' + (frac > 0.5 ? 1 : 0) + ' 1 ' +
+               x2.toFixed(2) + ' ' + y2.toFixed(2) + ' Z" fill="' + col + '"/>';
+      }
+      p.col = col;
+      a = a2;
+    });
+    svg += '<circle cx="' + C + '" cy="' + C + '" r="' + IN + '" fill="var(--bg,#0a0a0a)"/>';
+    var listed = s.sum.toFixed(s.sum >= 10 ? 1 : 2) + "%";
+    svg += '<text x="' + C + '" y="' + (C - 4) + '" text-anchor="middle" fill="var(--tx)" ' +
+           'font-size="15" font-family="var(--mono,monospace)">' + listed + "</text>";
+    svg += '<text x="' + C + '" y="' + (C + 11) + '" text-anchor="middle" fill="var(--tx3)" ' +
+           'font-size="8.5" font-family="var(--mono,monospace)">LISTED</text>';
+    if(rec.asOf)
+      svg += '<text x="' + C + '" y="' + (C + 24) + '" text-anchor="middle" fill="var(--tx3)" ' +
+             'font-size="8" font-family="var(--mono,monospace)">' + esc(rec.asOf) + "</text>";
+
+    var lg = parts.map(function(p){
+      return '<div><span class="sw" style="background:' + p.col + '"></span>' +
+             '<span class="nm' + (p.nominee ? " nomi" : "") + '">' + esc(p.name) +
+             (p.nominee ? " <span class=\"nomi\">(nominee)</span>" : "") + "</span>" +
+             '<span class="vl">' + p.pct.toFixed(2) + "%</span></div>";
+    }).join("");
+
+    var cap = "";
+    if(!hasRest && s.sum > 100.05)
+      cap = '<div class="cap warn">The printed rows sum to ' + s.sum.toFixed(2) +
+            "%, which is above 100. The source is shown as printed and no remainder is drawn.</div>";
+    else if(hasRest)
+      cap = '<div class="cap">Everyone else is every holder the source did not list, not a single owner.</div>';
+    if(parts.some(function(p){ return p.nominee; }))
+      cap += '<div class="cap">A nominee line is a custodian holding for others, not the owner.</div>';
+
+    return '<div class="h-sec"><h3>Ownership</h3><div class="h-pie">' +
+           '<svg width="172" height="172" viewBox="0 0 172 172" role="img" ' +
+           'aria-label="Share of issued capital by holder">' + svg + "</svg>" +
+           '<div class="lg">' + lg + cap + "</div></div></div>";
   }
 
   function load(sym){
