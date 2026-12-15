@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261215214614';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215214614';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261215221220';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215221220';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -1078,6 +1078,11 @@ html[data-win-anim="on"] .wrow.pulse{animation:winpulse .5s ease-out}
 #authGate .gate-name small{color:var(--tx3);font-size:10px;letter-spacing:.15em;display:block;}
 #authGate .gate-sub{color:var(--tx3);font-size:11px;margin:10px 0 14px;letter-spacing:.05em;}
 #authGate .gate-social{display:flex;flex-direction:column;gap:8px;margin-bottom:12px;}
+/* [hidden] loses to any display set on the element itself, and the rule below
+   sets one, so a hidden door stayed on screen. This lived inside the 400px media
+   query at first, which meant it only won on a phone: stated at the top level it
+   holds at every width. One rule, for everything the gate hides. */
+#authGate [hidden]{display:none !important;}
 #authGate .gate-social-btn{width:100%;box-sizing:border-box;background:var(--bg3);border:1px solid var(--line2);color:var(--tx);font-family:var(--mono);font-size:12px;letter-spacing:.03em;padding:10px;border-radius:4px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;}
 #authGate .gate-social-btn:hover{border-color:var(--acc);color:var(--acc);}
 #authGate .gs-g{color:#4285f4;font-weight:700;}
@@ -1744,7 +1749,7 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
     <div class="gate-col-l">
     <div class="gate-social">
       <button class="gate-social-btn" type="button" data-prov="google" onclick="gateSocial('google')"><span class="gs-g">G</span> Continue with Google</button>
-      <button class="gate-social-btn" type="button" data-prov="microsoft" onclick="gateSocial('microsoft')"><span class="gs-m">&#9632;</span> Continue with Microsoft</button>
+      <button class="gate-social-btn" hidden type="button" data-prov="microsoft" onclick="gateSocial('microsoft')"><span class="gs-m">&#9632;</span> Continue with Microsoft</button>
     </div>
     </div>
     <div class="gate-col-r">
@@ -1782,7 +1787,10 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
     </div>
     <div class="gate-note" style="margin-top:12px">By continuing you agree to the <a href="/terms.html" style="color:var(--acc)">Terms of Service</a> and <a href="/privacy.html" style="color:var(--acc)">Privacy Policy</a>.</div>
     <div class="gate-msg" id="gateMsg"></div>
-    <div class="gate-back" onclick="window.gateDismiss()">Continue without an account</div>
+    <!-- Hidden whenever the wall is up: with no way through, an invitation to
+         continue without one is false. Shown again on an ungated build, where
+         dismissing really does leave the reader on the terminal as a guest. -->
+    <div class="gate-back" id="gateBack" onclick="window.gateDismiss()">Continue without an account</div>
     <div class="gate-back" onclick="location.href='/'">&larr; Back to mutxriterminal.com</div>
   </div>
 </div>
@@ -1895,6 +1903,8 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
   function show(){
     if(!gate) return;
     gate.style.display = "flex";
+    try{ if(window.__mtProbeSocial) window.__mtProbeSocial(); }catch(e){}
+    try{ var __gb = document.getElementById('gateBack'); if(__gb) __gb.style.display = window.__mtWall ? 'none' : ''; }catch(e){}
     if(!gate.__mxBackdrop){
       gate.__mxBackdrop = true;
       gate.addEventListener("click", function(ev){
@@ -2000,6 +2010,21 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
       .catch(function(){ check(); });
     return;
   }
+  // A DOOR IS SHOWN ONLY IF IT OPENS. Microsoft is configured on the backend or it
+  // is not, and the gate is the one screen a reader cannot go around, so the button
+  // is asked about rather than assumed. The answer is cheap and has no side effect:
+  // the start endpoint either hands back an authorize URL or says it is not set up.
+  window.__mtProbeSocial = function(){
+    try{
+      var b = document.querySelector('.gate-social-btn[data-prov="microsoft"]');
+      if(!b || b.__mxAsked) return;
+      b.__mxAsked = true;
+      fetch(AUTH_API + "/api/auth/oauth/microsoft/start")
+        .then(function(r){ return r.json().catch(function(){ return {ok:false}; }); })
+        .then(function(d){ if(d && d.ok && d.url) b.hidden = false; })
+        .catch(function(){});
+    }catch(e){}
+  };
   window.gateSocial = function(provider){
     msg("Connecting to " + provider + "…");
     fetch(AUTH_API + "/api/auth/oauth/" + provider + "/start")
@@ -2014,6 +2039,10 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
   // A card with no way out is what made this a wall. Three ways out now, all
   // landing in the same place: the terminal, as a guest.
   window.gateDismiss = function(){
+    // With the wall up there is nothing behind the card to dismiss TO, so a
+    // backdrop click and Escape do nothing, rather than appearing to let someone
+    // through and stranding them on a terminal that cannot load any of their work.
+    if(window.__mtWall) return;
     try{ guest(); }catch(e){ hide(); }
   };
   // The one way in, used by the corner controls and by anything that needs an
@@ -2045,23 +2074,32 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
     // thing refusing a stranger was the backend, and everything on screen was
     // readable without an account. Access now requires a confirmed session.
     if(!t){
-      // A STRANGER GETS THE TERMINAL, NOT A WALL (owner, 2026-12-15).
-      // This page spent a period refusing anyone without a session. The wall
-      // protected very little: the static data behind it is served straight off
-      // a public host and the repository itself is public, so anyone who wanted
-      // those numbers could already fetch them. What it did reliably was hide
-      // the product from every first-time visitor.
-      // What actually guards an account, a saved arrangement or the paid work is
-      // the backend, which holds no session for a stranger and refuses them
-      // whatever this page happens to draw. That is unchanged.
-      // The gate is now a door, opened by asking for it: ?page= from the landing
-      // page's Login and Sign Up, or the controls in the corner.
+      // AN ACCOUNT IS THE DOOR (owner, 2026-12-15, reversing the note above).
+      // The terminal was opened to strangers earlier today, on the reasoning that a
+      // wall protected little because the static data sits on a public host. That
+      // reasoning still holds for the DATA, and it is not the point. The point is that
+      // a visitor who reads everything without an account never becomes a sign-up
+      // anyone can count, and how many people signed up is how this business knows
+      // whether it is working. So the terminal asks first.
+      //
+      // Be honest about what this is: it decides what THIS PAGE draws. The JSON behind
+      // it is still fetchable by anyone who goes looking, exactly as before, and the
+      // backend is still the only thing guarding an account or saved work. This buys a
+      // real sign-up funnel, not secrecy, and must not be described as the latter.
       var asked = "";
       try{ asked = (new URLSearchParams(location.search).get("page") || "").toLowerCase(); }catch(e){}
       if(asked === "login" || asked === "signin" || asked === "register" || asked === "signup"){
-        window.__mtGuest = false; show(); return;
+        window.__mtGuest = false; window.__mtWall = true; show(); return;
       }
-      guest(); return;
+      // A LOCAL BUILD STAYS OPEN. record_panel_clips.py and capture_panel_shots.py drive
+      // this page on localhost with no account; walling them would break the film and
+      // landing-shot pipelines for nothing, since nobody reaches a build on this machine
+      // but the person running it.
+      var hn = String(location.hostname || "").toLowerCase();
+      var localBuild = (hn === "localhost" || hn === "127.0.0.1" || hn === "[::1]" || hn === "::1"
+                        || hn.slice(-10) === ".localhost");
+      if(localBuild){ guest(); return; }
+      window.__mtGuest = false; window.__mtWall = true; show(); return;
     }
     // A token hides the gate straight away rather than parking a returning user
     // on a sign-in screen while a cold Render instance wakes up.
@@ -2916,7 +2954,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261215214614"></script>
+<script src="tickerfix.js?v=20261215221220"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
