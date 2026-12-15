@@ -2,7 +2,7 @@
 
 <html lang="en">
 
-<head><script>(function(){var V='20261215172931';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215172931';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261215174200';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215174200';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <!-- THE TERMINAL'S FRONT DOOR, IN ONE PLACE (owner, 2026-12-15).
      The terminal now answers on its own subdomain, app.mutxriterminal.com,
@@ -2407,21 +2407,64 @@ h1,h2,h3,.stat .n{font-family:var(--disp);}
     document.getElementById("bkmReq").onclick = function(){ asked(b); };
   }
 
-  function asked(b){
+  // The count is only worth taking to a broker if it counts PEOPLE, which is why
+  // the server keys a request by the signed in email rather than by clicks. So a
+  // reader with no account is told plainly that the ask needs one, instead of
+  // being thanked for something that was never recorded.
+  function done(title, body){
     card.className = "bkm-card";
     card.innerHTML = '<div class="bkm-ok"><span class="tick">✓</span>'
-      + '<h3>Noted, thank you</h3>'
-      + '<div class="bkm-fine">Your interest in ' + esc(b.short)
-      + ' is counted. Open an account on the terminal and we will tell you when it goes live.</div></div>'
+      + '<h3>' + title + '</h3>'
+      + '<div class="bkm-fine">' + body + '</div></div>'
       + '<button class="bkm-btn go" id="bkmDone">Close</button>';
     document.getElementById("bkmDone").onclick = close;
-    try{
-      var api = (window.AUTH_API || "");
-      if(api) fetch(api + "/api/brokers/request", {
-        method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({broker: b.id})
-      }).catch(function(){});
-    }catch(e){}
+  }
+
+  function asked(b){
+    var tok = "";
+    try{ tok = (typeof __token === "function") ? __token() : ""; }catch(e){}
+    var api = (typeof AUTH_API === "string" && AUTH_API) ? AUTH_API : (window.AUTH_API || "");
+
+    if(!tok){
+      card.className = "bkm-card";
+      card.innerHTML = '<h3>One step first</h3>'
+        + '<div class="bkm-fine">We count the people who ask, not the clicks, so an ask '
+        + 'needs an account behind it. It takes a moment, and we will tell you when '
+        + esc(b.short) + ' goes live.</div>'
+        + '<button class="bkm-btn go" id="bkmSign">Create an account</button>'
+        + '<div class="bkm-note">Nothing about your broker is collected.</div>';
+      document.getElementById("bkmSign").onclick = function(){
+        location.href = (window.MX_TERMINAL || "/terminal/") + "?page=register";
+      };
+      return;
+    }
+
+    card.className = "bkm-card";
+    card.innerHTML = '<h3>Recording your ask</h3><div class="bkm-fine">One moment.</div>';
+    fetch(api + "/api/brokers/request", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({token: tok, broker_id: b.id})
+    })
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if(d && d.ok){
+          var n = d.requests || 1;
+          done("Noted, thank you",
+               "Your ask for " + esc(b.short) + " is recorded. "
+               + (n > 1 ? (n + " people have now asked for it.")
+                        : "You are the first to ask for it."));
+        } else if(d && d.auth === false){
+          done("Please sign in again",
+               "Your session has expired, so the ask was not recorded.");
+        } else {
+          done("That did not go through",
+               "The ask for " + esc(b.short) + " was not recorded. Please try again later.");
+        }
+      })
+      .catch(function(){
+        done("That did not go through",
+             "We could not reach the server, so the ask was not recorded.");
+      });
   }
 
   document.getElementById("bkGrid").addEventListener("click", function(e){
