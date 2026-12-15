@@ -29,7 +29,7 @@
   palette. One edit to that function restyles ring, legend and rows together.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261215184518';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215184518';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261215185326';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215185326';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - Portfolio</title>
@@ -135,7 +135,7 @@
   <div id="pfNotes"></div>
 </div>
 
-<script src="_fresh.js?v=20261215184518"></script>
+<script src="_fresh.js?v=20261215185326"></script>
 <script>
 /* ---- SECTOR COLOUR MAP (owned by the colour / sector-mapping workstream) ----
    Every sector colour in this panel resolves through sectorColour() in the
@@ -227,6 +227,11 @@ window.mtSectorColour = function(sec){
   "use strict";
   var BOOK_KEY = "mx_paper_v1";                 // written by the TRADE panel
   var ALT_KEY  = "mt_paper_v1";                 // accepted read-only, older builds
+  // REAL holdings, read from a broker statement by the IMPORT panel. A separate
+  // key on purpose: a simulated position and a real one must never be summed by
+  // accident, so the two books stay separate objects and every row below says
+  // which book it came from.
+  var HELD_KEY = "mx_held_v1";
   var EXES = ["NSE", "NGX", "JSE", "EGX"];
   var MON = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
@@ -264,6 +269,29 @@ window.mtSectorColour = function(sec){
     var y = +p[0], m = +p[1], d = +p[2];
     if (!y || !m || !d || m > 12) return String(iso);
     return MON[m - 1] + " " + d + ", " + y;
+  }
+
+  // ---- real holdings, imported from a statement (READ ONLY) -------------
+  function readHeld(){
+    var raw = null;
+    try { raw = localStorage.getItem(HELD_KEY); } catch(e){ return null; }
+    if (!raw) return null;
+    var all = null;
+    try { all = JSON.parse(raw); } catch(e){ return null; }
+    if (!all || typeof all !== "object") return null;
+    var out = [], meta = [];
+    Object.keys(all).forEach(function(ex){
+      var b = all[ex] || {}, pos = (b && b.positions) || {}, n = 0;
+      Object.keys(pos).forEach(function(sym){
+        var q = num(pos[sym] && pos[sym].qty), a = num(pos[sym] && pos[sym].avg);
+        if (q === null || q === 0) return;
+        out.push({ sym: String(sym), qty: q, avg: a, book: ex, ex: ex, held: true });
+        n++;
+      });
+      if (n) meta.push({ ex: ex, source: b.source || "a broker statement",
+                         date: b.statementDate || "", n: n });
+    });
+    return out.length ? { positions: out, meta: meta } : null;
   }
 
   // ---- the book (READ ONLY) --------------------------------------------
@@ -550,7 +578,7 @@ window.mtSectorColour = function(sec){
       var cashLine = (book.cash !== null && book.cash !== undefined)
         ? 'This book holds ' + money(book.cash, "") + ' in cash and no open positions, so there is nothing to allocate or value yet.'
         : 'This book holds no open positions, so there is nothing to allocate or value yet.';
-      top.innerHTML = '<div class="empty">No paper positions in this browser.<br>' + esc(cashLine) + '</div>' +
+      top.innerHTML = '<div class="empty">No positions in this browser. Paper trades appear here, and so do real holdings once you import a broker statement from the IMPORT panel.<br>' + esc(cashLine) + '</div>' +
         '<a class="btn" href="mx_trade.html">PLACE A PAPER TRADE</a>';
       return;
     }
@@ -564,7 +592,7 @@ window.mtSectorColour = function(sec){
       var value = (rec && last !== null) ? p.qty * last : null;
       var pl = (value !== null && cost !== null) ? value - cost : null;
       var day = (rec && last !== null && rec.prevClose !== null) ? p.qty * (last - rec.prevClose) : null;
-      var row = { sym:p.sym, qty:p.qty, avg:p.avg, rec:rec,
+      var row = { sym:p.sym, qty:p.qty, avg:p.avg, rec:rec, held: !!p.held,
                   name: rec ? rec.name : p.sym,
                   sector: rec ? (rec.sector || "Unclassified (sector unknown)") : "Unclassified (sector unknown)",
                   ex: rec ? rec.ex : (p.ex || "?"),
@@ -665,7 +693,7 @@ window.mtSectorColour = function(sec){
       else if (r.value === null) pTxt = '<span class="tag">no price</span>';
       else pTxt = '<span class="tag">no cost basis</span>';
       det += '<div class="prow"><span class="sw" style="background:' + (r.value === null ? "var(--line2)" : c) + '"></span>' +
-        '<span class="id"><span class="tk">' + esc(r.sym) + '</span><span class="co">' + esc(r.name) +
+        '<span class="id"><span class="tk">' + esc(r.sym) + (r.held ? ' <span class="tag" title="imported from a broker statement">held</span>' : '') + '</span><span class="co">' + esc(r.name) +
           (r.ex && r.ex !== "?" ? " &middot; " + esc(r.ex) : "") + ' &middot; ' + esc(r.sector) + '</span></span>' +
         '<span class="q">' + qtyFmt(r.qty) + '</span>' +
         '<span class="v">' + valTxt + '</span>' +
@@ -694,6 +722,17 @@ window.mtSectorColour = function(sec){
       '); the money figures are not converted.</div>';
     det += limits;
 
+    // A holding report is true as at a date and stale after it, so the book says
+    // which statement it came from and which date it speaks for. Without that a
+    // reader cannot tell a figure from this morning from one from last quarter.
+    if (book.heldMeta && book.heldMeta.length){
+      det += '<div class="note excl">' + book.heldMeta.map(function(x){
+        return '<b>' + x.n + '</b> holding' + (x.n === 1 ? '' : 's') + ' marked held '
+             + 'were imported from ' + esc(x.source) + ' and are true as at '
+             + esc(x.date || "a date the statement did not give")
+             + '. They are not a live feed: re-import after you trade.';
+      }).join(" ") + '</div>';
+    }
     more.innerHTML = det;
 
     // THE BOOK IS NOT HIDDEN BEHIND A BUTTON ANY MORE. Everything this panel
@@ -772,6 +811,17 @@ window.mtSectorColour = function(sec){
 
   function go(){
     var book = readBook();
+    // Real holdings sit beside the paper ones in one view, each row saying which
+    // it is. They are merged here and nowhere else, so the paper book on disk is
+    // never altered by an import.
+    var held = readHeld();
+    if (held){
+      if (!book || book.err) book = { positions: [], books: [], cash: null,
+                                      realised: null, equity: [], accountCount: 0 };
+      book.positions = (book.positions || []).concat(held.positions);
+      book.heldMeta = held.meta;
+      book.empty = false;
+    }
     loadMarkets().then(function(markets){ render(book, markets); })
       .catch(function(){
         document.getElementById("pfTop").innerHTML =
@@ -779,6 +829,11 @@ window.mtSectorColour = function(sec){
       });
   }
   go();
+  // IMPORT posts this when a statement is saved or cleared, so the book on screen
+  // matches the book on disk without the reader reloading the panel.
+  window.addEventListener("message", function(ev){
+    if (ev && ev.data && ev.data.mx === "held-updated") go();
+  });
   // AUTO-REVALUE (2026-09-28): re-run this panel's own cycle on a timer, so the
   // portfolio follows published prices without a manual reload. go() re-reads the book
   // and re-fetches the snapshots, and the cache buster inside loadMarkets() is what

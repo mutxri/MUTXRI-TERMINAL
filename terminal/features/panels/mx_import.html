@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<!--
+  MUTXRI TERMINAL - IMPORT panel: real holdings, read from a broker statement.
+
+  Why this exists. No NSE broker publishes an API, so there is no honest way to
+  connect an account and pull positions. What a broker DOES give its client is a
+  holding report: AIB-AXYS serves one from DigiTrader and its online portal, and
+  the CDSC issues one too. This panel reads that report. The reader stays the
+  only party holding their credentials, which is the point: the terminal never
+  asks for a broker password and never signs in on anyone's behalf.
+
+  What it writes. localStorage["mx_held_v1"], a book of REAL holdings, kept in a
+  different key from the paper book localStorage["mx_paper_v1"] that the TRADE
+  panel writes. Two keys, never one: a simulated position and a real one must
+  never be addable, confusable or summable by accident. This panel never writes
+  the paper key, and the TRADE panel never writes this one.
+
+      mx_held_v1 = { "NSE": { source, statementDate, importedAt, file,
+                              positions: { SYM: { qty, avg } } } }
+
+  statementDate is required rather than optional. A holding report is true as at
+  a date and stale after it, so a book that cannot say which date it speaks for
+  is a book that cannot be trusted; the PORTFOLIO panel prints it.
+
+  What it refuses to do. It does not guess a security. A row whose counter it
+  cannot resolve to a listed symbol is shown as unresolved and is NOT imported
+  until the reader picks the symbol themselves. Silently mapping "Co-op" to the
+  wrong counter would put a wrong holding in the book and show a wrong figure,
+  which is the one failure this terminal cannot afford.
+-->
+<html lang="en">
+<head><script>(function(){var V='20261215185326';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215185326';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<meta charset="utf-8">
+<title>IMPORT</title>
+<style>
+  html{color-scheme:dark;scrollbar-width:none;}
+  ::-webkit-scrollbar{width:0;height:0;}
+  :root{
+    --bg:#121212; --bg2:#121212; --bg3:#191919; --pill:#191919;
+    --line:#2c2c30; --line2:#2c2c30;
+    --tx:#eaeaeb; --tx2:#b5b6b8; --tx3:#999999;
+    --up:#33e29a; --down:#EB4D5C; --acc:#33e29a; --warn:#e2b33a;
+    --mono:'Oxygen Mono', ui-monospace, monospace; --ui:'Inter', system-ui, sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:transparent;color:var(--tx);font-family:var(--mono);
+       font-size:13px;-webkit-font-smoothing:antialiased;padding:10px 12px 16px;}
+  h2{font-family:var(--ui);font-size:13px;letter-spacing:.06em;text-transform:uppercase;
+     color:var(--tx2);margin:0 0 8px;font-weight:600;}
+  .lede{color:var(--tx3);font-size:11.5px;line-height:1.5;margin:0 0 12px;max-width:66ch;}
+  .drop{border:1px dashed var(--line2);border-radius:10px;background:var(--bg3);
+        padding:18px 14px;text-align:center;cursor:pointer;transition:border-color .15s,background .15s;}
+  .drop:hover,.drop.over{border-color:var(--acc);background:#1d1d1d;}
+  .drop b{color:var(--tx);font-size:12.5px;}
+  .drop span{display:block;color:var(--tx3);font-size:11px;margin-top:5px;}
+  textarea{width:100%;min-height:92px;margin-top:10px;background:var(--bg3);color:var(--tx);
+           border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-family:var(--mono);
+           font-size:12px;resize:vertical;}
+  textarea:focus{outline:none;border-color:var(--acc);}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;}
+  label.f{color:var(--tx3);font-size:11px;}
+  input.d{background:var(--bg3);color:var(--tx);border:1px solid var(--line);border-radius:7px;
+          padding:6px 8px;font-family:var(--mono);font-size:12px;}
+  input.d:focus{outline:none;border-color:var(--acc);}
+  button{background:var(--pill);color:var(--tx);border:1px solid var(--line2);border-radius:7px;
+         padding:7px 13px;font-family:var(--ui);font-size:12px;cursor:pointer;font-weight:500;}
+  button:hover:not(:disabled){border-color:var(--acc);color:var(--acc);}
+  button.go{background:var(--acc);color:#07140e;border-color:var(--acc);font-weight:600;}
+  button.go:hover:not(:disabled){filter:brightness(1.08);color:#07140e;}
+  button:disabled{opacity:.4;cursor:not-allowed;}
+  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:12px;}
+  th{text-align:left;color:var(--tx3);font-weight:400;font-size:10.5px;letter-spacing:.05em;
+     text-transform:uppercase;border-bottom:1px solid var(--line);padding:0 8px 5px 0;}
+  td{padding:5px 8px 5px 0;border-bottom:1px solid #1e1e22;vertical-align:middle;}
+  td.n{text-align:right;font-variant-numeric:tabular-nums;}
+  select.s{background:var(--bg3);color:var(--tx);border:1px solid var(--line);border-radius:6px;
+           padding:3px 5px;font-family:var(--mono);font-size:11.5px;max-width:168px;}
+  select.s.bad{border-color:var(--warn);color:var(--warn);}
+  .chip{display:inline-block;font-size:10px;padding:1px 6px;border-radius:5px;
+        border:1px solid var(--line2);color:var(--tx3);}
+  .chip.ok{color:var(--up);border-color:#1f6b4d;}
+  .chip.warn{color:var(--warn);border-color:#6b5a1f;}
+  .note{color:var(--tx3);font-size:11px;line-height:1.5;margin-top:10px;}
+  .note b{color:var(--warn);font-weight:500;}
+  .held{border:1px solid var(--line);border-radius:9px;background:var(--bg3);padding:10px 12px;margin-top:14px;}
+  .held h3{font-family:var(--ui);font-size:11px;letter-spacing:.05em;text-transform:uppercase;
+           color:var(--tx2);margin:0 0 6px;font-weight:600;}
+  .held .meta{color:var(--tx3);font-size:11px;line-height:1.6;}
+  .err{color:var(--down);font-size:11.5px;margin-top:9px;}
+  .ok{color:var(--up);font-size:11.5px;margin-top:9px;}
+  .hide{display:none;}
+</style>
+</head>
+<body>
+<h2>Import holdings</h2>
+<p class="lede">
+  Your broker gives you a holding report: AIB-AXYS serves one from DigiTrader and
+  its online portal, and the CDSC issues one too. Drop that file here, or paste
+  the rows. Nothing leaves this browser, and you are never asked for a broker
+  password.
+</p>
+
+<div class="drop" id="drop">
+  <b>Choose a file, or drop one here</b>
+  <span>CSV, TSV or plain text copied from the report</span>
+  <input type="file" id="file" class="hide" accept=".csv,.tsv,.txt,text/plain,text/csv">
+</div>
+
+<textarea id="paste" placeholder="...or paste the rows from your statement here, one holding per line."></textarea>
+
+<div class="row">
+  <label class="f" for="sdate">Statement date</label>
+  <input class="d" type="date" id="sdate">
+  <label class="f" for="src">Broker</label>
+  <input class="d" type="text" id="src" placeholder="AIB-AXYS Africa" style="width:170px">
+  <button id="read">Read rows</button>
+</div>
+<div id="msg"></div>
+
+<div id="reviewWrap" class="hide">
+  <table id="tbl">
+    <thead><tr><th>From the statement</th><th>Security</th><th style="text-align:right">Quantity</th>
+      <th style="text-align:right">Avg cost</th><th>Status</th><th></th></tr></thead>
+    <tbody id="tb"></tbody>
+  </table>
+  <p class="note" id="revNote"></p>
+  <div class="row">
+    <button class="go" id="save">Save to the terminal</button>
+    <button id="cancel">Discard</button>
+  </div>
+</div>
+
+<div class="held hide" id="heldWrap">
+  <h3>Held in this browser</h3>
+  <div class="meta" id="heldMeta"></div>
+  <div class="row"><button id="clear">Remove these holdings</button></div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var HELD_KEY = "mx_held_v1";      // real holdings, this panel only
+  var PAPER_KEY = "mx_paper_v1";    // the TRADE panel's simulation. Never touched here.
+  var EX = "NSE";
+  var universe = [];                // {sym,name,norm}
+  var rows = [];                    // parsed, under review
+
+  var $ = function(id){ return document.getElementById(id); };
+  function esc(s){ return String(s == null ? "" : s)
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+  function msg(t, cls){ $("msg").innerHTML = t ? '<div class="' + cls + '">' + esc(t) + '</div>' : ""; }
+
+  // ---- the listed universe, for resolving a counter to a symbol ------------
+  fetch("../../static_data/market_NSE.json").then(function(r){ return r.json(); })
+    .then(function(d){
+      universe = (d.stocks || []).map(function(s){
+        return { sym: s.sym || s.ticker, name: s.name || "", norm: norm(s.name || "") };
+      }).filter(function(s){ return s.sym; });
+      universe.sort(function(a,b){ return a.sym < b.sym ? -1 : 1; });
+      if (rows.length) render();
+    })
+    .catch(function(){ msg("Could not load the NSE securities list, so names cannot be matched to symbols. The panel still accepts rows that already carry a ticker.", "err"); });
+
+  function norm(s){
+    return String(s || "").toUpperCase()
+      .replace(/\b(PLC|LIMITED|LTD|GROUP|HOLDINGS|COMPANY|CO|THE|KENYA|EA|E\.A\.)\b/g, " ")
+      .replace(/[^A-Z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  // ---- parsing -------------------------------------------------------------
+  // A statement arrives as CSV, as TSV, or as text copied out of a PDF where the
+  // columns are only runs of spaces. All three are split the same way: find the
+  // separator that yields the most columns on the most lines, then use it.
+  function splitLine(line, sep){
+    if (sep === ",") {
+      var out = [], cur = "", q = false;
+      for (var i = 0; i < line.length; i++){
+        var c = line[i];
+        if (c === '"'){ q = !q; continue; }
+        if (c === "," && !q){ out.push(cur); cur = ""; continue; }
+        cur += c;
+      }
+      out.push(cur);
+      return out.map(function(s){ return s.trim(); });
+    }
+    if (sep === "\t") return line.split("\t").map(function(s){ return s.trim(); });
+    return line.split(/\s{2,}/).map(function(s){ return s.trim(); });
+  }
+
+  function pickSep(lines){
+    var best = null, bestScore = -1;
+    [",", "\t", "sp"].forEach(function(sep){
+      var counts = lines.map(function(l){ return splitLine(l, sep).length; });
+      var multi = counts.filter(function(n){ return n >= 2; }).length;
+      var score = multi * 10 + Math.max.apply(null, counts.concat([0]));
+      if (multi && score > bestScore){ bestScore = score; best = sep; }
+    });
+    return best || "sp";
+  }
+
+  function numOf(s){
+    var t = String(s == null ? "" : s).replace(/[^0-9.\-]/g, "");
+    if (!t || t === "-" || t === ".") return null;
+    var v = parseFloat(t);
+    return isFinite(v) ? v : null;
+  }
+
+  // Header words a broker actually uses. A statement with no header still works:
+  // the quantity is then taken as the first whole number on the line and the
+  // cost as the first decimal, which is why every row is shown for checking.
+  var H_NAME = /(security|counter|share|stock|company|name|instrument|description|scrip)/i;
+  var H_QTY  = /(quantity|qty|shares|holding|balance|units|volume|no\.?\s*of)/i;
+  var H_COST = /(avg|average|cost|buy\s*price|purchase|book\s*value|wacc|price\s*paid)/i;
+
+  function parse(text){
+    var lines = String(text || "").split(/\r?\n/)
+      .map(function(l){ return l.replace(/ /g, " ").trimRight(); })
+      .filter(function(l){ return l.trim().length; });
+    if (!lines.length) return [];
+    var sep = pickSep(lines);
+    var cells = lines.map(function(l){ return splitLine(l, sep); });
+
+    // find a header row in the first few lines
+    var hi = -1, ci = { name:-1, qty:-1, cost:-1 };
+    for (var i = 0; i < Math.min(6, cells.length); i++){
+      var c = cells[i], n = -1, q = -1, k = -1;
+      c.forEach(function(v, j){
+        if (n < 0 && H_NAME.test(v)) n = j;
+        if (q < 0 && H_QTY.test(v))  q = j;
+        if (k < 0 && H_COST.test(v)) k = j;
+      });
+      if (n >= 0 && q >= 0){ hi = i; ci = { name:n, qty:q, cost:k }; break; }
+    }
+
+    var out = [];
+    var start = hi >= 0 ? hi + 1 : 0;
+    for (var r = start; r < cells.length; r++){
+      var c = cells[r];
+      if (c.length < 2) continue;
+      var rawName, qty, cost = null;
+      if (hi >= 0){
+        rawName = c[ci.name] || "";
+        qty = numOf(c[ci.qty]);
+        cost = ci.cost >= 0 ? numOf(c[ci.cost]) : null;
+      } else {
+        // no header: the label is the first cell holding letters, the quantity
+        // the first whole number after it, the cost the first number with a
+        // decimal point. Guessed, therefore shown, never saved unseen.
+        rawName = "";
+        for (var j = 0; j < c.length; j++){ if (/[A-Za-z]{2,}/.test(c[j])){ rawName = c[j]; break; } }
+        var nums = c.map(numOf).filter(function(v){ return v !== null; });
+        qty = null;
+        for (var k2 = 0; k2 < nums.length; k2++){ if (Math.abs(nums[k2] % 1) < 1e-9 && nums[k2] >= 1){ qty = nums[k2]; break; } }
+        for (var k3 = 0; k3 < nums.length; k3++){ if (Math.abs(nums[k3] % 1) > 1e-9){ cost = nums[k3]; break; } }
+      }
+      if (!rawName || qty === null || qty <= 0) continue;
+      if (/^(total|grand\s*total|sub\s*total|portfolio\s*value)/i.test(rawName)) continue;
+      out.push({ raw: rawName, qty: qty, avg: cost, sym: resolve(rawName) });
+    }
+    return out;
+  }
+
+  // Resolve a label to a listed symbol: an exact ticker first, then the full
+  // name, then a name that contains the label. Anything less certain is left
+  // unresolved on purpose, for the reader to pick.
+  function resolve(label){
+    if (!universe.length) return "";
+    var L = String(label || "").trim().toUpperCase();
+    var direct = universe.filter(function(u){ return u.sym === L; });
+    if (direct.length === 1) return direct[0].sym;
+    var n = norm(label);
+    if (!n) return "";
+    var exact = universe.filter(function(u){ return u.norm === n; });
+    if (exact.length === 1) return exact[0].sym;
+    var part = universe.filter(function(u){ return u.norm && (u.norm.indexOf(n) === 0 || n.indexOf(u.norm) === 0); });
+    if (part.length === 1) return part[0].sym;
+    return "";
+  }
+
+  // ---- review table --------------------------------------------------------
+  function render(){
+    var tb = $("tb"); tb.innerHTML = "";
+    rows.forEach(function(r, i){
+      var tr = document.createElement("tr");
+      var opts = ['<option value="">not resolved</option>'].concat(universe.map(function(u){
+        return '<option value="' + esc(u.sym) + '"' + (u.sym === r.sym ? " selected" : "") + '>'
+             + esc(u.sym) + " " + esc(u.name.slice(0, 26)) + '</option>';
+      })).join("");
+      tr.innerHTML =
+        '<td style="color:var(--tx3)">' + esc(r.raw.slice(0, 30)) + '</td>'
+        + '<td><select class="s' + (r.sym ? "" : " bad") + '" data-i="' + i + '">' + opts + '</select></td>'
+        + '<td class="n">' + r.qty.toLocaleString() + '</td>'
+        + '<td class="n">' + (r.avg === null ? '<span style="color:var(--tx3)">not given</span>' : r.avg.toFixed(2)) + '</td>'
+        + '<td>' + (r.sym ? '<span class="chip ok">resolved</span>' : '<span class="chip warn">pick one</span>') + '</td>'
+        + '<td><button data-drop="' + i + '" style="padding:2px 7px;font-size:11px">drop</button></td>';
+      tb.appendChild(tr);
+    });
+
+    tb.querySelectorAll("select.s").forEach(function(sel){
+      sel.onchange = function(){ rows[+sel.getAttribute("data-i")].sym = sel.value; render(); };
+    });
+    tb.querySelectorAll("button[data-drop]").forEach(function(b){
+      b.onclick = function(){ rows.splice(+b.getAttribute("data-drop"), 1); render(); };
+    });
+
+    var bad = rows.filter(function(r){ return !r.sym; }).length;
+    var noCost = rows.filter(function(r){ return r.sym && r.avg === null; }).length;
+    var parts = [];
+    if (bad) parts.push("<b>" + bad + " row" + (bad > 1 ? "s" : "") + " could not be matched to a listed counter and will not be saved until you pick the security.</b>");
+    if (noCost) parts.push(noCost + " row" + (noCost > 1 ? "s carry" : " carries") + " no cost, so " + (noCost > 1 ? "they" : "it") + " will be valued but will claim no profit.");
+    parts.push("Check every line against your statement before saving.");
+    $("revNote").innerHTML = parts.join(" ");
+    $("save").disabled = !rows.filter(function(r){ return r.sym; }).length;
+    $("reviewWrap").className = rows.length ? "" : "hide";
+  }
+
+  // ---- reading -------------------------------------------------------------
+  function take(text){
+    if (!universe.length && !/[A-Z]{3,5}\b/.test(text)){
+      msg("The securities list has not loaded yet. Give it a moment and press Read rows again.", "err");
+      return;
+    }
+    rows = parse(text);
+    if (!rows.length){
+      msg("No holdings could be read from that. A line needs a security and a quantity on it.", "err");
+      $("reviewWrap").className = "hide";
+      return;
+    }
+    msg(rows.length + " holding" + (rows.length > 1 ? "s" : "") + " read. Nothing is saved yet.", "ok");
+    render();
+  }
+
+  $("drop").onclick = function(){ $("file").click(); };
+  $("file").onchange = function(){
+    var f = this.files && this.files[0];
+    if (!f) return;
+    var fr = new FileReader();
+    fr.onload = function(){ $("paste").value = String(fr.result || ""); take(String(fr.result || "")); };
+    fr.onerror = function(){ msg("That file could not be read.", "err"); };
+    fr.readAsText(f);
+    window.__mxFile = f.name;
+  };
+  ["dragenter","dragover"].forEach(function(e){
+    $("drop").addEventListener(e, function(ev){ ev.preventDefault(); this.classList.add("over"); });
+  });
+  ["dragleave","drop"].forEach(function(e){
+    $("drop").addEventListener(e, function(ev){ ev.preventDefault(); this.classList.remove("over"); });
+  });
+  $("drop").addEventListener("drop", function(ev){
+    var f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    if (!f) return;
+    var fr = new FileReader();
+    fr.onload = function(){ $("paste").value = String(fr.result || ""); take(String(fr.result || "")); };
+    fr.readAsText(f);
+    window.__mxFile = f.name;
+  });
+  $("read").onclick = function(){ take($("paste").value); };
+  $("cancel").onclick = function(){ rows = []; $("reviewWrap").className = "hide"; msg("", ""); };
+
+  // ---- saving --------------------------------------------------------------
+  $("save").onclick = function(){
+    var date = $("sdate").value;
+    if (!date){
+      msg("Give the date the statement was issued. A holding report is true as at a date, and the terminal prints that date beside the figures.", "err");
+      $("sdate").focus();
+      return;
+    }
+    var keep = rows.filter(function(r){ return r.sym; });
+    if (!keep.length){ msg("Nothing to save.", "err"); return; }
+
+    var positions = {};
+    keep.forEach(function(r){
+      // A statement can list one counter twice, across lots. Add the quantities
+      // and weight the cost, rather than letting the last line overwrite.
+      var p = positions[r.sym];
+      if (!p){ positions[r.sym] = { qty: r.qty, avg: r.avg }; return; }
+      var tq = p.qty + r.qty;
+      if (p.avg !== null && r.avg !== null) p.avg = (p.avg * p.qty + r.avg * r.qty) / tq;
+      else p.avg = null;
+      p.qty = tq;
+    });
+
+    var book = {};
+    try { book = JSON.parse(localStorage.getItem(HELD_KEY) || "{}") || {}; } catch(e){ book = {}; }
+    book[EX] = {
+      source: ($("src").value || "").trim() || "a broker statement",
+      statementDate: date,
+      importedAt: new Date().toISOString(),
+      file: window.__mxFile || "",
+      positions: positions
+    };
+    try { localStorage.setItem(HELD_KEY, JSON.stringify(book)); }
+    catch(e){ msg("This browser refused to store the holdings.", "err"); return; }
+
+    rows = [];
+    $("reviewWrap").className = "hide";
+    $("paste").value = "";
+    var n = Object.keys(positions).length;
+    msg(n + " holding" + (n > 1 ? "s" : "") + " saved. The PORTFOLIO panel shows them as held, dated " + date + ".", "ok");
+    showHeld();
+    try { window.parent.postMessage({ mx: "held-updated" }, "*"); } catch(e){}
+  };
+
+  // ---- what is already held ------------------------------------------------
+  function showHeld(){
+    var book = null;
+    try { book = JSON.parse(localStorage.getItem(HELD_KEY) || "null"); } catch(e){ book = null; }
+    var b = book && book[EX];
+    if (!b || !b.positions || !Object.keys(b.positions).length){
+      $("heldWrap").className = "held hide";
+      return;
+    }
+    var syms = Object.keys(b.positions);
+    $("heldMeta").innerHTML =
+      "<div>" + syms.length + " holding" + (syms.length > 1 ? "s" : "") + " from " + esc(b.source) + "</div>"
+      + "<div>true as at " + esc(b.statementDate) + "</div>"
+      + "<div>" + esc(syms.slice(0, 12).join(", ")) + (syms.length > 12 ? " and " + (syms.length - 12) + " more" : "") + "</div>";
+    $("heldWrap").className = "held";
+  }
+
+  $("clear").onclick = function(){
+    var book = {};
+    try { book = JSON.parse(localStorage.getItem(HELD_KEY) || "{}") || {}; } catch(e){ book = {}; }
+    delete book[EX];
+    try { localStorage.setItem(HELD_KEY, JSON.stringify(book)); } catch(e){}
+    showHeld();
+    msg("Those holdings were removed from this browser. Your broker account is untouched.", "ok");
+    try { window.parent.postMessage({ mx: "held-updated" }, "*"); } catch(e){}
+  };
+
+  // default the statement date to today, which is the commonest case
+  $("sdate").value = new Date().toISOString().slice(0, 10);
+  showHeld();
+})();
+</script>
+</body>
+</html>
