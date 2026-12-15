@@ -2,8 +2,10 @@
 <!-- MUTXRI TERMINAL - HEATMAP (TradingView-style squarified treemap).
      Sector-grouped, cells packed by weight to fill space, colored by day %,
      AUTO-POLLING with animated transitions. Godel palette, vanilla JS, no build.
-     Standalone on SAMPLE data; polls /api/heatmap?exchange=X when reachable.
-     LIVE DATA appears only when wired to afri_server.py (see README). -->
+     Reads the live /api/heatmap feed when reachable, else the dated snapshot
+     static_data/heatmap_<EX>.json; an honest empty state if neither exists.
+     Never renders invented rows.
+     LIVE DATA appears only when wired to the bundled Python server (see README). -->
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -20,14 +22,22 @@
   ::-webkit-scrollbar{width:0;height:0;}
 
   :root{
-    --bg:#000;--bg2:#0a0a0a;--bg3:#141414;--bg4:#1f1f1f;
+    --bg:#121212;--bg2:#0a0a0a;--bg3:#141414;--bg4:#1f1f1f;
     --line:#1a1a1a;--line2:#262626;--tx:#f0f0f0;--tx2:#9a9a9a;--tx3:#6a6a6a;
     --up:#33e29a;--down:#f87171;--acc:#33e29a;
     --mono:'Oxygen Mono',ui-monospace,monospace;--ui:'Inter',system-ui,sans-serif;
   }
   *{box-sizing:border-box;}
-  body{margin:0;background:#000;color:var(--tx);font-family:var(--ui);font-size:13px;padding:16px;}
-  .hm{border:1px solid var(--line2);background:var(--bg2);border-radius:2px;}
+  /* The shell already draws this panel's window chrome, its border and its
+     background, so the panel must NOT draw a second frame inside it. A 16px
+     gutter, its own 1px border and its own fill read as one panel nested inside
+     another - which is exactly the defect the owner reported in this window and
+     that the FOCUS and CHART panels already carry the fix for. Fill the shell's
+     window instead: no padding, no border, no background, no max-width, no auto
+     margin. Same rule, same values, as .fx in mx_focus.html and .ch in
+     mx_chart.html. */
+  body{margin:0;background:transparent;color:var(--tx);font-family:var(--ui);font-size:13px;padding:0;}
+  .hm{max-width:none;margin:0;border:0;background:transparent;border-radius:0;}
   .hm-head{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line2);gap:12px;flex-wrap:wrap;}
   .hm-head .t{font-size:12px;letter-spacing:.08em;color:var(--tx2);text-transform:uppercase;}
   .hm-head .t b{color:var(--acc);font-weight:700;}
@@ -45,7 +55,16 @@
   .hm-tab:hover{color:var(--tx2);}
   .hm-tab.on{color:var(--acc);border-color:var(--line2);background:var(--bg3);}
   .hm-tab .cnt{color:var(--tx3);font-size:9px;margin-left:4px;}
-  #canvas{position:relative;width:100%;height:520px;background:var(--bg);overflow:hidden;}
+  /* THE TREEMAP FILLS THE PANEL. A fixed 520px box left a dead band under the map in
+     any window taller than that, and a map laid out for an older, shorter box stayed
+     drawn at that size (the empty space in the report). The body is a column, the head
+     keeps its own height, and the canvas takes everything left, with a floor so it
+     never collapses to nothing. */
+  html,body{height:100%;}
+  body{display:flex;flex-direction:column;}
+  .hm{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;}
+  #canvas{position:relative;width:100%;flex:1 1 auto;min-height:240px;height:auto;
+    background:var(--bg);overflow:hidden;}
   .sector{position:absolute;overflow:hidden;pointer-events:none;
     background:rgba(255,255,255,.015);
     border:1px solid rgba(255,255,255,.04);
@@ -67,6 +86,23 @@
   .cell{position:absolute;display:flex;flex-direction:column;justify-content:center;align-items:center;overflow:hidden;cursor:pointer;
     transition:left .5s ease,top .5s ease,width .5s ease,height .5s ease,background-color .6s ease;border:1px solid rgba(0,0,0,.35);}
   .cell:hover{outline:1px solid var(--acc);outline-offset:-1px;z-index:3;}
+  /* THE TILE MENU. A tile names one security, and there are four useful things
+     to do with it. Clicking used to do exactly one of them without asking, so
+     the other three were unreachable from the board. */
+  .tm{position:fixed;z-index:9000;min-width:208px;background:#0d0d0d;
+    border:1px solid #2e2e2e;border-radius:4px;box-shadow:0 14px 40px rgba(0,0,0,.72);
+    padding:4px;font-family:var(--mono);display:none}
+  .tm.on{display:block}
+  .tm-h{padding:6px 8px 7px;border-bottom:1px solid #1f1f1f;margin-bottom:4px}
+  .tm-h b{display:block;font-size:12px;color:var(--acc);letter-spacing:.06em}
+  .tm-h span{display:block;font-size:10px;color:#6a6a6a;margin-top:2px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tm-i{display:flex;align-items:center;gap:9px;width:100%;background:none;
+    border:0;color:#d8d8d8;font-family:var(--mono);font-size:11.5px;text-align:left;
+    padding:6px 8px;border-radius:3px;cursor:pointer}
+  .tm-i:hover,.tm-i:focus{background:#1b1b1b;color:var(--acc);outline:none}
+  .tm-k{flex:0 0 auto;min-width:17px;text-align:center;font-size:9.5px;
+    color:#e0a340;border:1px solid #e0a340;border-radius:2px;padding:1px 3px}
   .cell .ct{font-weight:700;line-height:1.05;}
   .cell .cc{line-height:1.15;opacity:.92;}
   .flash{animation:flash .7s ease;}
@@ -96,12 +132,13 @@
   .cp-title{font-family:var(--mono);font-weight:700;color:var(--acc);letter-spacing:.04em;}
   .cp-sub{font-size:11px;color:var(--tx3);margin-top:2px;}
   .cp-toolbar{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap;}
-  .cp-types,.cp-ranges{display:flex;gap:4px;}
-  .cp-type,.cp-range{font-family:var(--mono);font-size:10px;color:var(--tx2);background:var(--bg3);
+  .cp-types,.cp-ranges,.cp-basis{display:flex;gap:4px;}
+  .cp-type,.cp-range,.cp-basis-b{font-family:var(--mono);font-size:10px;color:var(--tx2);background:var(--bg3);
     border:1px solid var(--line2);border-radius:2px;padding:4px 10px;cursor:pointer;letter-spacing:.06em;transition:all .12s;}
-  .cp-type.on,.cp-range.on{color:#00160e;background:var(--acc);border-color:var(--acc);font-weight:700;}
-  .cp-type:hover,.cp-range:hover{border-color:var(--acc);color:var(--acc);}
-  .cp-type.on:hover,.cp-range.on:hover{color:#00160e;}
+  .cp-type.on,.cp-range.on,.cp-basis-b.on{color:#00160e;background:var(--acc);border-color:var(--acc);font-weight:700;}
+  .cp-type:hover,.cp-range:hover,.cp-basis-b:hover{border-color:var(--acc);color:var(--acc);}
+  .cp-type.on:hover,.cp-range.on:hover,.cp-basis-b.on:hover{color:#00160e;}
+  .cp-basis-b.dim{opacity:.35;pointer-events:none;}
   .cp-inds{display:flex;gap:4px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding:8px 18px;margin:0 18px;width:calc(100% - 36px);box-sizing:border-box;}
   .cp-ind{font-family:var(--mono);font-size:9px;color:var(--tx3);background:transparent;border:1px solid var(--line2);border-radius:2px;padding:3px 8px;cursor:pointer;letter-spacing:.05em;transition:all .12s;}
   .cp-ind:hover{border-color:var(--acc);color:var(--acc);}
@@ -109,7 +146,14 @@
   .cp-ind.dim{opacity:.35;pointer-events:none;}
   .cp-reset{font-family:var(--mono);font-size:9px;color:var(--tx2);background:var(--bg3);border:1px solid var(--line2);border-radius:2px;padding:3px 8px;cursor:pointer;letter-spacing:.05em;margin-left:auto;}
   .cp-reset:hover{border-color:var(--acc);color:var(--acc);}
-  .cp-legend{font-family:var(--mono);font-size:9px;color:var(--tx3);display:flex;gap:10px;flex-wrap:wrap;padding:0 18px 8px;}
+  /* drawing-tool row: the tools the reader places on the candles themselves */
+  .cp-tools{display:flex;gap:4px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding:8px 18px;margin:0 18px;width:calc(100% - 36px);box-sizing:border-box;}
+  .cp-lbl{font-family:var(--mono);font-size:8px;color:var(--tx3);letter-spacing:.12em;margin-right:2px;}
+  .cp-len{font-family:var(--mono);font-size:10px;color:var(--tx);background:var(--bg3);border:1px solid var(--line2);border-radius:2px;padding:2px 4px;width:46px;text-align:center;}
+  .cp-len:focus{outline:none;border-color:var(--acc);}
+  .cp-dcount{font-family:var(--mono);font-size:9px;color:var(--tx3);margin-left:auto;letter-spacing:.04em;}
+  .cp-legend{font-family:var(--mono);font-size:9px;color:var(--tx3);display:flex;gap:12px;flex-wrap:wrap;padding:0 18px 8px;min-height:11px;}
+  .cp-legend .na{color:#e0a340;}
   .cp-stat{font-family:var(--mono);font-size:11px;color:var(--tx2);margin-left:auto;}
   .cp-chart{height:420px;position:relative;margin:10px 18px 18px;}
   @media(max-width:700px){.cp-chart{height:300px;}}
@@ -175,19 +219,36 @@
         <button class="cp-range" data-rng="10Y" onclick="cpSetRange('10Y')">10Y</button>
         <button class="cp-range" data-rng="ALL" onclick="cpSetRange('ALL')">ALL</button>
       </div>
+      <div class="cp-basis" id="cpBasisBtns">
+        <button class="cp-basis-b on" data-basis="splits" onclick="cpSetBasis('splits')">SPLIT</button>
+        <button class="cp-basis-b" data-basis="dividends" onclick="cpSetBasis('dividends')">+DIV</button>
+      </div>
       <div class="cp-stat" id="cpStat">-</div>
     </div>
+    <div class="cp-tools" id="cpTools">
+      <span class="cp-lbl">DRAW</span>
+      <button class="cp-ind" data-tool="trend" onclick="cpSetTool('trend')">TRENDLINE</button>
+      <button class="cp-ind" data-tool="ray" onclick="cpSetTool('ray')">RAY</button>
+      <button class="cp-ind" data-tool="hline" onclick="cpSetTool('hline')">H-LINE</button>
+      <button class="cp-ind" data-tool="vline" onclick="cpSetTool('vline')">V-LINE</button>
+      <button class="cp-ind" data-tool="zone" onclick="cpSetTool('zone')">ZONE</button>
+      <button class="cp-ind" data-tool="erase" onclick="cpSetTool('erase')">ERASE</button>
+      <button class="cp-reset" onclick="cpClearDrawings()">CLEAR ALL</button>
+      <span class="cp-dcount" id="cpDrawCount">0 drawings</span>
+    </div>
     <div class="cp-inds" id="cpInds">
-      <button class="cp-ind" data-ind="sma20" onclick="cpToggleInd('sma20')">SMA20</button>
-      <button class="cp-ind" data-ind="sma50" onclick="cpToggleInd('sma50')">SMA50</button>
-      <button class="cp-ind" data-ind="sma200" onclick="cpToggleInd('sma200')">SMA200</button>
-      <button class="cp-ind" data-ind="ema20" onclick="cpToggleInd('ema20')">EMA20</button>
-      <button class="cp-ind" data-ind="bb" onclick="cpToggleInd('bb')">BBANDS</button>
-      <button class="cp-ind" data-ind="vol" onclick="cpToggleInd('vol')">VOL</button>
-      <button class="cp-ind" data-ind="rsi" onclick="cpToggleInd('rsi')">RSI</button>
-      <button class="cp-ind" data-ind="macd" onclick="cpToggleInd('macd')">MACD</button>
+      <span class="cp-lbl">IND</span>
+      <button class="cp-ind" data-ind="sma" onclick="cpToggleInd('sma')" title="Simple moving average of the closes">SMA</button>
+      <input class="cp-len" id="cpSmaLen" type="number" min="2" max="500" step="1" value="20" onchange="cpSetLen('sma',this.value)" title="SMA length in bars. Nothing is drawn until this many bars exist.">
+      <button class="cp-ind" data-ind="ema" onclick="cpToggleInd('ema')" title="Exponential moving average of the closes">EMA</button>
+      <input class="cp-len" id="cpEmaLen" type="number" min="2" max="500" step="1" value="20" onchange="cpSetLen('ema',this.value)" title="EMA length in bars. Nothing is drawn until this many bars exist.">
+      <button class="cp-ind" data-ind="bb" onclick="cpToggleInd('bb')" title="Bollinger bands: 20 bar SMA with 2 standard deviations">BBANDS</button>
+      <button class="cp-ind" data-ind="vol" onclick="cpToggleInd('vol')" title="Published volume per bar. A bar with no published volume plots nothing.">VOL</button>
+      <button class="cp-ind" data-ind="rsi" onclick="cpToggleInd('rsi')" title="Wilder RSI, 14 bars">RSI</button>
+      <button class="cp-ind" data-ind="macd" onclick="cpToggleInd('macd')" title="MACD 12/26/9">MACD</button>
       <button class="cp-reset" onclick="cpResetZoom()">RESET ZOOM</button>
     </div>
+    <div class="cp-legend" id="cpLegend"></div>
     <div class="cp-chart" id="cpChart"></div>
   </div>
 </div>
@@ -204,13 +265,33 @@
     <div class="sp-list" id="spList"></div>
   </div>
 </div>
+<script src="_fresh.js"></script>
 <script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
+<!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
+<script src="../../static_data/mx_chart_tools.js"></script>
+<script>
+// The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
+// checkout has not copied it there yet, so fall back to the tracked source that
+// sits beside this panel. Without either copy the panel still runs: it hides the
+// promise of tools it cannot deliver and says so on the indicator line.
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js"><\/script>'); }
+</script>
 <script src="../../static_data/nse_heatmap_charts.js"></script>
 <script src="../../static_data/nse_ir_adapter.js"></script>
 <script>
 (function(){
   "use strict";
-  var ENDPOINT="/api/heatmap";
+  // API BASE (2026-09-28). This panel runs inside an iframe, so the shell's fetch
+  // wrapper - the thing that prepends API_BASE to /api/ paths - does NOT apply here.
+  // A bare "/api/heatmap" therefore resolved against mutxriterminal.com, which has no
+  // backend, so the panel fell back and its colours never came from the live board.
+  // Resolve the base the same way the shell does: the parent window, else ?api=, else none.
+  var API_BASE=(function(){
+    try{ if(window.parent && window.parent.API_BASE && String(window.parent.API_BASE).indexOf("http")===0) return window.parent.API_BASE; }catch(e){}
+    var m=location.search.match(/[?&]api=([^&]+)/);
+    return m ? decodeURIComponent(m[1]) : "";
+  })();
+  var ENDPOINT=API_BASE+"/api/heatmap";
   var EXCHANGES=["JSE","EGX","NGX","NSE"];
   var EOD_MARKETS={NGX:true,NSE:true};
   var POLL_MS=15000;
@@ -224,52 +305,6 @@
   var pollTimer=null;
   var prevByKey={};
 
-  var SAMPLE={
-    JSE:[
-      {ticker:"SOL",name:"Sasol",chgPct:2.10,weight:1200000,sector:"Oil & Gas"},
-      {ticker:"AGL",name:"Anglo American",chgPct:-1.60,weight:1500000,sector:"Mining"},
-      {ticker:"GFI",name:"Gold Fields",chgPct:-0.64,weight:1100000,sector:"Mining"},
-      {ticker:"ANG",name:"AngloGold",chgPct:1.90,weight:800000,sector:"Mining"},
-      {ticker:"IMP",name:"Impala Platinum",chgPct:-1.20,weight:520000,sector:"Mining"},
-      {ticker:"MTN",name:"MTN Group",chgPct:-0.71,weight:900000,sector:"Telecom"},
-      {ticker:"VOD",name:"Vodacom",chgPct:0.42,weight:640000,sector:"Telecom"},
-      {ticker:"TKG",name:"Telkom SA",chgPct:0.30,weight:300000,sector:"Telecom"},
-      {ticker:"SBK",name:"Standard Bank",chgPct:-1.10,weight:980000,sector:"Banks"},
-      {ticker:"FSR",name:"FirstRand",chgPct:0.85,weight:1050000,sector:"Banks"},
-      {ticker:"ABSA",name:"Absa Group",chgPct:0.20,weight:700000,sector:"Banks"},
-      {ticker:"NPN",name:"Naspers",chgPct:-0.80,weight:1400000,sector:"Technology"},
-      {ticker:"SHP",name:"Shoprite",chgPct:1.25,weight:560000,sector:"Retail"},
-      {ticker:"BTI",name:"Brit Am Tobacco",chgPct:-0.35,weight:900000,sector:"Consumer"}
-    ],
-    EGX:[
-      {ticker:"COMI",name:"Commercial Intl Bank",chgPct:2.14,weight:3400000,sector:"Banks"},
-      {ticker:"HRHO",name:"EFG Holding",chgPct:1.10,weight:1200000,sector:"Banks"},
-      {ticker:"FAITA",name:"Faisal Islamic",chgPct:0.30,weight:400000,sector:"Banks"},
-      {ticker:"TMGH",name:"Talaat Moustafa",chgPct:-0.40,weight:900000,sector:"REIT / Property"},
-      {ticker:"PHDC",name:"Palm Hills",chgPct:-1.05,weight:520000,sector:"REIT / Property"},
-      {ticker:"ESRS",name:"Ezz Steel",chgPct:0.80,weight:650000,sector:"Industrials"},
-      {ticker:"SWDY",name:"Elsewedy Electric",chgPct:1.42,weight:780000,sector:"Industrials"},
-      {ticker:"EAST",name:"Eastern Company",chgPct:-0.22,weight:430000,sector:"Consumer"}
-    ],
-    NGX:[
-      {ticker:"MTNN",name:"MTN Nigeria",chgPct:1.20,weight:900000,sector:"Telecom",eod:true},
-      {ticker:"AIRTELAF",name:"Airtel Africa",chgPct:-0.60,weight:700000,sector:"Telecom",eod:true},
-      {ticker:"DANGCEM",name:"Dangote Cement",chgPct:0.45,weight:1100000,sector:"Industrials",eod:true},
-      {ticker:"BUACEMENT",name:"BUA Cement",chgPct:-0.30,weight:600000,sector:"Industrials",eod:true},
-      {ticker:"GTCO",name:"Guaranty Trust",chgPct:2.05,weight:850000,sector:"Banks",eod:true},
-      {ticker:"ZENITHBANK",name:"Zenith Bank",chgPct:1.35,weight:800000,sector:"Banks",eod:true},
-      {ticker:"NB",name:"Nigerian Breweries",chgPct:-0.85,weight:420000,sector:"Food & Beverage",eod:true}
-    ],
-    NSE:[
-      {ticker:"SCOM",name:"Safaricom",chgPct:1.38,weight:900000,sector:"Telecom",eod:true},
-      {ticker:"EQTY",name:"Equity Group",chgPct:0.34,weight:640000,sector:"Banks",eod:true},
-      {ticker:"KCB",name:"KCB Group",chgPct:-0.64,weight:520000,sector:"Banks",eod:true},
-      {ticker:"COOP",name:"Co-op Bank",chgPct:0.28,weight:300000,sector:"Banks",eod:true},
-      {ticker:"EABL",name:"EA Breweries",chgPct:0.19,weight:410000,sector:"Food & Beverage",eod:true},
-      {ticker:"BATK",name:"BAT Kenya",chgPct:-0.42,weight:250000,sector:"Consumer",eod:true},
-      {ticker:"KEGN",name:"KenGen",chgPct:0.90,weight:280000,sector:"Utilities",eod:true}
-    ]
-  };
 
   function $(id){return document.getElementById(id);}
   function lerp(a,b,t){
@@ -278,8 +313,14 @@
     return "#"+c(0)+c(1)+c(2);
   }
   function color(chg){
-    if(chg==null)return "#2a2a2a";
+    if(chg==null)return "#2a2a2a";        // nothing published: grey, label shows "-"
     var c=Math.max(-CLAMP,Math.min(CLAMP,chg));
+    // ZERO IS NOT MISSING (2026-09-29). A security that traded and closed unchanged
+    // carries chgPct 0, and lerping from #141414 painted it the same near-black as
+    // the page. 49 JSE names (ACT, ADW, AOO, APH and others) read as empty tiles
+    // while the watchlist showed them priced with +0.00%. Flat now gets a visible
+    // neutral so "unchanged" looks different from "we have no figure".
+    if(c===0)return "#3f3f3f";
     return c>=0?lerp("#141414","#33e29a",c/CLAMP):lerp("#141414","#f87171",(-c)/CLAMP);
   }
   function txtColor(chg){
@@ -390,7 +431,6 @@
         node.style.alignItems=(hmView==="sectors")?"center":"stretch";
         node.style.justifyContent=(hmView==="sectors")?"center":"stretch";
         node.style.display=(hmView==="sectors")?"flex":"block";
-        node.title="View "+d.sector+" securities";
         // SECTORS view: the whole industry tile opens the sector panel.
         // ALL view: cells sit on top, so only the label stays clickable.
         if(hmView==="sectors"){
@@ -404,7 +444,9 @@
         var c=d.c;
         if(!node){node=document.createElement("div");node.className="cell enter";node.dataset.key=key;
           node.innerHTML='<span class="ct"></span><span class="cc"></span>';node.title=c.name;
-          node.onclick=(function(cell){return function(){openChart(cell);};})(c);
+          // A tile asks what to do rather than deciding. The panel's own graph
+          // is still one keystroke away, so nothing that worked before is lost.
+          node.onclick=(function(cell){return function(ev){tmOpen(cell,ev);};})(c);
           canvas.appendChild(node);}
         else if(node.classList.contains("enter")){node.classList.remove("enter");}
         node.style.left=d.x+"px";node.style.top=d.y+"px";node.style.width=d.w+"px";node.style.height=d.h+"px";
@@ -425,14 +467,67 @@
     Object.keys(existing).forEach(function(key){if(!want[key])canvas.removeChild(existing[key]);});
   }
 
-  function setStatus(live){
-    $("dot").className="dot "+(live?"live":"sample");
-    $("statusTxt").textContent=live?"LIVE - polling "+(POLL_MS/1000)+"s":"SAMPLE";
+  // status is honest about WHERE the rows came from: a live exchange feed, a
+  // dated snapshot on disk, or nothing at all. There is no SAMPLE state any
+  // more - a heatmap of invented prices must never be shown.
+  // A MAP HAS TO SAY WHAT SIZES ITS TILES. The same picture means two
+  // different things depending on whether a big tile is a big company or a
+  // busy one, and a reader cannot tell them apart by looking. The basis is
+  // printed next to the as-of stamp, and it is read from the rows rather than
+  // assumed, so a fallback to traded value says so instead of passing itself
+  // off as market cap.
+  function basisText(){
+    return " \u00b7 sized by " + SIZE_BASIS;
+  }
+  function setStatus(mode,note){
+    if(mode==="live"){ $("dot").className="dot live"; $("statusTxt").textContent="LIVE"+basisText(); return; }
+    if(mode==="snapshot"){ $("dot").className="dot"; $("statusTxt").textContent="SNAPSHOT"+(note?" "+note:"")+basisText(); return; }
+    $("dot").className="dot"; $("statusTxt").textContent="data unavailable";
+  }
+  // A fetch that SUCCEEDED is not a live feed. Every path here can be served the
+  // dated static_data/heatmap_<EX>.json (the deployed build reads exactly that
+  // file), and that file carries its own as-of stamp - "NSE 14/10/2026 17:04
+  // GMT+3 (closed)" for NSE, "2026-10-13" for EGX, "2026-10-14" for JSE and NGX -
+  // so the status comes from the payload itself, never from the fact that rows
+  // arrived. A payload that stamps itself is a SNAPSHOT and prints that stamp,
+  // date and open or closed state together; ONLY a payload with no as-of stamp at
+  // all - a running board - may say LIVE. SNAPSHOT keeps the plain dot: a green
+  // pulsing live dot over a dated file is a false claim about the data.
+  function asOfText(d){
+    var s = (d && (d.asOf || d.as_of || d.generated)) || "";
+    return String(s).replace(/\s+/g," ").trim();
+  }
+  function setStatusFromPayload(d){
+    var t = asOfText(d);
+    if(t){ setStatus("snapshot", t); return; }
+    setStatus("live");
   }
 
   // ---- sector drill-down: click a sector label or a cell to see the
   //      securities in that industry ----
-  var currentRows=[];
+  var currentRows=[], SIZE_BASIS="market cap";
+  // THE REDRAW THE SHELL CAN ASK FOR. Everything in this panel lives inside one
+  // closure, so neither the window layer nor a resize observer outside it can reach
+  // draw(). This is the only door in: redraw the map at whatever box the canvas now
+  // has. It is what makes a dragged, filled or restored window show a map that fits
+  // it instead of a map laid out for the size it used to be.
+  window.__hmRefit=function(){
+    if(!currentRows.length) return false;
+    // DRAW AFTER THE LAYOUT, NOT DURING IT. draw() reads the canvas box and lays the
+    // map out to it, so calling it in the same task that changed the box measured the
+    // OLD size and redrew the old map: the map then sat at the top of a taller canvas,
+    // which is exactly the empty band this is here to remove. Two frames of delay
+    // guarantees the browser has laid the new box out before it is measured.
+    try{ draw(currentRows); return true; }catch(e){ window.__hmRefitErr=String(e&&e.message||e); return false; }
+  };
+  window.addEventListener("message",function(ev){
+    var d=ev&&ev.data;
+    if(d&&d.mtRefit){
+      // the caller changed the box a moment ago; one task later the browser has laid
+      // it out and the draw measures the size the reader actually gave the window
+      setTimeout(function(){ window.__hmRefit(); }, 60);
+    }
+  });
   function openSector(sector){
     var rows=currentRows.filter(function(r){return (r.sector||"Other")===sector;});
     var panel=$("sectorPanel");
@@ -458,13 +553,13 @@
       $("spList").innerHTML=sorted.map(function(r){
         var cls=r.chgPct==null?"":(r.chgPct>=0?"up":"down");
         var sign=r.chgPct==null?"":(r.chgPct>=0?"+":"");
-        var px=r.price!=null?Number(r.price).toLocaleString(undefined,{maximumFractionDigits:2}):"—";
+        var px=r.price!=null?Number(r.price).toLocaleString(undefined,{maximumFractionDigits:2}):"-";
         var sym=r.ticker||"";
         return '<div class="sp-row" data-sym="'+esc(sym)+'">'+
           '<span class="tkr">'+esc(sym)+'</span>'+
           '<span class="nm">'+esc(r.name||"")+'</span>'+
           '<span class="px">'+esc(px)+'</span>'+
-          '<span class="chg '+cls+'">'+esc(r.chgPct==null?"—":sign+r.chgPct.toFixed(2)+"%")+'</span>'+
+          '<span class="chg '+cls+'">'+esc(r.chgPct==null?"-":sign+r.chgPct.toFixed(2)+"%")+'</span>'+
           '</div>';
       }).join("");
       // staggered entrance: each row slides in 30ms after the previous
@@ -487,30 +582,94 @@
   function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
     // close on backdrop click
   document.addEventListener("click",function(e){if(e.target&&e.target.id==="sectorPanel")e.target.classList.remove("open");});
+  // WHAT SIZES A TILE, AND WHY THE SCALE DEPENDS ON IT.
+  //
+  // The rows now arrive sized by MARKET CAP (rebuild_heatmaps.py), with traded
+  // value kept only for a security whose share count is not sourced. Each row
+  // says which it is in weightBasis, and the two cannot share a scale:
+  //
+  //   turnover  must be log-scaled. Dollar volumes here span 20K to 50B, about
+  //             2.5 million to one, and on raw ratios every small cap is a
+  //             sliver. log10 compresses that to roughly 6:1.
+  //
+  //   marketCap must NOT be. A treemap of a market is read as "how much of
+  //             this market is that company", and only the raw number says it.
+  //             Log10 would put Safaricom at 12.1 against a small bank at 8,
+  //             a ratio of 1.5:1 for a company that is genuinely about half
+  //             the Nairobi board: a map where everything looks the same size
+  //             is not a map. TradingView sizes on the raw cap for the same
+  //             reason.
+  //
+  // So the scale follows the basis the rows actually carry, decided once per
+  // load from the rows themselves rather than assumed, because the live
+  // /api/heatmap route may still send turnover weights.
   function normalize(rows){
+    var byCap = rows.filter(function(x){ return x.weightBasis === "marketCap"; }).length;
+    var useCap = byCap > rows.length / 2;
+    SIZE_BASIS = useCap ? "market cap" : "traded value";
+    // a security with no sourced share count cannot be placed on a cap scale,
+    // so it takes the smallest tile on the map rather than being sized by a
+    // measure the rest of the map is not using
+    var floor = 0;
+    if(useCap){
+      var caps = rows.map(function(x){ return Number(x.marketCap) || 0; })
+                     .filter(function(v){ return v > 0; }).sort(function(a,b){return a-b;});
+      floor = caps.length ? caps[0] * 0.6 : 1;
+    }
     return rows.map(function(x){
-      var rawW = x.weight||x.volume||x.mcap||1;
-      // log-scale the size metric: dollar volumes span 20K -> 50B (2.5M:1),
-      // raw ratios make the small caps invisible. log10 compresses to ~6:1.
-      var w = Math.max(1, Math.log10(1 + rawW));
+      var w;
+      if(useCap){
+        w = Number(x.marketCap) || Number(x.weight) || 0;
+        w = (w > 0 && x.weightBasis === "marketCap") ? w : floor;
+      }else{
+        var rawW = x.weight||x.volume||x.mcap||1;
+        w = Math.max(1, Math.log10(1 + rawW));
+      }
       return {ticker:x.short||x.ticker||(x.sym||"").split(".")[0],name:x.name,
         sym:x.sym||x.ticker||null,
         chgPct:(x.chgPct==null?null:Number(x.chgPct)),weight:w,
+        marketCap:(Number(x.marketCap)||null),
+        sized:(useCap && x.weightBasis === "marketCap") ? "cap" : (useCap ? "unsourced" : "turnover"),
         sector:x.sector||"Other",eod:!!x.eod||!!EOD_MARKETS[activeEx]};
     });
   }
-  function load(){
-    fetch(ENDPOINT+"?exchange="+encodeURIComponent(activeEx))
-      .then(function(r){if(!r.ok)throw 0;return r.json();})
+  // ONE SOURCE: static_data/heatmap_<EX>.json, built with the board the watchlist,
+  // the company sheet and every other panel read. /api/heatmap is not asked any more
+  // (2026-12-15): it answers from an old list with no date on it, so whenever the
+  // back end was up this map said LIVE over stale figures, ABSA +0.20% on a day the
+  // board closed it at -2.57%. If the file fails the canvas goes to an honest empty
+  // state.
+  function load(){ loadSnapshot(); }
+  function loadSnapshot(){
+    // A POLL HAS TO ASK A QUESTION THE CACHE CANNOT ANSWER. _fresh.js stamps
+    // every static_data read with ?v=<build>, which is right for an ordinary
+    // read - it makes the url stable, so repeat reads are served from cache -
+    // and exactly wrong for this one. A panel left open holds the build stamp
+    // it loaded with, so every fifteen seconds this asked for a url the
+    // browser already had an answer for, and was handed that same answer for
+    // as long as the window stayed up. The map looked like it was polling and
+    // was not. Its own time stamp makes each poll a real question, and the
+    // wrapper leaves the url alone because it already carries a query string.
+    fetch("../../static_data/heatmap_"+encodeURIComponent(activeEx)+".json?t="+Date.now(),
+          {cache:"no-store"})
+      .then(function(r){ if(!r.ok) throw 0; return r.json(); })
       .then(function(d){
-        var rows;
-        if(d.sectors){rows=[];d.sectors.forEach(function(s){(s.cells||[]).forEach(function(c){c.sector=s.sector;rows.push(c);});});}
-        else rows=d.stocks||[];
-        draw(normalize(rows));setStatus(true);
+        var rows=d.stocks||[];
+        if(!rows.length) throw 0;
+        draw(normalize(rows));
+        setStatusFromPayload(d);
       })
-      .catch(function(){
-        draw(normalize(SAMPLE[activeEx]||[]));setStatus(false);
-      });
+      .catch(function(){ showNoData(); });
+  }
+  function showNoData(){
+    var canvas=$("canvas");
+    while(canvas.firstChild) canvas.removeChild(canvas.firstChild);
+    currentRows=[];
+    var m=document.createElement("div");
+    m.style.cssText="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;color:var(--tx3);font-family:var(--mono);font-size:12px;line-height:1.6";
+    m.textContent="No heatmap data available for "+activeEx+".";
+    canvas.appendChild(m);
+    setStatus("none");
   }
   function startPolling(){if(pollTimer)clearInterval(pollTimer);pollTimer=setInterval(load,POLL_MS);}
   function tabs(){
@@ -521,13 +680,180 @@
   function init(){
     tabs();$("exLabel").textContent=activeEx;load();startPolling();
     var rt;window.addEventListener("resize",function(){clearTimeout(rt);rt=setTimeout(load,200);});
+    // A MAP IS DRAWN TO THE BOX IT IS DRAWN IN, so a box that changes needs a new map.
+    // This watches the canvas itself, which covers the window being dragged, filled or
+    // restored, and it redraws in place rather than reloading the panel, so the data
+    // request is not repeated on every pixel of a drag.
+    (function(){
+      var cv=$("canvas"), lastH=0, lastW=0, t=null;
+      function refit(){
+        var w=cv.clientWidth||0, h=cv.clientHeight||0;
+        if(!w||!h) return;
+        if(Math.abs(w-lastW)<8 && Math.abs(h-lastH)<8) return;
+        lastW=w; lastH=h;
+        if(window.__hmRefit) window.__hmRefit();
+      }
+      if(window.ResizeObserver){
+        try{ new ResizeObserver(function(){ clearTimeout(t); t=setTimeout(refit,90); }).observe(cv); }catch(e){}
+      }
+      // both signals are watched: a panel window resized by the layer fires a resize
+      // in this frame, and a canvas box that changes on its own fires the observer
+      window.addEventListener("resize", function(){ clearTimeout(t); t=setTimeout(refit,120); });
+      setTimeout(refit, 60);
+    })();
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
 
     // ===== Security chart (candles/line, 1D/1M/1Y/ALL) - reliable in-house
   // renderer using static_data/history (no third-party iframe) =====
-  var cpType="candle", cpRange="1D", cpChart=null, cpSeries=null, cpBarsDaily=[], cpBarsMax=[], cpName="", cpTkr="", cpCellPrice=null, cpCellChg=null, cpCellCur="", cpCellVol=null, cpBothDone=false,
-      cpInds={sma20:false,sma50:false,sma200:false,ema20:false,bb:false,vol:false,rsi:false,macd:false};
+  var cpType="candle", cpRange="1D", cpChart=null, cpSeries=null, cpBarsDaily=[], cpBarsMax=[], cpDivBars=[], cpName="", cpTkr="", cpCellPrice=null, cpCellChg=null, cpCellCur="", cpCellVol=null, cpBothDone=false, cpBasis="", cpBasisMode="splits",
+      cpHistoryKey="", cpTA=null, cpPlotted=0, cpMonthlyOnly=false,
+      cpInds={sma:false,smaLen:20,ema:false,emaLen:20,bb:false,vol:false,rsi:false,macd:false};
+  // Indicator choices and lengths persist per browser under a NEW key
+  // (mt_chart_inds_v1). No existing key is renamed, so nothing a reader already
+  // saved is invalidated. Absent or unreadable state simply keeps the defaults.
+  (function(){
+    try{
+      var I = window.MXChartTools && window.MXChartTools.loadInds && window.MXChartTools.loadInds();
+      if(!I) return;
+      ["sma","ema","bb","vol","rsi","macd"].forEach(function(k){ if(I[k] != null) cpInds[k] = !!I[k]; });
+      ["smaLen","emaLen"].forEach(function(k){ var n = Math.round(Number(I[k])); if(isFinite(n) && n >= 2 && n <= 500) cpInds[k] = n; });
+    }catch(e){}
+  })();
+  // The archive is drawn exactly as TradingView draws its default chart: split
+  // adjusted, NOT dividend adjusted. Every series file states its own basis
+  // ("splits"). The basis is shown by the SPLIT/+DIV toggle's selected state, and
+  // only there, so that state must stay correct. A clearly named <key>.div.json
+  // sidecar, when the dividend builder has written one, lets the reader switch to
+  // the dividend-adjusted series, which is NOT TradingView's default.
+  function cpBasisLabel(){
+    if(cpBasisMode === "dividends" && cpDivBars.length) return "split- and dividend-adjusted (NOT TradingView default)";
+    return "split-adjusted, dividends not adjusted (TradingView default)";
+  }
+  function cpActiveDaily(){
+    return (cpBasisMode === "dividends" && cpDivBars.length) ? cpDivBars : cpBarsDaily;
+  }
+  function cpPaintBasisBtns(){
+    var hasDiv = cpDivBars.length > 0;
+    Array.prototype.forEach.call(document.querySelectorAll(".cp-basis-b"), function(b){
+      var isDiv = b.getAttribute("data-basis") === "dividends";
+      if(isDiv && !hasDiv) b.classList.add("dim"); else b.classList.remove("dim");
+      b.classList.toggle("on", b.getAttribute("data-basis") === cpBasisMode);
+    });
+  }
+  function cpSetBasis(mode){
+    cpBasisMode = (mode === "dividends" && cpDivBars.length) ? "dividends" : "splits";
+    cpPaintBasisBtns();
+    cpRender();
+  }
+  /* ---- THE TILE MENU ------------------------------------------------------
+     A tile names one security and there are three useful things to do with it:
+     read its card, chart it on the desk, or put it in the COMPANY PROFILE rail. Clicking
+     a tile used to open this panel's own small chart and nothing else, so the
+     board could show you a mover and then offer no way to act on it.
+
+     All three are the shell's work, so they are asked for by message and the
+     shell opens the window (see the mx-open handler there). Opened standalone,
+     with no shell listening, they fall back to navigating this frame to the
+     security's own page, so the panel is still useful on its own. */
+  // THIS PANEL OWNS ITS OWN TILE CLICK. The shell watches every panel frame and
+  // publishes a security when a click names one, which is right for a panel
+  // whose rows ARE the selection. Here the click opens a menu instead, and that
+  // publish re-pointed this very frame and reloaded the menu out of existence
+  // while the reader was reading it. The flag says: leave this click alone.
+  try{ document.documentElement.dataset.mxSelfSelect = "menu"; }catch(e){}
+  var TM = null, tmCell = null;
+  function tmEl(){
+    if(TM) return TM;
+    TM = document.createElement("div");
+    TM.className = "tm";
+    TM.innerHTML =
+      '<div class="tm-h"><b id="tmT"></b><span id="tmN"></span></div>' +
+      '<button class="tm-i" data-a="FOCUS"><span class="tm-k">F</span>Open FOCUS</button>' +
+      '<button class="tm-i" data-a="CHART"><span class="tm-k">C</span>Open CHART</button>' +
+      '<button class="tm-i" data-a="MARKET"><span class="tm-k">M</span>Show in COMPANY PROFILE</button>';
+    // NO "graph it here". The CHART panel draws the same security properly, in
+    // a window the reader can keep, size and put beside another one, so a
+    // second way to draw it inside this panel was a choice between two things
+    // that do the same job. The panel's own chart is still reached by drilling
+    // into a sector and picking a row, which is a different gesture entirely.
+    document.body.appendChild(TM);
+    TM.addEventListener("click", function(ev){
+      var b = ev.target.closest ? ev.target.closest(".tm-i") : null;
+      if(!b) return;
+      ev.stopPropagation();
+      tmDo(b.getAttribute("data-a"));
+    });
+    return TM;
+  }
+  // Closing hides the menu and nothing else. It used to drop the security as
+  // well, and tmDo reads that security AFTER closing, so anything that closed
+  // the menu a moment early left every item doing nothing at all: the menu
+  // vanished, no window opened, and no error was thrown to say why. The subject
+  // lives on the element now (see tmOpen), so an action cannot lose it.
+  function tmClose(){ if(TM) TM.classList.remove("on"); }
+  function tmOpen(c, ev){
+    if(!c) return;
+    tmCell = c;
+    var el = tmEl();
+    var tk = c.ticker || c.sym || c.short || "";
+    el.dataset.sym = String(tk).toUpperCase();
+    el.querySelector("#tmT").textContent = String(tk).toUpperCase() + "  ·  " + activeEx;
+    el.querySelector("#tmN").textContent = c.name || "";
+    el.classList.add("on");
+    // Place it at the pointer, then pull it back inside the panel if it would
+    // hang off an edge. A menu that opens half outside its own frame cannot be
+    // clicked: the frame clips it and there is no scrolling to it.
+    var pad = 6, r = el.getBoundingClientRect();
+    var x = (ev && ev.clientX != null) ? ev.clientX : 20;
+    var y = (ev && ev.clientY != null) ? ev.clientY : 20;
+    x = Math.max(pad, Math.min(x, window.innerWidth - r.width - pad));
+    y = Math.max(pad, Math.min(y, window.innerHeight - r.height - pad));
+    el.style.left = Math.round(x) + "px";
+    el.style.top = Math.round(y) + "px";
+    var first = el.querySelector(".tm-i");
+    if(first) first.focus();
+  }
+  function tmDo(action){
+    var c = tmCell;
+    // The ticker is read off the menu itself, not off a variable that something
+    // else might have cleared between opening the menu and choosing from it.
+    var sym = String((TM && TM.dataset.sym) || (c && (c.ticker || c.sym || c.short)) || "").trim();
+    tmClose();
+    if(!sym) return;
+    var sent = false;
+    try{
+      if(window.parent && window.parent !== window){
+        window.parent.postMessage({type:"mx-open", sym:sym, ex:activeEx, cmd:action}, location.origin);
+        sent = true;
+      }
+    }catch(e){ sent = false; }
+    if(sent) return;
+    // Standalone, with no shell to ask: go to the page itself. MARKET has no
+    // standalone equivalent (the rail belongs to the terminal), so it lands on
+    // the security's own card, which is the nearest thing to it.
+    var page = (action === "CHART") ? "mx_chart.html" : "mx_focus.html";
+    location.href = page + "?ex=" + encodeURIComponent(activeEx) + "&sym=" + encodeURIComponent(sym);
+  }
+  document.addEventListener("click", function(ev){
+    if(!TM || !TM.classList.contains("on")) return;
+    if(TM.contains(ev.target)) return;
+    tmClose();
+  }, true);
+  document.addEventListener("keydown", function(ev){
+    if(!TM || !TM.classList.contains("on")) return;
+    var k = String(ev.key || "").toUpperCase();
+    if(k === "ESCAPE"){ ev.preventDefault(); tmClose(); return; }
+    if(k === "F" || k === "C" || k === "M"){
+      ev.preventDefault();
+      tmDo(k === "F" ? "FOCUS" : k === "C" ? "CHART" : "MARKET");
+    }
+  });
+  // NO blur HANDLER HERE. This panel runs in a frame, and focus crosses frames
+  // constantly: focusing the menu's first item was itself enough to fire blur a
+  // moment later and shut the menu the reader had only just opened. Clicking
+  // away and Escape are the two gestures that mean close, and they are enough.
+
   function openChart(c){
     if(!c) return;
     cpName = c.name || c.ticker || "";
@@ -540,21 +866,78 @@
     $("cpSub").textContent = cpName;
     $("cpStat").textContent = "loading…";
     document.getElementById("chartPanel").classList.add("open");
-    var sym = (c.sym || c.ticker || "").replace(/\//g, "_");
-    var histBase = sym;
-    // NSE/NGX history files are prefixed with the exchange (NSE_SCOM.json)
-    if(activeEx === "NSE" || activeEx === "NGX"){
-      var shortSym = sym.split(".")[0];
-      histBase = activeEx + "_" + shortSym;
+    // History keys are per exchange AND per security. NSE/NGX archives are
+    // prefixed with the exchange and carry no suffix (NSE_SCOM.json,
+    // NGX_DANGCEM.json). JSE archives are "<TICKER>.JO". The EGX mixes the bare
+    // ticker ("AALR.CA") with the ISIN ("EGS60121C018.CA"), so a bare-ticker
+    // lookup (COMI) finds no file and the candle draws empty for exactly the
+    // names a reader opens first. Build the candidate keys from the row's own
+    // sym/code first - the market key IS the file key - then the ticker forms,
+    // and use the first history file that actually loads.
+    function phKeys(){
+      var out = [];
+      function add(k){
+        k = String(k == null ? "" : k).replace(/\//g, "_").toUpperCase();
+        if (k && out.indexOf(k) < 0) out.push(k);
+      }
+      if(activeEx === "NSE" || activeEx === "NGX"){
+        add(activeEx + "_" + String(c.sym || c.ticker || c.short || "").split(".")[0]);
+        return out;
+      }
+      var exSuf = activeEx === "JSE" ? ".JO" : (activeEx === "EGX" ? ".CA" : "");
+      [c.sym, c.code, c.ticker, c.short].forEach(function(v){
+        v = String(v == null ? "" : v).replace(/\//g, "_").toUpperCase();
+        if(!v) return;
+        if(/\.[A-Za-z]{2}$/.test(v)) add(v);
+        else if(exSuf) add(v.split(".")[0] + exSuf);
+        add(v.split(".")[0]);
+      });
+      return out;
     }
-    cpBarsDaily = []; cpBarsMax = []; cpBothDone = false;
-    fetch("../../static_data/history/" + encodeURIComponent(histBase) + ".json")
-      .then(function(r){ if(!r.ok) throw 0; return r.json(); })
-      .then(function(d){ cpBarsDaily = d.bars || []; cpBothDone = true; cpRender(); })
+    function phFetch(suffix){
+      var keys = phKeys(), i = 0;
+      function next(){
+        if(i >= keys.length) return Promise.resolve(null);
+        var k = keys[i++];
+        return fetch("../../static_data/history/" + encodeURIComponent(k) + (suffix || "") + ".json")
+          .then(function(r){ if(!r.ok) throw 0; return r.json(); })
+          .then(function(d){
+            if(!(d && d.bars && d.bars.length)) return next();
+            // Whichever history file for this security loads first (the daily
+            // series, or its .div / .max sidecar, all of which name the same
+            // security) fixes the key the drawings are filed under. Doing it on
+            // the first load rather than only on the daily one stops a drawing
+            // made in the first moments from being filed under a fallback name.
+            if(!cpHistoryKey) cpHistoryKey = k;
+            return d;
+          })
+          .catch(next);
+      }
+      return next();
+    }
+    // The bars are normalised exactly as mx_chart.html normalises them: a price
+    // that will not read as a number stays null, and a bar with no time or no
+    // close is dropped outright rather than being drawn as a candle built out of
+    // nothing. The two views therefore hold the same rows, not the same file read
+    // two ways.
+    function normBars(d){
+      if(!(d && d.bars)) return [];
+      return d.bars.map(function(b){
+        return {t: b.t, o: num(b.o), h: num(b.h), l: num(b.l), c: num(b.c), v: num(b.v)};
+      }).filter(function(b){ return b.t != null && b.c != null; });
+    }
+    cpBarsDaily = []; cpBarsMax = []; cpDivBars = []; cpBothDone = false; cpBasis = ""; cpBasisMode = "splits"; cpHistoryKey = ""; cpMonthlyOnly = false;
+    if(cpTA){ try{ cpTA.destroy(); }catch(e){} cpTA = null; }
+    cpPaintBasisBtns();
+    phFetch("")
+      .then(function(d){ cpBarsDaily = normBars(d); cpBasis = (d && (d.basis || d.adjusted)) || ""; cpBothDone = true; cpRender(); })
       .catch(function(){ cpBarsDaily = []; cpBothDone = true; cpRender(); });
-    fetch("../../static_data/history/" + encodeURIComponent(histBase) + ".max.json")
-      .then(function(r){ if(!r.ok) throw 0; return r.json(); })
-      .then(function(d){ cpBarsMax = d.bars || []; cpRender(); })
+    // the clearly named dividend-adjusted sidecar, when one exists
+    phFetch(".div")
+      .then(function(d){ cpDivBars = normBars(d); cpPaintBasisBtns(); cpRender(); })
+      .catch(function(){ cpDivBars = []; cpPaintBasisBtns(); });
+    phFetch(".max")
+      .then(function(d){ cpBarsMax = normBars(d); cpRender(); })
       .catch(function(){ cpBarsMax = []; cpRender(); });
   }
   function closeChartPanel(){ document.getElementById("chartPanel").classList.remove("open"); }
@@ -568,102 +951,188 @@
     Array.prototype.forEach.call(document.querySelectorAll(".cp-range"), function(b){ b.classList.toggle("on", b.getAttribute("data-rng")===r); });
     cpRender();
   }
+  // ---- ranges: the SAME table mx_chart.html carries ---------------------------
+  // One security has one chart of record. The centre view and the CHART panel
+  // must draw the SAME bars for the same range name, or the two views of a
+  // security disagree about where the series starts. These numbers and names are
+  // byte-for-byte mx_chart.html's RANGE_BARS; change one and change the other in
+  // the same commit. 1D and 1W are this view's names, 5D is the CHART panel's;
+  // all three are 5 bars, because with EOD bars a week IS five sessions.
+  var RANGE_BARS = {"1D":5, "5D":5, "1W":5, "1M":21, "3M":63, "6M":126, "1Y":252, "5Y":1260, "10Y":2600};
   function cpBarsForRange(){
-    // a single real bar still renders as one honest candle (NSE archiver
+    // The source is chosen exactly as mx_chart.html's visibleBars() chooses it:
+    // the daily series, else the monthly aggregate. Earlier this view sliced the
+    // daily series by one window and the monthly file by a DIFFERENT one (1Y was
+    // 260 daily bars, or 12 monthly ones), so a security whose only published
+    // history is monthly drew a different series here than in the CHART panel for
+    // the same range name. One window per name now, in both views.
+    var D = cpActiveDaily();
+    // Never fall back to the monthly series while the DIVIDEND basis is selected:
+    // the monthly file is the SPLITS series, and mixing two bases on one chart is
+    // exactly what this work exists to prevent.
+    var FALLBACK = (cpBasisMode === "dividends") ? [] : cpBarsMax;
+    var src = D.length ? D : FALLBACK;
+    if(!src.length) return [];
+    cpMonthlyOnly = !D.length && !!FALLBACK.length;
+    if(cpRange === "ALL") return src;
+    var n = RANGE_BARS[cpRange] || 126;
+    var v = src.slice(-n);
+    // a single real bar still renders as one honest candle (the NSE archiver
     // accumulates daily) - never show "no data" for a bar we actually have
-    function oneBar(){ return cpBarsDaily.length ? cpBarsDaily.slice(-1) : (cpBarsMax.length ? cpBarsMax.slice(-1) : []); }
-    // 10Y and ALL must read the DAILY series, never the monthly .max aggregate. Reading
-    // the monthly file made long ranges show FEWER, coarser bars than a shorter one (120
-    // monthly at 10Y vs 260 daily at 1Y), left 10Y and ALL byte-identical on any history
-    // under 10 years so pressing either changed nothing, and meant ALL showed a monthly
-    // summary instead of every candle since the first bar. The monthly file is now only
-    // a fallback for a security that has no daily series at all.
-    function pick(dailyN, maxN){
-      var d = cpBarsDaily.slice(-dailyN);
-      return d.length >= 1 ? d : cpBarsMax.slice(-maxN);
-    }
-    if(cpRange === "ALL") return cpBarsDaily.length >= 1 ? cpBarsDaily : cpBarsMax;
-    if(cpRange === "10Y") return pick(2600, 120);
-    if(cpRange === "1Y") return pick(260, 12);
-    if(cpRange === "6M") return pick(130, 6);
-    if(cpRange === "3M") return pick(66, 3);
-    if(cpRange === "1M") return pick(22, 2);
-    if(cpRange === "1W") return pick(7, 1);
-    return pick(5, 1); // 1D - last week of EOD bars (no free intraday feed)
+    return v.length ? v : src.slice(-1);
   }
-  // ===== Technical-analysis indicator helpers (computed over the visible bars) =====
-  function smaOf(vals, n){
-    var out = new Array(vals.length).fill(null), sum = 0;
-    for(var i = 0; i < vals.length; i++){
-      sum += vals[i];
-      if(i >= n) sum -= vals[i - n];
-      if(i >= n - 1) out[i] = sum / n;
+  // ===== Technical-analysis indicators =====
+  // The maths lives in the shared module (mx_chart_tools.js) so this panel and any
+  // other chart draw the same numbers. Every function there returns null where a
+  // window is not filled: an SMA of length 50 has no value for the first 49 bars.
+  function TA(){ return (window.MXChartTools && window.MXChartTools.indicators) || null; }
+  // The window the indicators are computed over is the WHOLE active series, then
+  // projected onto the bars on screen. Computing them over the visible slice alone
+  // blanked a 50 bar average on a 1D view (5 bars) even though 260 bars exist,
+  // which reads as a broken indicator rather than an honest one. Values still come
+  // out null where the window is short, so nothing is invented.
+  function cpIndStack(bars){
+    var I = TA();
+    var full = cpActiveDaily();
+    var useFull = !!(full && full.length >= bars.length && bars.length);
+    var src = useFull ? full : bars;
+    var n = src.length;
+    if(!I) return {missing:true, full:n, shown:bars.length};
+    var closes = src.map(function(b){ var c = Number(b.c); return isFinite(c) ? c : NaN; });
+    var pos = null;
+    function project(arr){
+      if(!useFull) return (arr || []).slice(0, bars.length);
+      if(!pos){ pos = {}; for(var i = 0; i < n; i++) pos[String(src[i].t)] = i; }
+      return bars.map(function(b){ var k = pos[String(b.t)]; return (k == null) ? null : arr[k]; });
     }
-    return out;
-  }
-  function emaOf(vals, n){
-    var out = new Array(vals.length).fill(null), k = 2 / (n + 1), prev = null;
-    for(var i = 0; i < vals.length; i++){
-      prev = (prev == null) ? vals[i] : (vals[i] * k + prev * (1 - k));
-      out[i] = prev;
-    }
-    return out;
-  }
-  function rsiOf(vals, n){
-    var out = new Array(vals.length).fill(null), g = 0, l = 0;
-    for(var i = 1; i < vals.length; i++){
-      var ch = vals[i] - vals[i-1];
-      var up = ch > 0 ? ch : 0, dn = ch < 0 ? -ch : 0;
-      if(i <= n){
-        g += up; l += dn;
-        if(i === n){ var rs = (l === 0) ? 100 : (g / l); out[i] = (l === 0) ? 100 : (100 - 100 / (1 + rs)); }
-      } else {
-        g = (g * (n - 1) + up) / n; l = (l * (n - 1) + dn) / n;
-        var rs2 = (l === 0) ? 100 : (g / l); out[i] = (l === 0) ? 100 : (100 - 100 / (1 + rs2));
-      }
-    }
-    return out;
-  }
-  function macdOf(vals, fast, slow, sig){
-    var emaF = emaOf(vals, fast), emaS = emaOf(vals, slow);
-    var line = vals.map(function(_, i){ return (emaF[i] != null && emaS[i] != null) ? (emaF[i] - emaS[i]) : null; });
-    var clean = line.filter(function(v){ return v != null; });
-    var signalClean = emaOf(clean, sig);
-    var signal = new Array(vals.length).fill(null), hist = new Array(vals.length).fill(null);
-    var si = 0;
-    for(var i = 0; i < vals.length; i++){
-      if(line[i] != null){
-        signal[i] = signalClean[si];
-        hist[i] = line[i] - signal[i];
-        si++;
-      }
-    }
-    return {line: line, signal: signal, hist: hist};
-  }
-  function bbOf(vals, n, k){
-    var mid = smaOf(vals, n);
-    var up = new Array(vals.length).fill(null), lo = new Array(vals.length).fill(null);
-    for(var i = n - 1; i < vals.length; i++){
-      var s = 0;
-      for(var j = i - n + 1; j <= i; j++) s += Math.pow(vals[j] - mid[i], 2);
-      var sd = Math.sqrt(s / n);
-      up[i] = mid[i] + k * sd; lo[i] = mid[i] - k * sd;
-    }
-    return {upper: up, middle: mid, lower: lo};
+    var smaLen = Math.max(2, Math.min(500, Math.round(cpInds.smaLen) || 20));
+    var emaLen = Math.max(2, Math.min(500, Math.round(cpInds.emaLen) || 20));
+    var bb = I.bollinger(closes, 20, 2);
+    var mac = I.macd(closes, 12, 26, 9);
+    return {
+      missing:false, full:n, shown:bars.length, smaLen:smaLen, emaLen:emaLen,
+      sma: project(I.sma(closes, smaLen)),
+      ema: project(I.ema(closes, emaLen)),
+      bb: { upper: project(bb.upper), middle: project(bb.middle), lower: project(bb.lower) },
+      rsi: project(I.rsi(closes, 14)),
+      macd: { line: project(mac.line), signal: project(mac.signal), hist: project(mac.hist) },
+      vol: project(I.volume(src))
+    };
   }
   function fmt(v){ return v >= 1000 ? v.toLocaleString(undefined,{maximumFractionDigits:0}) : (v >= 100 ? v.toFixed(1) : v.toFixed(2)); }
+  // the same number reader mx_chart.html uses. A price that will not read as a
+  // number must come out null, never 0 and never NaN, because every honest empty
+  // state in this panel is built on that distinction.
+  function num(v){ if(v === null || v === undefined || v === "") return null; var n = Number(v); return isNaN(n) ? null : n; }
+  function cpPaintInds(){
+    Array.prototype.forEach.call(document.querySelectorAll(".cp-ind[data-ind]"), function(b){
+      b.classList.toggle("on", !!cpInds[b.getAttribute("data-ind")]);
+    });
+    var s = document.getElementById("cpSmaLen"); if(s) s.value = cpInds.smaLen;
+    var e = document.getElementById("cpEmaLen"); if(e) e.value = cpInds.emaLen;
+  }
+  function cpSaveInds(){
+    if(!(window.MXChartTools && window.MXChartTools.saveInds)) return;
+    window.MXChartTools.saveInds({ sma:!!cpInds.sma, smaLen:cpInds.smaLen, ema:!!cpInds.ema, emaLen:cpInds.emaLen,
+      bb:!!cpInds.bb, vol:!!cpInds.vol, rsi:!!cpInds.rsi, macd:!!cpInds.macd });
+  }
   function cpToggleInd(name){
+    if(!(name in cpInds)) return;
     cpInds[name] = !cpInds[name];
-    Array.prototype.forEach.call(document.querySelectorAll(".cp-ind"), function(b){ b.classList.toggle("on", !!cpInds[b.getAttribute("data-ind")]); });
+    cpSaveInds();
+    cpPaintInds();
+    cpRender();
+  }
+  function cpSetLen(kind, val){
+    var n = Math.round(Number(val));
+    if(!isFinite(n)) n = 20;
+    n = Math.max(2, Math.min(500, n));
+    if(kind === "ema") cpInds.emaLen = n; else cpInds.smaLen = n;
+    cpSaveInds();
+    cpPaintInds();
     cpRender();
   }
   function cpResetZoom(){
     if(cpChart){ try{ cpChart.timeScale().fitContent(); }catch(e){} }
+    if(cpTA) cpTA.redraw();
+  }
+  // ===== Drawing tools (the module does the work; this is the panel wiring) =====
+  function cpPaintTools(){
+    var t = cpTA ? cpTA.toolName() : "none";
+    Array.prototype.forEach.call(document.querySelectorAll(".cp-ind[data-tool]"), function(b){
+      b.classList.toggle("on", b.getAttribute("data-tool") === t);
+    });
+    var box = document.getElementById("cpDrawCount");
+    if(!box) return;
+    var n = cpTA ? cpTA.count() : 0;
+    var words = n + (n === 1 ? " drawing" : " drawings");
+    if(!window.MXChartTools) box.textContent = "drawing tools unavailable";
+    else box.textContent = words;
+  }
+  function cpSetTool(name){
+    if(!cpTA) return;
+    cpTA.setTool(name);
+    cpPaintTools();
+  }
+  function cpClearDrawings(){
+    if(!cpTA) return;
+    cpTA.clearAll();
+    cpPaintTools();
+  }
+  // The drawings of one security are filed under the history key that loaded, so
+  // they come back for the same series and never appear on another security.
+  function cpSecKey(){
+    if(cpHistoryKey) return cpHistoryKey;
+    var t = String(cpTkr || cpName || "").toUpperCase();
+    return t ? (activeEx + ":" + t) : "";
+  }
+  // The newest bar we actually hold, and how old it is. A chart that silently
+  // shows month old bars as the current price is the failure this prevents.
+  function cpStaleness(){
+    var arr = cpActiveDaily();
+    if(!arr || !arr.length) return "";
+    var t = arr[arr.length - 1].t, iso = null;
+    if(typeof t === "number"){ iso = new Date(t * 1000).toISOString().slice(0, 10); }
+    else { var s = String(t).slice(0, 10); if(/^\d{4}-\d{2}-\d{2}$/.test(s)) iso = s; }
+    if(!iso) return "";
+    var ms = Date.parse(iso + "T00:00:00Z");
+    if(!isFinite(ms)) return "";
+    var days = Math.floor((Date.now() - ms) / 86400000);
+    if(days <= 5) return "";
+    return "history ends " + iso + " (" + days + " days old)";
+  }
+  function cpAttachTools(bars){
+    if(cpTA){ try{ cpTA.destroy(); }catch(e){} cpTA = null; }
+    var host = document.getElementById("cpChart");
+    if(!(window.MXChartTools && window.MXChartTools.attach && cpChart && cpSeries && host && bars.length)){
+      cpPaintTools(); return;
+    }
+    // The time domain the anchors are indexed against is the whole active series,
+    // so a line drawn on 1Y is still there (and still anchored to its own bars)
+    // after switching to 1D, exactly as it stays put while panning and zooming.
+    var full = cpActiveDaily();
+    var times = ((full && full.length >= bars.length) ? full : bars).map(function(b){ return String(b.t); });
+    try{
+      cpTA = window.MXChartTools.attach({
+        chart: cpChart, series: cpSeries, host: host,
+        key: cpSecKey(), bars: bars, times: times,
+        onChange: function(){ cpPaintTools(); }
+      });
+    }catch(e){ cpTA = null; }
+    cpPaintTools();
   }
   function cpRender(){
     var bars = cpBarsForRange();
     var box = $("cpChart");
     if(!box) return;
+    // A render that draws no chart must not leave the PREVIOUS security's series
+    // standing. Tearing the old chart down after the early returns below left
+    // cpSeries and the plotted count from the last security in place, so a
+    // security with no published history reported candles for a chart that is not
+    // on screen. Destroy before any early return, and reset the count with it.
+    if(cpTA){ try{ cpTA.destroy(); }catch(e){} cpTA = null; }
+    if(cpChart){ try{ cpChart.remove(); }catch(e){} cpChart = null; }
+    cpSeries = null; cpPlotted = 0;
     if(!bars.length && !cpBothDone){ $("cpStat").textContent = "loading…"; return; }
     if(!bars.length){
       // NSE: try the official IR feed via the live adapter before showing EOD
@@ -696,28 +1165,31 @@
       // board price + change from the snapshot (NEVER fabricated candles)
       try{
         var tvSym = String(cpTkr || cpTitleTkr || "").toUpperCase();
-        var px = cpCellPrice != null ? Number(cpCellPrice).toLocaleString(undefined,{maximumFractionDigits:2}) : "—";
+        var px = cpCellPrice != null ? Number(cpCellPrice).toLocaleString(undefined,{maximumFractionDigits:2}) + (cpCellCur ? " " + cpCellCur : "") : "no price";
         var cg = cpCellChg != null ? (cpCellChg > 0 ? "+" : "") + Number(cpCellChg).toFixed(2) + "%" : "";
         var up = cpCellChg != null && cpCellChg >= 0;
         var vol = cpCellVol != null ? Number(cpCellVol).toLocaleString(undefined,{maximumFractionDigits:0}) : "";
         box.innerHTML =
           '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:8px;padding:20px;text-align:center">' +
-          '<div style="font-family:var(--mono);font-size:26px;font-weight:700;color:var(--tx)">' + esc(px) + ' ' + esc(cpCellCur || "") + '</div>' +
+          '<div style="font-family:var(--mono);font-size:26px;font-weight:700;color:var(--tx)">' + esc(px) + '</div>' +
           (cg ? '<div style="font-family:var(--mono);font-size:14px;color:' + (up ? "var(--up)" : "var(--down)") + '">' + esc(cg) + '</div>' : '') +
           (vol ? '<div style="font-family:var(--mono);font-size:10px;color:var(--tx2)">VOL ' + esc(vol) + '</div>' : '') +
-          '<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);letter-spacing:.06em">NO FREE OHLC FEED FOR ' + esc(tvSym || activeEx) + '</div>' +
-          '<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);max-width:420px;line-height:1.5">The exchange has no free historical price feed. This is the official exchange board value. History is being archived daily from the official exchange.</div>' +
+          '<div style="font-family:var(--mono);font-size:9px;color:var(--tx3);letter-spacing:.06em">NO PRICE HISTORY FOR ' + esc(tvSym || activeEx) + '</div>' +
+          '<div style="font-family:var(--mono);font-size:8px;color:var(--tx3);max-width:420px;line-height:1.5">Official exchange board value.</div>' +
           '</div>';
       }catch(e){
-        box.innerHTML = '<div style="padding:20px;color:var(--tx3);font-family:var(--mono);font-size:11px;text-align:center">no free historical feed for this market</div>';
+        box.innerHTML = '<div style="padding:20px;color:var(--tx3);font-family:var(--mono);font-size:11px;text-align:center">no price history for this market</div>';
       }
       return;
     }
+    if(cpTA){ try{ cpTA.destroy(); }catch(e){} cpTA = null; }
     if(cpChart){ try{cpChart.remove();}catch(e){} cpChart = null; }
     box.innerHTML = ''; // clear any EOD/loading placeholder before drawing
     var mapped = bars.map(function(b){ return {time: b.t, open: b.o, high: b.h, low: b.l, close: b.c, value: b.c, volume: b.v}; });
-    var closes = bars.map(function(b){ return Number(b.c) || 0; });
-    var hasVol = bars.some(function(b){ return b.v != null && Number(b.v) > 0; });
+    // a bar with no published close stays null, so every indicator that would
+    // need it comes out null as well instead of being fed a zero
+    var hasVol = bars.some(function(b){ return b.v != null && b.v !== "" && isFinite(Number(b.v)) && Number(b.v) > 0; });
+    var IND = cpIndStack(bars);
     var MINT = "#33e29a", RED = "#f87171";
     var w = Math.max(box.clientWidth || 800, 200);
     var h = Math.max(box.clientHeight || 400, 200);
@@ -725,7 +1197,7 @@
       layout:{background:{color:"transparent"},textColor:"#9a9a9a",fontFamily:"Oxygen Mono, monospace",fontSize:10},
       grid:{vertLines:{color:"rgba(38,38,38,.5)"},horzLines:{color:"rgba(38,38,38,.5)"}},
       rightPriceScale:{borderColor:"#262626"},
-      timeScale:{borderColor:"#262626",timeVisible:false,rightOffset:4,barSpacing:9,minBarSpacing:0.001},
+      timeScale:{borderColor:"#262626",timeVisible:false,rightOffset:1,barSpacing:9,minBarSpacing:0.001},
       crosshair:{mode:1},
       handleScroll:true,
       handleScale:true,
@@ -733,60 +1205,93 @@
       width:w, height:h,
     });
     if(cpType === "candle"){
+      // the SAME series and the SAME options mx_chart.html's CHART panel builds:
+      // same library, same series type, same colours, same last-price line, so
+      // one security cannot look like two different instruments in the two views.
       cpSeries = cpChart.addSeries(LightweightCharts.CandlestickSeries, {
         upColor:MINT, downColor:RED, borderUpColor:MINT, borderDownColor:RED,
-        wickUpColor:MINT, wickDownColor:RED, priceLineColor:MINT,
+        wickUpColor:MINT, wickDownColor:RED,
+        priceLineVisible:true, priceLineColor:MINT, priceLineWidth:1, priceLineStyle:2
       });
-      cpSeries.setData(mapped.map(function(b){ return {time:b.time, open:b.open, high:b.high, low:b.low, close:b.close}; }));
+      // a bar missing any of its four prices is not drawn: a candle built out of a
+      // missing open or high is an invented bar. Same filter as the CHART panel.
+      var cPts = mapped.map(function(b){
+        return {time:b.time, open:b.open, high:b.high, low:b.low, close:b.close};
+      }).filter(function(p){ return p.open != null && p.high != null && p.low != null && p.close != null; });
+      cpPlotted = cPts.length;
+      cpSeries.setData(cPts);
     } else if(cpType === "area"){
       cpSeries = cpChart.addSeries(LightweightCharts.AreaSeries, {
         lineColor:MINT, topColor:"rgba(51,226,154,.25)", bottomColor:"rgba(51,226,154,0)",
-        lineWidth:2, priceLineColor:MINT,
+        lineWidth:2, priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
       });
-      cpSeries.setData(mapped.map(function(b){ return {time:b.time, value:b.close}; }));
+      var aPts = mapped.map(function(b){ return {time:b.time, value:b.close}; })
+        .filter(function(p){ return p.value != null; });
+      cpPlotted = aPts.length;
+      cpSeries.setData(aPts);
     } else {
-      cpSeries = cpChart.addSeries(LightweightCharts.LineSeries, {color:MINT, lineWidth:2, priceLineColor:MINT});
-      cpSeries.setData(mapped.map(function(b){ return {time:b.time, value:b.close}; }));
+      cpSeries = cpChart.addSeries(LightweightCharts.LineSeries, {
+        color:MINT, lineWidth:2, priceLineVisible:true, priceLineColor:MINT, priceLineStyle:2
+      });
+      var lPts = mapped.map(function(b){ return {time:b.time, value:b.close}; })
+        .filter(function(p){ return p.value != null; });
+      cpPlotted = lPts.length;
+      cpSeries.setData(lPts);
     }
+    // the range and series this view actually drew, readable from the DOM so the
+    // centre view and the CHART panel can be compared bar for bar
+    // (window.__mtCentreState is defined with the other exposures below)
     // ---- overlay indicators (drawn on the price pane, above the candles) ----
+    // addLine drops every null, so a window that is not filled plots nothing at
+    // all rather than a line started from a value built out of missing bars.
     function addLine(valsArr, color, width, style){
+      if(!valsArr) return null;
       var s = cpChart.addSeries(LightweightCharts.LineSeries, {color:color, lineWidth:width||1, lineStyle:style||0, priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false});
-      s.setData(mapped.map(function(b, i){ return {time:b.time, value: valsArr[i]}; }).filter(function(p){ return p.value != null; }));
+      var data = [];
+      for(var i = 0; i < mapped.length; i++){
+        var v = valsArr[i];
+        if(v == null || !isFinite(v)) continue;
+        data.push({time: mapped[i].time, value: v});
+      }
+      s.setData(data);
       return s;
     }
-    if(cpInds.sma20) addLine(smaOf(closes, 20), "#4da6ff", 1);
-    if(cpInds.sma50) addLine(smaOf(closes, 50), "#e6a23c", 1);
-    if(cpInds.sma200) addLine(smaOf(closes, 200), "#d967ff", 1);
-    if(cpInds.ema20) addLine(emaOf(closes, 20), "#2ee6a8", 1, 2);
-    if(cpInds.bb){
-      var bb = bbOf(closes, 20, 2);
-      addLine(bb.upper, "#4da6ff", 1, 2);
-      addLine(bb.middle, "#9a9a9a", 1);
-      addLine(bb.lower, "#4da6ff", 1, 2);
+    if(!IND.missing){
+      if(cpInds.sma) addLine(IND.sma, "#1ecfb0", 1);
+      if(cpInds.ema) addLine(IND.ema, "#33e29a", 1, 2);
+      if(cpInds.bb){
+        addLine(IND.bb.upper, "#1ecfb0", 1, 2);
+        addLine(IND.bb.middle, "#9a9a9a", 1);
+        addLine(IND.bb.lower, "#1ecfb0", 1, 2);
+      }
     }
     // ---- subchart indicators (each in its own pane below the price) ----
     var paneIdx = 1;
     if(cpInds.vol && hasVol){
       var vp = cpChart.addSeries(LightweightCharts.HistogramSeries, {priceFormat:{type:"volume"}}, paneIdx++);
-      vp.setData(mapped.map(function(b, i){
-        var up = (bars[i].c >= bars[i].o);
-        return {time:b.time, value: Number(b.volume) || 0, color: up ? "rgba(51,226,154,.45)" : "rgba(248,113,113,.45)"};
-      }));
+      var vdata = [];
+      for(var vi = 0; vi < mapped.length; vi++){
+        var vv = IND.missing ? null : IND.vol[vi];
+        /* no published volume for this bar: plot nothing, never a drawn zero */
+        if(vv == null || !isFinite(vv)) continue;
+        vdata.push({time: mapped[vi].time, value: vv,
+          color: (Number(bars[vi].c) >= Number(bars[vi].o)) ? "rgba(51,226,154,.45)" : "rgba(248,113,113,.45)"});
+      }
+      vp.setData(vdata);
     }
-    if(cpInds.rsi){
-      var r = rsiOf(closes, 14);
-      var rp = cpChart.addSeries(LightweightCharts.LineSeries, {color:"#4da6ff", lineWidth:1, priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false}, paneIdx++);
-      rp.setData(mapped.map(function(b, i){ return {time:b.time, value: r[i]}; }).filter(function(p){ return p.value != null; }));
+    if(cpInds.rsi && !IND.missing){
+      var rp = cpChart.addSeries(LightweightCharts.LineSeries, {color:"#1ecfb0", lineWidth:1, priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false}, paneIdx++);
+      rp.setData(mapped.map(function(b, i){ return {time:b.time, value: IND.rsi[i]}; }).filter(function(p){ return p.value != null && isFinite(p.value); }));
     }
-    if(cpInds.macd){
-      var m = macdOf(closes, 12, 26, 9);
+    if(cpInds.macd && !IND.missing){
+      var m = IND.macd;
       var macdPane = paneIdx++;
       var hp = cpChart.addSeries(LightweightCharts.HistogramSeries, {}, macdPane);
-      hp.setData(mapped.map(function(b, i){ return {time:b.time, value: m.hist[i], color: (m.hist[i] != null && m.hist[i] >= 0) ? "rgba(51,226,154,.5)" : "rgba(248,113,113,.5)"}; }).filter(function(p){ return p.value != null; }));
-      var mp = cpChart.addSeries(LightweightCharts.LineSeries, {color:"#4da6ff", lineWidth:1, priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false}, macdPane);
-      mp.setData(mapped.map(function(b, i){ return {time:b.time, value: m.line[i]}; }).filter(function(p){ return p.value != null; }));
-      var sp = cpChart.addSeries(LightweightCharts.LineSeries, {color:"#e6a23c", lineWidth:1, priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false}, macdPane);
-      sp.setData(mapped.map(function(b, i){ return {time:b.time, value: m.signal[i]}; }).filter(function(p){ return p.value != null; }));
+      hp.setData(mapped.map(function(b, i){ return {time:b.time, value: m.hist[i], color: (m.hist[i] != null && m.hist[i] >= 0) ? "rgba(51,226,154,.5)" : "rgba(248,113,113,.5)"}; }).filter(function(p){ return p.value != null && isFinite(p.value); }));
+      var mp = cpChart.addSeries(LightweightCharts.LineSeries, {color:"#1ecfb0", lineWidth:1, priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false}, macdPane);
+      mp.setData(mapped.map(function(b, i){ return {time:b.time, value: m.line[i]}; }).filter(function(p){ return p.value != null && isFinite(p.value); }));
+      var sp = cpChart.addSeries(LightweightCharts.LineSeries, {color:"#e0a340", lineWidth:1, priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false}, macdPane);
+      sp.setData(mapped.map(function(b, i){ return {time:b.time, value: m.signal[i]}; }).filter(function(p){ return p.value != null && isFinite(p.value); }));
     }
     // give the price pane the most height; share the rest among subcharts
     try{
@@ -800,35 +1305,141 @@
     }catch(e){}
     cpChart.timeScale().fitContent();
     var first = mapped[0].close, last = mapped[mapped.length-1].close;
-    var pct = first ? ((last - first) / first * 100) : 0;
+    var pct = (first != null && isFinite(first) && first) ? ((last - first) / first * 100) : 0;
     var sign = pct >= 0 ? "+" : "";
-    // live indicator values in the status line
-    var legendParts = [];
-    if(cpInds.sma20){ var a20 = smaOf(closes,20), v = a20[a20.length-1]; if(v != null) legendParts.push("SMA20 "+fmt(v)); }
-    if(cpInds.sma50){ var a50 = smaOf(closes,50); v = a50[a50.length-1]; if(v != null) legendParts.push("SMA50 "+fmt(v)); }
-    if(cpInds.sma200){ var a200 = smaOf(closes,200); v = a200[a200.length-1]; if(v != null) legendParts.push("SMA200 "+fmt(v)); }
-    if(cpInds.ema20){ var e20 = emaOf(closes,20); v = e20[e20.length-1]; if(v != null) legendParts.push("EMA20 "+fmt(v)); }
-    if(cpInds.bb){ var bbb = bbOf(closes,20,2); var lu = bbb.lower[bbb.lower.length-1], uu = bbb.upper[bbb.upper.length-1]; if(lu != null) legendParts.push("BB "+fmt(lu)+"/"+fmt(uu)); }
-    if(cpInds.rsi){ var rr = rsiOf(closes,14); v = rr[rr.length-1]; if(v != null) legendParts.push("RSI14 "+v.toFixed(1)); }
-    if(cpInds.macd){ var mm = macdOf(closes,12,26,9); v = mm.line[mm.line.length-1]; if(v != null) legendParts.push("MACD "+fmt(v)); }
+    // ---- legend: the value each switched-on indicator is plotting right now,
+    //      and an explicit note where it is plotting nothing at all ----
+    var legendParts = [], notes = [];
+    function tail(a){
+      if(!a || !a.length) return null;
+      for(var i = a.length - 1; i >= 0; i--){ if(a[i] != null && isFinite(a[i])) return a[i]; }
+      return null;
+    }
+    if(IND.missing){
+      notes.push("indicators unavailable");
+    } else {
+      if(cpInds.sma){
+        var vs = tail(IND.sma);
+        if(vs != null) legendParts.push("SMA" + IND.smaLen + " " + fmt(vs));
+        else notes.push("SMA" + IND.smaLen + " not plotted");
+      }
+      if(cpInds.ema){
+        var ve = tail(IND.ema);
+        if(ve != null) legendParts.push("EMA" + IND.emaLen + " " + fmt(ve));
+        else notes.push("EMA" + IND.emaLen + " not plotted");
+      }
+      if(cpInds.bb){
+        var lu = tail(IND.bb.lower), uu = tail(IND.bb.upper);
+        if(lu != null) legendParts.push("BB " + fmt(lu) + "/" + fmt(uu));
+        else notes.push("BBANDS not plotted");
+      }
+      if(cpInds.vol){
+        var vv20 = tail(IND.vol);
+        if(vv20 != null) legendParts.push("VOL " + fmt(vv20));
+        else notes.push("VOL not plotted");
+      }
+      if(cpInds.rsi){
+        var vr = tail(IND.rsi);
+        if(vr != null) legendParts.push("RSI14 " + vr.toFixed(1));
+        else notes.push("RSI14 not plotted");
+      }
+      if(cpInds.macd){
+        var vm = tail(IND.macd.line), vg = tail(IND.macd.signal);
+        if(vm != null) legendParts.push("MACD " + fmt(vm) + (vg != null ? (" signal " + fmt(vg)) : ""));
+        else notes.push("MACD not plotted");
+      }
+    }
+    var lbox = document.getElementById("cpLegend");
+    if(lbox){
+      lbox.innerHTML = legendParts.map(function(p){ return "<span>" + esc(p) + "</span>"; }).join("") +
+        notes.map(function(p){ return "<span class=\"na\">" + esc(p) + "</span>"; }).join("");
+    }
     function ym(t){ if(t == null) return ""; if(typeof t === "number"){ var d = new Date(t * 1000); return d.getUTCFullYear() + "-" + String(d.getUTCMonth()+1).padStart(2,"0"); } return String(t).slice(0,7); }
-    var statText = bars.length + " bars · " + sign + pct.toFixed(2) + "% · " + (cpRange === "ALL" ? ("since " + ym(bars[0].t)) : cpRange);
-    if(legendParts.length) statText += "  |  " + legendParts.join(" · ");
-    $("cpStat").textContent = statText;
-    var rt; window.addEventListener("resize", function(){ clearTimeout(rt); rt = setTimeout(function(){ try{ if(cpChart) cpChart.applyOptions({width: Math.max(box.clientWidth||800,200)}); }catch(e){} }, 150); });
+    // The bar count is deliberately NOT shown. It stated how many bars the window
+    // holds, which is an implementation detail of the fetch rather than anything a
+    // reader acts on, and it led the line with a number that looked like a price.
+    var statText = sign + pct.toFixed(2) + "% · " + (cpRange === "ALL" ? ("since " + ym(bars[0].t)) : cpRange);
+    // Honesty: a chart holding bars that stopped weeks ago says so, rather than
+    // letting a reader take a month old close for the current price.
+    var stale = cpStaleness();
+    var statHTML = esc(statText);
+    if(stale) statHTML += ' <span style="color:#e0a340">' + esc(stale) + '</span>';
+    $("cpStat").innerHTML = statHTML;
+    // ---- drawing tools on the candles (trendline, ray, lines, zone) ----
+    cpAttachTools(bars);
+
+    // SIZE THE CANVAS BITMAPS. Same defect as mx_chart.html, found the same day
+    // and in the panel the reader actually complained about: passing width and
+    // height to createChart() sets the canvases' CSS size but leaves their
+    // BITMAPS at the html default of 300x150, so the chart is painted small and
+    // stretched. Re-applying the same size once, after the series and panes
+    // exist, is what binds them. Two frames, because the first can still be
+    // measuring.
+    var cpSizeOnce = function(){
+      try{
+        if(!cpChart) return;
+        cpChart.applyOptions({width:  Math.max(box.clientWidth  || 800, 200),
+                              height: Math.max(box.clientHeight || 400, 200)});
+      }catch(e){}
+    };
+    if(typeof requestAnimationFrame === "function"){
+      requestAnimationFrame(function(){ requestAnimationFrame(cpSizeOnce); });
+    } else {
+      setTimeout(cpSizeOnce, 0);
+    }
+
+    // The resize handler used to re-apply the WIDTH only, so a pane that got
+    // shorter kept a canvas taller than its box and the axis was painted off
+    // the bottom. Both axes now, through the same function as the first fit.
+    var rt; window.addEventListener("resize", function(){ clearTimeout(rt); rt = setTimeout(cpSizeOnce, 150); });
   }
 
-  // close on Escape
+  // close on Escape (unless a drawing tool is armed: then Escape only disarms it,
+  // which the chart-tools module handles in the capture phase before this runs)
   document.addEventListener("keydown", function(e){ if(e.key === "Escape") closeChartPanel(); });
   // expose chart functions for the inline onclick handlers (they live in the IIFE scope)
   window.openChart = openChart;
   window.closeChartPanel = closeChartPanel;
   window.cpSetType = cpSetType;
   window.cpSetRange = cpSetRange;
+  window.cpSetBasis = cpSetBasis;
   window.cpRender = cpRender;
   window.cpToggleInd = cpToggleInd;
+  window.cpSetLen = cpSetLen;
   window.cpResetZoom = cpResetZoom;
+  window.cpSetTool = cpSetTool;
+  window.cpClearDrawings = cpClearDrawings;
+  window.cpDrawCount = function(){ return cpTA ? cpTA.count() : 0; };
+  window.cpToolsHandle = function(){ return cpTA; };
   window.hmSetView = hmSetView;
+  // The proof surface for the centre window's candles: the range name, the bar
+  // window that name maps to, the history key that loaded, how many bars the
+  // published file holds and how many candles were actually handed to the series,
+  // plus the first and last bar's date and OHLC. Read from the rendered DOM, so
+  // the centre view and the CHART panel can be compared bar for bar rather than
+  // by eye. Deliberately NOT rendered on screen: a bar count is an implementation
+  // detail, and this file's own comment (see cpStat) says so.
+  window.__mtCentreState = function(){
+    var v = cpBarsForRange(), lb = v.length ? v[v.length - 1] : null;
+    return {
+      view: "cpChart, the centre window's chart",
+      type: cpType, range: cpRange, basis: cpBasisMode,
+      barsInView: v.length, barsPlotted: cpPlotted,
+      monthlyOnly: cpMonthlyOnly,
+      barsPublishedDaily: cpBarsDaily.length, barsPublishedMax: cpBarsMax.length,
+      barsPublishedDiv: cpDivBars.length,
+      rangeBars: RANGE_BARS[cpRange] || null,
+      rangeTable: RANGE_BARS,
+      histKey: cpHistoryKey,
+      firstBar: v.length ? String(v[0].t) : null,
+      lastBar: lb ? String(lb.t) : null,
+      lastOhlc: lb ? {t: String(lb.t), o: num(lb.o), h: num(lb.h), l: num(lb.l), c: num(lb.c)} : null,
+      seriesPlotted: !!cpSeries,
+      candlesPlotted: (cpType === "candle" ? cpPlotted : 0)
+    };
+  };
+  cpPaintInds();
+  cpPaintTools();
 })();
 </script>
 </body>
