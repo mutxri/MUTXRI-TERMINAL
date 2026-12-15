@@ -2,7 +2,7 @@
 
 <html lang="en">
 
-<head><script>(function(){var V='20261215034222';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215034222';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261215043654';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261215043654';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <!-- THE TERMINAL'S FRONT DOOR, IN ONE PLACE (owner, 2026-12-15).
      The terminal now answers on its own subdomain, app.mutxriterminal.com,
@@ -2413,7 +2413,10 @@ function __signedInNav(){
       if(t === "login"){ b.style.display = "none"; }
       else if(t === "sign up"){
         b.textContent = "Open the Terminal";
-        b.onclick = function(){ location.href = window.MX_TERMINAL; };
+        // through the handoff, not a bare jump: this is the control a signed-in
+        // reader actually clicks, so a direct jump here was the one route that
+        // reliably dropped the session on the way across.
+        b.onclick = function(){ __mxGo(window.MX_TERMINAL); };
       }
     });
   });
@@ -2448,8 +2451,77 @@ document.addEventListener("visibilitychange", function(){
 // reachable from here. Removing them is a tidy-up of its own, not something to
 // fold into a fix for live breakage.
 function openAuth(mode){
-  location.href = window.MX_TERMINAL + "?page=" + ((mode === "login") ? "login" : "register");
+  __mxGo(window.MX_TERMINAL + "?page=" + ((mode === "login") ? "login" : "register"));
 }
+
+// CARRYING A SESSION ACROSS THE TWO SITES (owner, 2026-12-15).
+//
+// The terminal lives on app.mutxriterminal.com and browser storage is scoped
+// per origin, so a session held here cannot be read there. A reader who was
+// already signed in followed "Open the Terminal" and was met by REGISTER and
+// LOGIN, which reads as the site having forgotten them: this page said signed
+// in and that one said stranger, and both were telling the truth about their
+// own origin.
+//
+// So the session is MOVED rather than left behind. The backend is asked for a
+// short-lived, single-use code standing for the session we already hold, and
+// the terminal trades it for one of its own through the same route the Google
+// sign-in has always used. The token itself never goes in a URL, and the code
+// is worthless after one use or sixty seconds.
+//
+// Moved, not copied: once the code is minted this page drops its own copy. The
+// terminal's origin is the only place a session belongs now, and a marketing
+// page holding credentials is a place for them to leak from. A reader with no
+// session here simply goes straight through and meets the gate as a guest.
+function __mxGo(target){
+  var tok = __token();
+  if(!tok){ location.href = target; return; }
+  var done = false;
+  function go(suffix){
+    if(done) return;
+    done = true;
+    location.href = target + (suffix ? (target.indexOf("?") < 0 ? "?" : "&") + suffix : "");
+  }
+  // Never leave someone staring at a dead button because the backend is slow
+  // or asleep: after two seconds, go anyway and let them sign in over there.
+  setTimeout(function(){ go(""); }, 2000);
+  try{
+    fetch(AUTH_API + "/api/auth/handoff", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({token: tok})
+    })
+      .then(function(r){ return r.json().catch(function(){ return {ok:false}; }); })
+      .then(function(d){
+        if(d && d.ok && d.code){
+          try{
+            localStorage.removeItem("mt_token");
+            localStorage.removeItem("mt_email");
+            localStorage.removeItem("mt_username");
+            localStorage.removeItem("mt_name");
+          }catch(e){}
+          go("oauth=handoff&code=" + encodeURIComponent(d.code));
+        } else {
+          go("");
+        }
+      })
+      .catch(function(){ go(""); });
+  }catch(e){ go(""); }
+}
+
+// Links into the terminal go through the same handoff. Without this only the
+// scripted routes carried the session and a plain click on "Open the Terminal",
+// which is how most people get there, did not.
+document.addEventListener("click", function(e){
+  if(e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;   // leave "open in new tab" alone
+  var el = e.target;
+  while(el && el !== document && el.tagName !== "A") el = el.parentNode;
+  if(!el || el === document) return;
+  var href = el.getAttribute("href") || "";
+  if(href.indexOf(window.MX_TERMINAL) !== 0) return;
+  if(!__token()) return;              // nothing to carry: let the link do its job
+  e.preventDefault();
+  __mxGo(href);
+});
 
 // The click interceptor that used to stand in front of terminal links is gone.
 // It matched href="/terminal/..." to force sign-in before entry, and those
@@ -2531,7 +2603,7 @@ function verifyAuth(e){
         try{ localStorage.setItem("mt_token", d.token); localStorage.setItem("mt_email", d.email || pendingEmail); }catch(err){}
         msg.className = "auth-msg ok";
         msg.textContent = "Address confirmed - opening the terminal...";
-        setTimeout(function(){ location.href = window.MX_TERMINAL; }, 900);
+        setTimeout(function(){ __mxGo(window.MX_TERMINAL); }, 900);
         return;
       }
       if(d && d.ok){
@@ -2700,7 +2772,7 @@ function submitAuth(e){
           try{ localStorage.setItem("mt_token", d.token); localStorage.setItem("mt_email", d.email || email); }catch(err){}
           msg.className = "auth-msg ok";
           msg.textContent = mode === "login" ? "Welcome back - opening the terminal..." : "Account created - opening the terminal...";
-          setTimeout(function(){ location.href = window.MX_TERMINAL; }, 900);
+          setTimeout(function(){ __mxGo(window.MX_TERMINAL); }, 900);
           return;
         }
         // signing in was refused because the address was never confirmed: same
