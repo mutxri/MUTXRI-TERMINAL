@@ -560,7 +560,36 @@ def _cb_url(host, provider):
     host = (host or "").strip()
     return "https://%s/api/auth/oauth/%s/callback" % (host, provider)
 
-_OAUTH_STATE = {}   # state -> {provider, exp, nonce, verifier}
+# WHERE A FINISHED SIGN-IN IS ALLOWED TO LAND.
+# The redirect used to be one hardcoded address, so a reader who started on
+# app.mutxriterminal.com was handed back to mutxriterminal.com/terminal/. The
+# one-time code was then spent on THAT origin and the session stored there, and
+# because browser storage is per origin the app subdomain never saw it: it asked
+# the same person to sign in again on every visit.
+#
+# The origin the handshake began on is carried through it and used on the way
+# back. It is matched against this map and never taken as given: an origin that
+# comes back from a provider, or one a caller simply asserts, is attacker
+# controlled, and echoing it into a redirect is how an open redirect is built.
+# An unknown origin, or none, falls back to the address long used here.
+#
+# The path differs per origin because the terminal sits in a different place on
+# each: the apex serves it under /terminal/, the subdomain serves it at the root.
+_RETURN_ORIGINS = {
+    "https://mutxriterminal.com": "/terminal/",
+    "https://www.mutxriterminal.com": "/terminal/",
+    "https://app.mutxriterminal.com": "/",
+}
+_DEFAULT_RETURN = "https://mutxriterminal.com/terminal/"
+
+
+def _return_base(origin):
+    o = (origin or "").strip().rstrip("/").lower()
+    path = _RETURN_ORIGINS.get(o)
+    return (o + path) if path else _DEFAULT_RETURN
+
+
+_OAUTH_STATE = {}   # state -> {provider, exp, nonce, verifier, ret}
 _OAUTH_CODES = {}   # one-time code -> {email, name, exp}
 
 
@@ -795,12 +824,19 @@ def _ms_identity(code, cb, st):
     return email, name, extra
 
 
-def oauth_start(provider, host):
-    """Return the provider authorize URL (or an error string if unconfigured)."""
+def oauth_start(provider, host, origin=""):
+    """Return the provider authorize URL (or an error string if unconfigured).
+
+    `origin` is the site the reader started from, used to send them back to the
+    same one. It is validated, not trusted: see _RETURN_ORIGINS."""
     provider = (provider or "").lower()
     _prune_oauth_state()
     state = secrets.token_hex(16)
-    _OAUTH_STATE[state] = {"provider": provider, "exp": time.time() + 600}
+    # Resolved HERE, while the browser that asked is still the one in front of
+    # us. Working it out at callback time would mean reading it from whatever
+    # the provider handed back, which is exactly the value not to trust.
+    _OAUTH_STATE[state] = {"provider": provider, "exp": time.time() + 600,
+                           "ret": _return_base(origin)}
     cb = _cb_url(host, provider)
     if provider == "microsoft":
         cid, _sec = _ms_client()
@@ -849,8 +885,12 @@ def _gg_profile(token):
 def oauth_callback(provider, code, state, host, user_agent="", ip=""):
     """Exchange the provider code, find/create the account, return a one-time
     frontend code (redirect target): never put the session token in a URL."""
-    fail = "https://mutxriterminal.com/terminal/?oauth=error"
     st = _OAUTH_STATE.pop(state or "", None)
+    # A failure returns to the origin the reader came from as well, where the
+    # gate is waiting to show the error. Sending them to a host they never
+    # visited would read as the sign-in quietly moving them somewhere else.
+    ret = (st or {}).get("ret") or _DEFAULT_RETURN
+    fail = ret + "?oauth=error"
     if not st or st.get("provider") != provider or st.get("exp", 0) < time.time() or not code:
         return fail
     cb = _cb_url(host, provider)
@@ -926,7 +966,7 @@ def oauth_callback(provider, code, state, host, user_agent="", ip=""):
 
     otc = secrets.token_hex(32)
     _OAUTH_CODES[otc] = {"email": email, "name": u.get("name", ""), "exp": time.time() + 120}
-    return "https://mutxriterminal.com/terminal/?oauth=%s&code=%s" % (provider, otc)
+    return "%s?oauth=%s&code=%s" % (ret, provider, otc)
 
 def oauth_exchange(one_time_code):
     """Frontend trades the one-time code for a real session token (single use)."""
