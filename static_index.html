@@ -6828,22 +6828,11 @@ async function loadListing(ex){
   // security while this load is in flight, the board render below stands down
   const __selGen0 = __mkSelGen;
   try{
-    // API first when a base is set, then the published file. A cold or dead base
-    // rejects inside MUTXRI_API_WAIT_MS (or at once, 0 ms, while it is marked
-    // down), so the fallback below is reached straight away and the board is
-    // built from the file exactly as it was before the API was wired in.
-    let d = null;
-    if(window.MX_API && window.MX_API.base){
-      try{
-        const ra = await fetch('/api/listing?exchange=' + ex);
-        const da = await ra.json();
-        if(da && Array.isArray(da.stocks) && da.stocks.length) d = da;
-      }catch(e){ mxFetchFailQuiet('listing api fail, reading the static file', e); }
-    }
-    if(!d){
-      const rf = await fetch('static_data/listing_' + ex + '.json');
-      d = await rf.json();
-    }
+    // THE PUBLISHED FILE, NEVER /api/listing. The backend's own list is an old
+    // snapshot (KQ 5.66 there against 4.88 on the board, 2026-12-15), and a row the
+    // market file has no price for showed that old price as though it were current.
+    const rf = await fetch('static_data/listing_' + ex + '.json');
+    const d = await rf.json();
     listing[ex] = d.stocks || [];
     // Overlay the freshest market-snapshot prices onto the listing (EOD base)
     // in BOTH modes: pure static AND API mode (backend /api/quotes returns a
@@ -6867,7 +6856,11 @@ async function loadListing(ex){
                 // ticker tape, the watchlist and the heatmap all render +0.00 percent.
                 // Keep the listing's change whenever the snapshot has none to give.
                 price: m.price,
-                chgPct: (m.chgPct != null && m.chgPct !== 0) ? m.chgPct : s.chgPct,
+                // A zero IS published when the close equals the previous close: that row is
+                // flat, and the listing's older change must not stand in for it.
+                chgPct: (m.chgPct != null && (m.chgPct !== 0 ||
+                         (m.prevClose != null && Number(m.prevClose) === Number(m.price))))
+                        ? m.chgPct : s.chgPct,
                 volume: m.volume,
               currency: m.currency || s.currency,
               sym: s.sym || m.sym || tkr,
@@ -7126,11 +7119,11 @@ let quotes = {};
 async function primeQuotes(ex){
   const syms = (listing[ex]||[]).filter(s => s.sym).slice(0, 80).map(s => s.sym);
   if(!syms.length) return;
-  // The per-exchange market snapshot is loaded FIRST, in both modes. It is the
-  // published base for every row on the watchlist and on the tape, and it is what
-  // makes the fallback immediate: the board is already filled before the API is
-  // asked, so a rejected call (cold, down, or slow) costs nothing on screen. The
-  // live route is a throttled subset on top of it, never a replacement for it.
+  // ONE PRICE PER SECURITY, AND IT IS THE PUBLISHED BOARD'S. /api/quotes used to be
+  // laid over these rows. It looks a bare ticker up on Yahoo, where LAPR is a US fund
+  // (24.99 printed for Laptrust's 20.00), GLD is New York's and ALP is a Nasdaq
+  // company, and it carries no session date, so nothing could tell an old quote from
+  // a new one. Every panel reads market_<EX>.json; the watchlist and tape do too.
   try{
     const r = await fetch('static_data/market_' + ex + '.json');
     const d = await r.json();
@@ -7148,32 +7141,6 @@ async function primeQuotes(ex){
     renderWatchlist($('q').value);
     buildTape(ex);
   }catch(e){ console.error('market snapshot fail', e); }
-  if(!(window.MX_API && window.MX_API.base)) return;
-  try{
-    // HOW LONG THIS ONE IS ALLOWED TO TAKE. The default wait is 2500ms, chosen
-    // for calls a reader is sitting in front of. Nobody sits in front of this
-    // one: the snapshot above has already filled the board, and these prices
-    // replace it quietly when they land. Measured against the live backend,
-    // warm, three runs: this route takes about 4.3 seconds for the 66 symbols
-    // the NSE board asks for, so the default cut it off every single time. Live
-    // quotes therefore never arrived on the deployed terminal, the board always
-    // showed the dated snapshot, and because an aborted call also marks the
-    // base down for twenty seconds, that one timeout took the rest of the API
-    // with it. Waiting longer here costs the reader nothing visible.
-    const r = await fetch('/api/quotes?symbols=' + syms.join(','), {mxWaitMs: 15000});
-    const d = await r.json();
-    // Per symbol: a record the route could not fill carries an "error" and no
-    // price, and that must leave the snapshot's row alone rather than blank it.
-    Object.keys(d || {}).forEach(function(k){
-      const q = d[k];
-      if(!q || typeof q !== 'object' || q.error || q.price == null) return;
-      quotes[k] = { price: q.price,
-                    changePct: q.changePct != null ? q.changePct : q.change,
-                    volume: q.volume, currency: q.currency };
-    });
-    renderWatchlist($('q').value);
-    buildTape(ex);
-  }catch(e){ console.error('quotes fail, keeping the snapshot', e); }
 }
 
 // ===== Ticker tape =====
@@ -9495,41 +9462,13 @@ window.addEventListener('resize', function(){ mkFitChart(); });
 // market panel still not as I want it to be" against a screenshot of the live
 // path's output: no logo, no counterparties, no rail).
 //
-// There is one renderer now. `live` is the /api/chart payload when the backend
-// answered and null otherwise; it overlays today's trading onto the snapshot
-// row, and everything the live route does not carry (the chief executive, the
-// registrar, the counterparties, the shareholders) still comes from the files,
-// which is the only place any of it has ever existed.
-function renderMarketStatic(rec, info, live){
-  // THE SNAPSHOT ROW IS NEVER MUTATED. It belongs to the cached market file and
-  // is handed to every other reader of that file; writing today's price into it
-  // would leave the snapshot quietly disagreeing with the file it came from.
-  if(live){
-    const lb = live.bars || [];
-    const lastBar = lb.length ? lb[lb.length - 1] : null;
-    const prevC = live.chartPreviousClose;
-    rec = Object.assign({}, rec);
-    if(live.regularMarketPrice != null) rec.price = live.regularMarketPrice;
-    if(prevC != null){
-      rec.prevClose = prevC;
-      if(live.regularMarketPrice != null && prevC)
-        rec.chgPct = (live.regularMarketPrice - prevC) / prevC * 100;
-    }
-    if(lastBar){
-      if(lastBar.open != null) rec.open = lastBar.open;
-      if(lastBar.high != null) rec.high = lastBar.high;
-      if(lastBar.low  != null) rec.low  = lastBar.low;
-    }
-    const lv = (live.regularMarketVolume != null) ? live.regularMarketVolume
-             : (lastBar ? lastBar.volume : null);
-    if(lv != null) rec.volume = lv;
-    const f2 = (x) => Number(x).toLocaleString(undefined, {maximumFractionDigits: 2});
-    if(live.fiftyTwoWeekLow != null && live.fiftyTwoWeekHigh != null)
-      rec.range52w = f2(live.fiftyTwoWeekLow) + ' - ' + f2(live.fiftyTwoWeekHigh);
-    if(live.currency) rec.currency = live.currency;
-    if(live.name && !rec.name) rec.name = live.name;
-    if(live.marketState) rec.marketState = live.marketState;
-  }
+// There is one renderer now, and one source: the row in market_<EX>.json, the same
+// row the watchlist, the tape and every panel read. The /api/chart overlay is gone
+// (2026-12-15). For Nairobi and Lagos that route has no market data: it answers from
+// an old list, stamps it with the current time and invents the 52 week range as the
+// price plus and minus 15 percent, so the sheet printed KQ at 5.66 beside a board and
+// a chart both reading 4.88.
+function renderMarketStatic(rec, info){
   const chg = rec.chgPct;
   const cls = chg === null || chg === undefined ? '' : (chg >= 0 ? 'up' : 'down');
   const sign = chg === null || chg === undefined ? '' : (chg >= 0 ? '+' : '');
@@ -10076,11 +10015,7 @@ function openStock(sym){
   // security's quote: the sections are cleared at selection, then drawn again by
   // mkRailRender once this security's files resolve
   try{ mkRailClear(); }catch(e){}
-  // `live` is the /api/chart payload when the backend answered, and undefined
-  // when it did not. Either way the sheet is resolved the same way, out of the
-  // same files, because the live route carries a quote and nothing else: no
-  // company record, no counterparties, no registrar.
-  function mkInfoStatic(live){
+  function mkInfoStatic(){
     fetch('static_data/market_' + ex + '.json').then(r => { if(!r.ok) throw 0; return r.json(); })
       .then(d => {
         const rows = d.stocks || [];
@@ -10089,18 +10024,8 @@ function openStock(sym){
                 || (lr ? rows.find(x => (x.name||'') && lr.name && String(x.name).toLowerCase() === String(lr.name).toLowerCase()) : null)
                 || rows.find(x => (x.sym||'').split('.')[0] === sym.split('.')[0]);
         if(!rec){
-          // A SECURITY THE LIVE ROUTE KNOWS AND THE SNAPSHOT DOES NOT still gets
-          // a sheet. Without this the live path would answer a working quote with
-          // "no snapshot data", which is both wrong and a regression on what the
-          // old live renderer did. The sheet is simply thinner: the quote is real
-          // and the rows the files would have filled are left out.
-          if(live){
-            rec = {sym: sym, ticker: sym, name: live.name || '',
-                   currency: live.currency || '', exchange: ex};
-          } else {
-            $('rightInfo').innerHTML = `<div style="padding:10px;color:var(--tx3);font-family:var(--mono);font-size:11px">no snapshot data for ${esc(sym)}</div>`;
-            return;
-          }
+          $('rightInfo').innerHTML = `<div style="padding:10px;color:var(--tx3);font-family:var(--mono);font-size:11px">no snapshot data for ${esc(sym)}</div>`;
+          return;
         }
         // company info from company_info.json (cached, fetched once)
         loadCompanyInfo().then(ci => {
@@ -10108,36 +10033,19 @@ function openStock(sym){
             for (const k of [rec.sym, rec.ticker, (rec.sym||'').split('.')[0], (rec.name||'')]) {
               if (k && ci[k]) { info = ci[k]; break; }
             }
-            renderMarketStatic(rec, info, live);
+            renderMarketStatic(rec, info);
           })
-          .catch(() => renderMarketStatic(rec, null, live));
+          .catch(() => renderMarketStatic(rec, null));
       })
       .catch(() => { $('rightInfo').innerHTML = `<div style="padding:10px;color:var(--tx3);font-family:var(--mono);font-size:11px">no market snapshot for ${esc(sym)}</div>`; });
   }
-  if(!(window.MX_API && window.MX_API.base)){ mkInfoStatic(); return; }
-  fetch('/api/chart?symbol=' + encodeURIComponent(sym) + '&range=1y&interval=1d')
-    .then(r => r.json())
-    .then(d => {
-      if(d.error){ mkInfoStatic(); return; }
-      if(d.noData){ $('rightInfo').innerHTML = `<div style="padding:10px;color:var(--tx2);font-family:var(--mono);font-size:11px">
-        <div style="color:#7ef0c0;font-weight:700;margin-bottom:6px">${esc(sym)} · ${esc(d.name||'')}</div>
-        <div style="color:var(--tx3);line-height:1.6">${esc(d.message||'No market data available for this security.')}</div></div>`; return; }
-      // The live quote goes THROUGH the sheet, it does not replace it. mkInfoStatic
-      // draws the same sheet the snapshot path draws and hands it today's trading
-      // to overlay, so the logo, the counterparty columns and the statistics rail
-      // are there whether the backend answered or not.
-      try{ mkInfoStatic(d); }catch(e){ console.error('info fail', e); }
-      try{ loadMetrics(sym, ex, stock && stock.name); }catch(e){ console.error('metrics fail', e); }
-      // mkInfoStatic calls mkRailRender itself once the row resolves, so the
-      // holders, the multiples and the price history are not asserted twice here.
-    })
-    .catch(e => {
-      // The live route is cold, down or unreachable: draw the security from the
-      // published files instead of an error line. Same quote, same rail, and the
-      // fallback is what the reader sees rather than a failure message.
-      console.error('market info api fail, reading the static files', e);
-      try{ mkInfoStatic(); }catch(e2){}
-    });
+  mkInfoStatic();
+  // FULL METRICS ONLY WHERE THE BACKEND HAS REAL HISTORY. It computes these from
+  // Yahoo bars, which exist for Johannesburg and Cairo. For Nairobi and Lagos it
+  // works from two synthetic points, or from a foreign company with the same ticker.
+  if(window.MX_API && window.MX_API.base && (ex === 'JSE' || ex === 'EGX')){
+    try{ loadMetrics(sym, ex, stock && stock.name); }catch(e){ console.error('metrics fail', e); }
+  }
 }
 
 function loadMetrics(sym, ex, name){
@@ -10236,10 +10144,8 @@ function fmtMoney(v){
 
 // renderStockInfo IS GONE. It drew the second, plainer version of this window
 // from the live /api/chart payload and wrote it over #rightInfo, which is how a
-// working backend ended up showing LESS than a broken one. Everything it drew
-// (open, high, low, previous close, volume, the 52 week extremes, the market
-// state) is now a row of the one sheet's statistics rail, filled from the same
-// payload through renderMarketStatic's `live` argument.
+// working backend ended up showing LESS than a broken one. The one sheet is drawn
+// by renderMarketStatic from the published market file.
 
 
 // ===== Chat window: the shared room + a local data assistant =====
