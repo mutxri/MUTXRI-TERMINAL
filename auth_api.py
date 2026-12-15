@@ -979,6 +979,43 @@ def oauth_exchange(one_time_code):
             "username": (u or {}).get("username", ""), "owner": _is_owner(rec["email"]),
             "provider": str((u or {}).get("oauth") or "").lower(), "verified": True}
 
+
+def handoff_mint(token):
+    """Move an EXISTING session to another of this product's own origins.
+
+    The terminal moved to its own subdomain, and browser storage is scoped per
+    origin, so a session held on mutxriterminal.com cannot be read on
+    app.mutxriterminal.com. Without this, every reader already signed in was met
+    by a sign-in card the first time they followed a link across, which reads as
+    the site having forgotten them.
+
+    This mints nothing new. It requires a session that is already valid and
+    hands back a short-lived, single-use code standing for the SAME account,
+    which the other origin trades for its own token through the existing
+    oauth/exchange route. Someone without a session gets an error, so this is
+    not a way in; it is a way to carry one you already hold.
+
+    The session token itself never travels in a URL. A 60 second life, half of
+    what the sign-in codes get, because this hop is immediate: the browser is
+    already on its way.
+    """
+    s = _session_get(token)
+    if not s or s.get("exp", 0) < time.time():
+        return {"ok": False, "error": "No session to carry over."}
+    email = (s.get("email") or "").strip().lower()
+    if not email:
+        return {"ok": False, "error": "No session to carry over."}
+    # Codes are removed when spent, but one that is never spent would otherwise
+    # sit in this dict for the life of the process.
+    now = time.time()
+    for k in [k for k, v in _OAUTH_CODES.items() if v.get("exp", 0) < now]:
+        _OAUTH_CODES.pop(k, None)
+    u = _find_user(email)
+    otc = secrets.token_hex(32)
+    _OAUTH_CODES[otc] = {"email": email, "name": (u or {}).get("name", ""),
+                         "exp": now + 60}
+    return {"ok": True, "code": otc}
+
 # MAILER (2026-09-29): the deployed backend had NO sending code at all. afri_server.py
 # does `import auth_api`, which resolves to THIS file, so signups on the live site sent
 # nothing while the root copy held the only mailer. Ported verbatim from the root file.
@@ -1646,6 +1683,8 @@ def handle_auth(path, q):
                      ip=ip, user_agent=ua)
     if action == "set_password":
         return set_password((q.get("token") or [""])[0], (q.get("password") or [""])[0])
+    if action == "handoff":
+        return handoff_mint((q.get("token") or [""])[0])
     if action == "logout":
         return logout((q.get("token") or [""])[0])
     if action == "username":
