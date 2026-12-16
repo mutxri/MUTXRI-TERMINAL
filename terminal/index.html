@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261216213758';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216213758';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261216224534';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216224534';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -2974,7 +2974,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261216213758"></script>
+<script src="tickerfix.js?v=20261216224534"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -3085,13 +3085,36 @@ try{
   if(lc){ LOGO_LITE = new Set(JSON.parse(lc) || []); }
 }catch(e){}
 try{
-  fetch('static_data/logos_lightplate.json')
+// ===== AFTER THE PAGE IS IN, NOT WHILE IT IS ARRIVING =====
+// Measured on the live site: time to first byte 558ms, parsing and executing
+// the whole shell 137ms, and downloading the HTML itself 9507ms. Parsing was
+// never the problem. The download is, because inline scripts run AS the HTML
+// streams, and every fetch they start competes with the rest of the page for
+// the same connection.
+//
+// Logos and CEO names decorate rows that cannot be read until the page is
+// drawn anyway, so they have no business racing it. afterPage() holds a job
+// until DOMContentLoaded, by which point the HTML is fully in and the
+// bandwidth is free. If the document is already parsed the job runs at once,
+// so this is safe wherever it is called from.
+function afterPage(fn){
+  try{
+    if(document.readyState === 'loading'){
+      document.addEventListener('DOMContentLoaded', function(){
+        try{ fn(); }catch(e){}
+      }, {once: true});
+    } else {
+      fn();
+    }
+  }catch(e){ try{ fn(); }catch(_){} }
+}
+  afterPage(function(){ fetch('static_data/logos_lightplate.json')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(d => {
       LOGO_LITE = new Set(d || []);
       try{ localStorage.setItem('mt_logolite_v1', JSON.stringify(d || [])); }catch(e){}
     })
-    .catch(() => {});
+    .catch(() => {}); });
 }catch(e){}
 // Is this logo file one of the dark-ink ones? The map stores paths, so compare on
 // the file name alone.
@@ -3113,7 +3136,7 @@ function logoLocal(u){
   return m ? m[1] : s;
 }
 try{
-  fetch('static_data/logos.json')
+  afterPage(function(){ fetch('static_data/logos.json')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(d => {
       const out = {};
@@ -3123,7 +3146,7 @@ try{
       // one repaint, only if the list is already on screen
       try{ if(typeof renderWatchlist === 'function' && document.getElementById('wlList')) renderWatchlist((document.getElementById('q') || {}).value || ''); }catch(e){}
     })
-    .catch(() => {});
+    .catch(() => {}); });
 }catch(e){}
 
 // ===== company_info cache (fetched once, reused) =====
@@ -3144,10 +3167,10 @@ function loadCompanyInfo(){
 // ===== Company CEOs (Wikipedia-verified) =====
 window.__CEOS = {};
 try{
-  fetch('static_data/ceos.json')
+  afterPage(function(){ fetch('static_data/ceos.json')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(d => { window.__CEOS = d || {}; })
-    .catch(() => {});
+    .catch(() => {}); });
 }catch(e){}
 
 // ===== Clock (exchange capital-city timezone) =====
