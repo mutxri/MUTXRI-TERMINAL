@@ -237,7 +237,12 @@ def _session_put(token, rec):
         if _USE_MONGO:
             _DB["sessions"].replace_one(
                 {"_id": token}, {"_id": token, "email": rec["email"], "exp": rec["exp"],
-                                 "seen": rec.get("seen", 0)},
+                                 "seen": rec.get("seen", 0),
+                                 # what this session has on screen, and when it
+                                 # last said so. Written here or every check-in
+                                 # would blank it.
+                                 "open": rec.get("open") or [],
+                                 "open_ts": rec.get("open_ts", 0)},
                 upsert=True)
         else:
             d = _sessions_load(); d[token] = rec; _sessions_save(d)
@@ -255,7 +260,8 @@ def _session_get(token):
         if _USE_MONGO:
             r = _DB["sessions"].find_one({"_id": token})
             if r:
-                rec = {"email": r.get("email"), "exp": r.get("exp", 0), "seen": r.get("seen", 0)}
+                rec = {"email": r.get("email"), "exp": r.get("exp", 0), "seen": r.get("seen", 0),
+                       "open": r.get("open") or [], "open_ts": r.get("open_ts", 0)}
                 _SESSIONS[token] = rec
                 return rec
         else:
@@ -627,15 +633,20 @@ def _live_sessions():
     rows = []
     try:
         if _USE_MONGO:
-            for r in _DB["sessions"].find({}, {"_id": 0, "email": 1, "exp": 1, "seen": 1}):
+            for r in _DB["sessions"].find({}, {"_id": 0, "email": 1, "exp": 1, "seen": 1,
+                                             "open": 1, "open_ts": 1}):
                 if (r.get("exp") or 0) > now:
                     rows.append({"email": (r.get("email") or "").lower(),
-                                 "seen": r.get("seen") or 0, "exp": r.get("exp") or 0})
+                                 "seen": r.get("seen") or 0, "exp": r.get("exp") or 0,
+                                 "open": r.get("open") or [],
+                                 "open_ts": r.get("open_ts") or 0})
         else:
             for _t, r in (_sessions_load() or {}).items():
                 if (r.get("exp") or 0) > now:
                     rows.append({"email": (r.get("email") or "").lower(),
-                                 "seen": r.get("seen") or 0, "exp": r.get("exp") or 0})
+                                 "seen": r.get("seen") or 0, "exp": r.get("exp") or 0,
+                                 "open": r.get("open") or [],
+                                 "open_ts": r.get("open_ts") or 0})
     except Exception:
         pass
     return rows
@@ -753,6 +764,56 @@ def admin_people(key="", token="", days=30, limit=300):
             # accounts that exist but did nothing in the window. The gap between
             # this and the total is the dormant base, which is its own signal.
             "dormant": max(0, total_accounts - len(rows))}
+
+
+def record_open_set(token, panels):
+    """What this session has on screen right now.
+
+    Takes the whole set, not a change: an open-and-close pair where the close
+    is lost (a crashed tab, a closed laptop, a dropped request) would otherwise
+    leave a panel counted as open for as long as the session lived.
+    """
+    s = _session_get(token or "")
+    if not s or (s.get("exp") or 0) < time.time():
+        return {"ok": False}
+    out, seen_p = [], set()
+    for p in (panels or [])[:60]:
+        p = re.sub(r"[^a-z0-9_]+", "", str(p or "").lower())[:40]
+        if p and p not in seen_p:
+            seen_p.add(p)
+            out.append(p)
+    s["open"] = out
+    s["open_ts"] = time.time()
+    _session_put(token, s)
+    return {"ok": True, "n": len(out)}
+
+
+def admin_open(key="", token=""):
+    """Owner-only: which panels are on screen right now, and for how many people.
+
+    A session counts only while its check-in is inside the idle window, the same
+    test "online" uses, so a browser that vanished without closing anything stops
+    counting when its session goes quiet rather than propping up a figure.
+    """
+    if not _admin_ok(key, token):
+        return {"ok": False, "error": "Unauthorized"}
+    now = time.time()
+    per, people, sessions = {}, {}, 0
+    for r in _live_sessions():
+        if not r.get("seen") or (now - r["seen"]) > IDLE_SECONDS:
+            continue
+        opened = r.get("open") or []
+        if not opened:
+            continue
+        sessions += 1
+        for p in opened:
+            per[p] = per.get(p, 0) + 1
+            people.setdefault(p, set()).add(r.get("email") or "")
+    rows = [{"panel": p, "windows": per[p], "accounts": len(people[p])} for p in per]
+    rows.sort(key=lambda r: (-r["accounts"], -r["windows"], r["panel"]))
+    return {"ok": True, "now": now, "panels": rows,
+            "sessions_reporting": sessions,
+            "windows_open": sum(per.values())}
 
 
 def admin_pulse(key="", token=""):
@@ -2047,6 +2108,17 @@ def handle_auth(path, q):
     if action == "people":
         return admin_people((q.get("key") or [""])[0], (q.get("token") or [""])[0],
                             (q.get("days") or ["30"])[0], (q.get("limit") or ["300"])[0])
+    if action == "panels_now":
+        raw = (q.get("panels") or [""])[0]
+        try:
+            lst = json.loads(raw) if raw else []
+        except Exception:
+            lst = [x for x in str(raw).split(",") if x]
+        if not isinstance(lst, list):
+            lst = []
+        return record_open_set((q.get("token") or [""])[0], lst)
+    if action == "open_now":
+        return admin_open((q.get("key") or [""])[0], (q.get("token") or [""])[0])
     if action == "panel_open":
         return record_panel((q.get("token") or [""])[0], (q.get("panel") or [""])[0],
                             (q.get("ex") or [""])[0])
