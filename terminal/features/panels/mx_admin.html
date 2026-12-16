@@ -218,9 +218,27 @@ thead th.s.on{color:var(--acc,#33e29a)}
            ' session' + (op.sessions_reporting === 1 ? '' : 's') +
            '. This falls when a panel is closed.</div>';
     } else {
-      h += '<div class="note">Nothing reported as open. A session appears here' +
-           ' once it has sent its open set, within about a minute of loading the' +
-           ' terminal on a build that reports it.</div>';
+      // AN EMPTY TABLE HAS TO SAY WHICH EMPTY IT IS. Nobody has a panel open,
+      // and the browsers are not reporting, look identical here and need
+      // opposite responses. The server can speak for the caller's own session
+      // exactly, so that is the one fact shown: if this browser has panels up
+      // and is reporting, the pipeline works and the table is simply honest.
+      var you = (op && op.you) || null;
+      var why;
+      if(!op || !op.ok){
+        why = 'The live count could not be read from the server.';
+      } else if(you && you.reporting){
+        why = 'Your own session is reporting ' + n(you.panels) + ' panel' +
+              (you.panels === 1 ? '' : 's') +
+              (you.age != null ? ', last heard ' + ago(you.age) : '') +
+              '. Reporting works; nothing else is open.';
+      } else {
+        why = 'Your own session has <b>not</b> reported an open set. This' +
+              ' browser is on a build that does not send one, or the call is' +
+              ' not reaching the server. Reload the terminal once; if it stays' +
+              ' empty with panels on screen, the report is being blocked.';
+      }
+      h += '<div class="note">' + why + '</div>';
     }
 
     h += '<h3>Panels opened, last 30 days</h3>' +
