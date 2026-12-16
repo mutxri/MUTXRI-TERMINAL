@@ -497,6 +497,18 @@ _FIND_MIN = 2
 _FIND_MAX = 20
 
 
+def _local_handle(email):
+    """A usable handle for an account that never chose one.
+
+    The local part of the address with anything exotic stripped. The domain is
+    deliberately dropped: it is the part that makes an address deliverable, and
+    the room only needs something to call a person by.
+    """
+    local = (email or "").split("@")[0]
+    local = re.sub(r"[^A-Za-z0-9_.\-]", "", local)[:30].strip("._-")
+    return local
+
+
 def find_users(q, limit=_FIND_MAX, me_email=""):
     term = str(q or "").strip()[:40]
     if len(term) < _FIND_MIN:
@@ -507,10 +519,16 @@ def find_users(q, limit=_FIND_MAX, me_email=""):
     limit = max(1, min(int(limit or _FIND_MAX), _FIND_MAX))
     mine = (me_email or "").lower().strip()
     rx = {"$regex": r"(^|\s)" + re.escape(term), "$options": "i"}
+    # ALSO MATCH THE START OF THE ADDRESS. Signup leaves username empty, so most
+    # accounts carry no chosen handle at all and matched neither field: a person
+    # who was plainly online could not be mentioned, which is what the owner hit
+    # with an account that had never set one. The address is searched, never
+    # returned; what comes back is still a handle and nothing else.
+    rxl = {"$regex": "^" + re.escape(term), "$options": "i"}
     try:
-        docs = list(_DB["users"].find({"$or": [{"username": rx}, {"name": rx}]},
-                                      {"_id": 0, "username": 1, "name": 1, "email": 1})
-                    .limit(limit * 5))
+        docs = list(_DB["users"].find(
+            {"$or": [{"username": rx}, {"name": rx}, {"email": rxl}]},
+            {"_id": 0, "username": 1, "name": 1, "email": 1}).limit(limit * 5))
     except Exception:
         return {"ok": False, "error": "could not read the directory"}
     seen, out = set(), []
@@ -524,6 +542,11 @@ def find_users(q, limit=_FIND_MAX, me_email=""):
         # not a chosen handle
         handle = uname if (uname and "@" not in uname) else real
         if not handle or "@" in handle:
+            # NO CHOSEN HANDLE. Falling back to the local part keeps the person
+            # reachable instead of invisible. It is the local part only, never
+            # the domain, and the person can replace it by setting a handle.
+            handle = _local_handle(email)
+        if not handle:
             continue
         h = handle[:80]
         if h.lower() in seen:
