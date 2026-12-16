@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261216202121';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216202121';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261216203540';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216203540';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -2974,7 +2974,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261216202121"></script>
+<script src="tickerfix.js?v=20261216203540"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -4878,6 +4878,10 @@ window.MTZ = (function(){
       // sits after the guards above, so a close or a no-op is not an open.
       try{
         if(on && typeof reportPanelOpen === 'function') reportPanelOpen(k);
+        // on OR off: the open set has to shrink when a window is dismissed
+        if(typeof reportOpenPanels === 'function'){
+          setTimeout(function(){ reportOpenPanels(true); }, 300);
+        }
       }catch(e){}
       // The old guard refused to close the last remaining window, which is what
       // made the default layout impossible to clear. The reader can now empty
@@ -7958,11 +7962,76 @@ function reportPanelOpen(id){
   }catch(e){ try{ console.warn('panel open not reported:', e && e.message); }catch(_){} }
 }
 
+// WHAT IS ON SCREEN RIGHT NOW, as opposed to what has ever been opened.
+// The opens counter answers "which panels earn their place", and it is
+// cumulative on purpose: closing a panel does not un-open it. It is the wrong
+// number for "how many do I have up", which is what the owner kept reading it
+// as (2026-12-16: "shows 10 instead of 1"). So the shell also reports the SET
+// of panels currently open, and the dashboard shows that separately.
+//
+// A SET, NOT EVENTS. Sending opens and closes would drift: a close lost to a
+// crashed tab, a closed laptop or a dropped request leaves a panel counted as
+// open for the life of the session. Sending the whole set every time makes the
+// server's copy self correcting.
+function currentPanelSet(){
+  var out = [];
+  try{
+    if(window.MTPanelWins && typeof window.MTPanelWins.openIds === 'function'){
+      (window.MTPanelWins.openIds() || []).forEach(function(id){
+        // focus__2 is a second window of the same panel; it is the panel that
+        // matters here, and the server counts the windows itself
+        out.push(String(id).split('__')[0]);
+      });
+    }
+  }catch(e){}
+  try{
+    if(window.MTWin && typeof window.MTWin.isOpen === 'function'){
+      ['watch', 'center', 'info', 'chat'].forEach(function(k){
+        if(window.MTWin.isOpen(k)) out.push(k);
+      });
+    }
+  }catch(e){}
+  return out;
+}
+
+var _openSetLast = '', _openSetAt = 0;
+function reportOpenPanels(force){
+  try{
+    var t = localStorage.getItem('mt_token') || '';
+    if(!t) return;
+    var set = currentPanelSet();
+    var sig = set.slice().sort().join(',');
+    var now = Date.now();
+    // unchanged and reported recently: say nothing. The heartbeat below is what
+    // keeps a quiet session from looking stale.
+    if(!force && sig === _openSetLast && (now - _openSetAt) < 45000) return;
+    _openSetLast = sig;
+    _openSetAt = now;
+    var api = '';
+    try{
+      if(window.MX_API && typeof window.MX_API.base === 'string') api = window.MX_API.base;
+    }catch(e){}
+    if(!api) api = 'https://mutxri-terminal.onrender.com';
+    fetch(api.replace(/\/$/, '') + '/api/auth/panels_now', {
+      method: 'POST', headers: {'content-type': 'application/json'}, keepalive: true,
+      body: JSON.stringify({token: t, panels: JSON.stringify(set)})
+    }).catch(function(){});
+  }catch(e){ try{ console.warn('open set not reported:', e && e.message); }catch(_){} }
+}
+window.reportOpenPanels = reportOpenPanels;
+window.currentPanelSet = currentPanelSet;
+// a heartbeat, so a session that has been sitting still still counts
+try{
+  setInterval(function(){ reportOpenPanels(true); }, 45000);
+  setTimeout(function(){ reportOpenPanels(true); }, 4000);
+}catch(e){}
+
 function openPanelTab(p){
   // callers may hand in the panel object or just its id/code ("financials")
   if(typeof p === 'string') p = PANELS.find(x => x.id === String(p).toLowerCase()) || null;
   if(!p) return null;
   reportPanelOpen(p.id);
+  setTimeout(function(){ reportOpenPanels(true); }, 300);
   const idx = PANELS.indexOf(p);
   document.querySelectorAll('.ctab').forEach(x => x.classList.remove('active'));
   const els = document.querySelectorAll('.ctab');
@@ -8011,6 +8080,7 @@ function openPanelWin(p, mode){
     return 'guest';
   }
   reportPanelOpen(p.id);
+  setTimeout(function(){ reportOpenPanels(true); }, 300);
   if(window.MTPanelWins && window.MTPanelWins.active()){
     // A BARE PANEL NAME NOW ADDS A WINDOW. It used to toggle the single
     // window that panel was allowed, which is the behaviour that made five

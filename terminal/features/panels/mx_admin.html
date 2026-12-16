@@ -159,8 +159,8 @@ thead th.s.on{color:var(--acc,#33e29a)}
     return Math.round(sec / 86400) + 'd ago';
   }
 
-  function render(p, br, pa, pe){
-    LAST = {p: p, br: br, pa: pa, pe: pe};
+  function render(p, br, pa, pe, op){
+    LAST = {p: p, br: br, pa: pa, pe: pe, op: op};
     var a = p.active || {};
     var h = '<div class="cards">' +
       '<div class="card"><div class="k">Online now</div><div class="v acc">' + n(p.online_accounts) +
@@ -197,7 +197,32 @@ thead th.s.on{color:var(--acc,#33e29a)}
            ' broker: how many of your readers asked for them by name.</div>';
     }
 
-    h += '<h3>Panels used, last 30 days</h3>';
+    // OPEN NOW, kept apart from the cumulative table and named so the two can
+    // never be read as the same thing.
+    h += '<h3>Open right now</h3>';
+    var opRows = (op && op.ok && op.panels) || [];
+    if(opRows.length){
+      h += '<table><thead><tr><th class="l">Panel</th><th>People</th>' +
+           '<th>Windows</th></tr></thead><tbody>';
+      opRows.forEach(function(r){
+        h += '<tr><td class="l">' + esc(plabel(r.panel)) + '</td><td>' +
+             n(r.accounts) + '</td><td>' + n(r.windows) + '</td></tr>';
+      });
+      h += '</tbody></table>';
+      h += '<div class="note">' + n(op.windows_open) + ' window' +
+           (op.windows_open === 1 ? '' : 's') + ' across ' + n(op.sessions_reporting) +
+           ' session' + (op.sessions_reporting === 1 ? '' : 's') +
+           '. This falls when a panel is closed.</div>';
+    } else {
+      h += '<div class="note">Nothing reported as open. A session appears here' +
+           ' once it has sent its open set, within about a minute of loading the' +
+           ' terminal on a build that reports it.</div>';
+    }
+
+    h += '<h3>Panels opened, last 30 days</h3>' +
+         '<div class="note" style="margin:0 0 7px">A running total of opens.' +
+         ' Closing a panel does not reduce it: this is which panels earn their' +
+         ' place, not what is on screen now. For that, see Open right now.</div>';
     if(pa && pa.ok && (pa.panels || []).length){
       h += '<table><thead><tr><th class="l">Panel</th><th>Accounts</th><th>Opens</th>' +
            '<th>Per account</th></tr></thead><tbody>';
@@ -318,7 +343,7 @@ thead th.s.on{color:var(--acc,#33e29a)}
       pf.addEventListener('input', function(){
         FILTER = pf.value || '';
         var at = pf.selectionStart;
-        render(LAST.p, LAST.br, LAST.pa, LAST.pe);
+        render(LAST.p, LAST.br, LAST.pa, LAST.pe, LAST.op);
         var again = $('pf');
         if(again){ again.focus(); try{ again.setSelectionRange(at, at); }catch(e){} }
       });
@@ -326,12 +351,12 @@ thead th.s.on{color:var(--acc,#33e29a)}
     Array.prototype.forEach.call(document.querySelectorAll('th.s'), function(th){
       th.addEventListener('click', function(){
         SORT = th.getAttribute('data-sort') || 'signins';
-        render(LAST.p, LAST.br, LAST.pa, LAST.pe);
+        render(LAST.p, LAST.br, LAST.pa, LAST.pe, LAST.op);
       });
     });
     var pall = $('pall');
     if(pall) pall.addEventListener('click', function(){
-      SHOW_ALL = !SHOW_ALL; render(LAST.p, LAST.br, LAST.pa, LAST.pe);
+      SHOW_ALL = !SHOW_ALL; render(LAST.p, LAST.br, LAST.pa, LAST.pe, LAST.op);
     });
     $('dot').className = 'dot on';
     $('when').textContent = new Date().toISOString().slice(11, 19) + 'Z';
@@ -348,8 +373,9 @@ thead th.s.on{color:var(--acc,#33e29a)}
         return;
       }
       Promise.all([post('broker_requests'), post('panels', {days: 30}),
+                   post('open_now'),
                    post('people', {days: 30, limit: 300})])
-        .then(function(r){ render(p, r[0], r[1], r[2]); });
+        .then(function(r){ render(p, r[0], r[1], r[3], r[2]); });
     });
   }
 
