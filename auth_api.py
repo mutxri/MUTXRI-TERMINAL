@@ -235,17 +235,34 @@ def _session_put(token, rec):
     _SESSIONS[token] = rec
     try:
         if _USE_MONGO:
-            _DB["sessions"].replace_one(
-                {"_id": token}, {"_id": token, "email": rec["email"], "exp": rec["exp"],
-                                 "seen": rec.get("seen", 0),
-                                 # what this session has on screen, and when it
-                                 # last said so. Written here or every check-in
-                                 # would blank it.
-                                 "open": rec.get("open") or [],
-                                 "open_ts": rec.get("open_ts", 0)},
-                upsert=True)
+            doc = {"email": rec["email"], "exp": rec["exp"],
+                   "seen": rec.get("seen", 0)}
+            # ONLY WRITE THE OPEN SET WHEN THIS RECORD ACTUALLY CARRIES ONE.
+            # This used to replace_one the whole document, which meant any save
+            # from a record without an open set wrote one back as empty. On a
+            # single process that never showed; Render runs several workers, and
+            # the check-in that refreshes `seen` once a minute is served by
+            # whichever worker takes the request. If that worker's cached record
+            # predated the open set, the replace wiped it, so the live panel
+            # count emptied itself roughly every minute no matter how many
+            # panels were on screen (owner, 2026-12-16: seven open, none shown).
+            # A targeted $set leaves fields this caller knows nothing about
+            # exactly as they are.
+            if "open" in rec:
+                doc["open"] = rec.get("open") or []
+                doc["open_ts"] = rec.get("open_ts", 0)
+            _DB["sessions"].update_one({"_id": token}, {"$set": doc}, upsert=True)
         else:
-            d = _sessions_load(); d[token] = rec; _sessions_save(d)
+            d = _sessions_load()
+            # Same rule as the database branch above: a save that carries no
+            # open set must not erase the one already on file.
+            prev = d.get(token) or {}
+            merged = dict(rec)
+            if "open" not in rec and "open" in prev:
+                merged["open"] = prev["open"]
+                merged["open_ts"] = prev.get("open_ts", 0)
+            d[token] = merged
+            _sessions_save(d)
     except Exception:
         pass   # the in-process cache still serves this instance
 
