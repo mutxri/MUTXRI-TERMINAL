@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261216203540';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216203540';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261216210930';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216210930';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -2974,7 +2974,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261216203540"></script>
+<script src="tickerfix.js?v=20261216210930"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -7961,6 +7961,93 @@ function reportPanelOpen(id){
     }).catch(function(){});
   }catch(e){ try{ console.warn('panel open not reported:', e && e.message); }catch(_){} }
 }
+
+// ===== A DEPLOY ARRIVES ON ITS OWN =====
+// A panel is an iframe, so it keeps running the JavaScript it loaded no matter
+// how often its Refresh button is pressed: that button re-fetches DATA. Panels
+// are also served with max-age=600. Between the two, a deploy only reached a
+// reader who closed the window and opened it again, which is not something
+// anybody should have to know (owner, 2026-12-16: "it should be real time").
+//
+// assemble_deploy.py now writes build.json with every build. The shell reads it
+// on load, remembers the stamp, and checks again on a timer. When the stamp
+// changes, every open panel is re-pointed at the new files. The frames are
+// rebuilt through the same panelUrl() the shell always uses, so each one gets a
+// fresh v= and cannot be served a cached copy.
+//
+// ONLY THE PANELS ARE RELOADED, NOT THE SHELL. Replacing the page under
+// somebody mid-task is worse than being a version behind, so a shell update
+// raises a chip they can take when it suits them.
+var MX_BUILD = null, MX_BUILD_SEEN = 0;
+
+function mxPanelFrames(){
+  var out = [];
+  try{
+    var st = document.getElementById('stageFrame');
+    if(st) out.push(st);
+  }catch(e){}
+  try{
+    Array.prototype.forEach.call(
+      document.querySelectorAll('#pwLayer iframe'), function(f){ out.push(f); });
+  }catch(e){}
+  return out;
+}
+
+function mxReloadPanels(){
+  var n = 0;
+  mxPanelFrames().forEach(function(f){
+    try{
+      var src = String(f.getAttribute('src') || '');
+      if(!src || src === 'about:blank') return;
+      // a new v= is all that is needed: same panel, same security, new file
+      var next = src.replace(/([?&])v=\d+/, '$1v=' + Date.now());
+      if(next === src) next = src + (src.indexOf('?') >= 0 ? '&' : '?') + 'v=' + Date.now();
+      f.src = next;
+      n++;
+    }catch(e){}
+  });
+  return n;
+}
+
+function mxBuildChip(stamp){
+  try{
+    if(document.getElementById('mxBuildChip')) return;
+    var c = document.createElement('button');
+    c.id = 'mxBuildChip';
+    c.type = 'button';
+    c.textContent = 'New build - reload';
+    c.title = 'The terminal was updated (' + stamp + '). Panels already refreshed.';
+    c.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:99999;' +
+      'background:#0d0d0d;border:1px solid #33e29a;color:#33e29a;border-radius:3px;' +
+      'padding:4px 10px;font:11px ui-monospace,Menlo,monospace;cursor:pointer;' +
+      'letter-spacing:.04em';
+    c.addEventListener('click', function(){ location.reload(); });
+    document.body.appendChild(c);
+  }catch(e){}
+}
+
+function mxCheckBuild(first){
+  try{
+    fetch('build.json?t=' + Date.now(), {cache: 'no-store'})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){
+        if(!j || !j.build) return;
+        if(MX_BUILD === null){ MX_BUILD = j.build; return; }
+        if(j.build === MX_BUILD) return;
+        MX_BUILD = j.build;
+        MX_BUILD_SEEN = Date.now();
+        var n = mxReloadPanels();
+        try{ console.log('new build ' + j.build + ': reloaded ' + n + ' panel(s)'); }catch(e){}
+        mxBuildChip(j.built_at || j.build);
+      })['catch'](function(){});
+  }catch(e){}
+}
+try{
+  mxCheckBuild(true);
+  setInterval(mxCheckBuild, 45000);
+}catch(e){}
+window.mxCheckBuild = mxCheckBuild;
+window.mxReloadPanels = mxReloadPanels;
 
 // WHAT IS ON SCREEN RIGHT NOW, as opposed to what has ever been opened.
 // The opens counter answers "which panels earn their place", and it is
