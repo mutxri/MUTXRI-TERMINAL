@@ -249,3 +249,32 @@ def disconnect(email, broker_id):
     if _use_mongo:
         _db["broker_links"].delete_one({"email": email, "broker_id": broker_id})
     return {"ok": True}
+
+
+def admin_requests():
+    """Who has asked for which broker, most-wanted first.
+
+    The CALLER checks that this is the owner. This module holds no session of
+    its own, so it is handed that decision rather than trusting a flag from a
+    page. The addresses are included because the only use for this list is
+    telling those people when their broker goes live.
+    """
+    d = directory()
+    label = {}
+    for ex, v in (d.get("exchanges") or {}).items():
+        for b in (v.get("brokers") or []):
+            label[b["id"]] = {"name": b.get("name", b["id"]), "ex": ex,
+                              "code": b.get("code", "")}
+    reqs = _req_all()
+    rows = []
+    for bid, who in reqs.items():
+        meta = label.get(bid) or {"name": bid, "ex": "", "code": ""}
+        rows.append({"id": bid, "name": meta["name"], "ex": meta["ex"],
+                     "code": meta["code"],
+                     "connect": "live" if is_live(bid) else "pending",
+                     "requests": len(who), "accounts": sorted(who)})
+    rows.sort(key=lambda r: -r["requests"])
+    distinct = len(set().union(*reqs.values())) if reqs else 0
+    return {"ok": True, "brokers": rows,
+            "total_requests": sum(r["requests"] for r in rows),
+            "distinct_people": distinct}
