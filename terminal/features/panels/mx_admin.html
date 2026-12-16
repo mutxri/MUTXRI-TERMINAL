@@ -65,6 +65,7 @@ h3 .cnt{color:var(--tx3);font-size:10px;letter-spacing:0;margin-left:5px}
 .ctl input{flex:1;max-width:260px;font:inherit;color:var(--tx);background:#141414;
   border:1px solid var(--line);border-radius:2px;padding:3px 7px;font-size:11px}
 .ctl input:focus{outline:none;border-color:#333}
+.dim{color:var(--tx3)}
 thead th.s{cursor:pointer;user-select:none}
 thead th.s:hover{color:var(--tx2)}
 thead th.s.on{color:var(--acc,#33e29a)}
@@ -116,6 +117,9 @@ thead th.s.on{color:var(--acc,#33e29a)}
     return PANEL_LABEL[id] || id;
   }
   var FILTER = '', SHOW_ALL = false, LAST = null;
+  // the markup currently on screen, so an unchanged refresh is a no-op;
+  // PENDING remembers a redraw deferred because text was selected
+  var LAST_HTML = '', LAST_AT = '', STALE = false, PENDING = false;
   // the column the people table is ranked by; sign-ins is the question the
   // owner asked it first, so it is where the table starts
   var SORT = 'signins';
@@ -320,6 +324,28 @@ thead th.s.on{color:var(--acc,#33e29a)}
          ' security being looked at is not, and is not stored anywhere, so no' +
          ' report here can say which company a named person was researching.</div>';
 
+    // NOTHING CHANGED, SO CHANGE NOTHING. The markup is cheap to build and
+    // the DOM is not: rewriting it on a timer cost a full relayout every 15
+    // seconds, discarded any selected text mid-copy and killed every hover.
+    // A string compare is a few microseconds and skips all of it.
+    if(h === LAST_HTML){
+      $('dot').className = 'dot on';
+      $('when').textContent = new Date().toISOString().slice(11, 19) + 'Z';
+      LAST_AT = $('when').textContent;
+      return;
+    }
+    // Do not redraw out from under a copy. Selecting an address takes a few
+    // seconds and the timer is shorter than that.
+    try{
+      var _sel = (window.getSelection && window.getSelection());
+      if(_sel && !_sel.isCollapsed && String(_sel).length > 1 && h !== LAST_HTML){
+        PENDING = true;
+        return;
+      }
+    }catch(e){}
+    LAST_HTML = h;
+    PENDING = false;
+
     // what the reader was doing, so a background refresh does not disturb it
     var _pf = $('pf');
     var _focused = !!(_pf && document.activeElement === _pf);
@@ -366,12 +392,24 @@ thead th.s.on{color:var(--acc,#33e29a)}
     if(!token()){ gate('Sign in to the terminal first.'); return; }
     post('pulse').then(function(p){
       if(!p || !p.ok){
-        gate(p && p.error === 'Unauthorized'
-          ? 'This panel is for the owner account only.'
-          : 'Could not reach the server' + (p && p.error ? ': ' + esc(p.error) : '.'),
-          !(p && p.error === 'Unauthorized'));
+        // Unauthorized is a real answer and replaces the view. A network blip
+        // is not: it used to blank a dashboard full of good figures, and on a
+        // 15 second timer one dropped request was enough. Hold the last render
+        // and mark it stale.
+        if(p && p.error === 'Unauthorized'){
+          gate('This panel is for the owner account only.');
+        } else if(LAST){
+          STALE = true;
+          $('dot').className = 'dot';
+          $('when').textContent = 'stale';
+          $('when').title = 'The last refresh did not reach the server. Figures are'
+            + ' from ' + (LAST_AT || 'earlier') + '.';
+        } else {
+          gate('Could not reach the server' + (p && p.error ? ': ' + esc(p.error) : '.'), true);
+        }
         return;
       }
+      STALE = false;
       Promise.all([post('broker_requests'), post('panels', {days: 30}),
                    post('open_now'),
                    post('people', {days: 30, limit: 300})])
@@ -391,7 +429,27 @@ thead th.s.on{color:var(--acc,#33e29a)}
   // the moment you engage with it is worse than one that redraws. It now always
   // refreshes, and render() puts the caret and the scroll back where they were.
   // a dashboard whose whole point is "right now" should not be a minute behind
-  setInterval(load, 15000);
+  setInterval(function(){
+    // A panel nobody can see does not need four requests a minute. Hidden
+    // covers a background tab; the window being minimised is not reported, so
+    // this is a floor on the saving, not a ceiling.
+    if(document.hidden) return;
+    load();
+  }, 15000);
+  // Coming back to the panel should not show a figure that is up to 15
+  // seconds old while the next tick is awaited.
+  document.addEventListener('visibilitychange', function(){
+    if(!document.hidden) load();
+  });
+  // A deferred redraw (text was selected) lands as soon as the selection goes.
+  document.addEventListener('mouseup', function(){
+    if(!PENDING || !LAST) return;
+    try{
+      var sel = window.getSelection && window.getSelection();
+      if(sel && !sel.isCollapsed) return;
+    }catch(e){}
+    render(LAST.p, LAST.br, LAST.pa, LAST.pe, LAST.op);
+  });
 })();
 </script>
 </body></html>
