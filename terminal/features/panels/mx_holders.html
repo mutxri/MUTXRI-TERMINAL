@@ -13,7 +13,7 @@
   ?ex=NGX&sym=DANGCEM
 -->
 <html lang="en">
-<head><script>(function(){var V='20261216153513';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216153513';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261216153756';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216153756';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - HOLDERS</title>
@@ -78,6 +78,8 @@
 .h-pie .vl{font-variant-numeric:tabular-nums;color:var(--tx);font-family:var(--mono,monospace);
   font-size:11px;letter-spacing:.2px;}
 .h-pie .nomi{color:var(--tx3);}
+.h-pie .vl.drv{color:var(--tx2);}
+.h-pie .drvm{color:var(--acc,#33e29a);opacity:.8;font-size:8.5px;margin-left:3px;letter-spacing:0;vertical-align:super;font-weight:700;}
 .h-pie .cap{flex:1 1 100%;font-size:10.5px;color:var(--tx3);margin-top:4px;line-height:1.65;
   position:relative;z-index:1;}
 @media (prefers-reduced-transparency:reduce){
@@ -97,7 +99,7 @@
   <div class="foot" id="hFoot">-</div>
 </div>
 
-<script src="_fresh.js?v=20261216153513"></script>
+<script src="_fresh.js?v=20261216153756"></script>
 <script>
 (function () {
   "use strict";
@@ -237,14 +239,26 @@
 
   function pieSlices(rec){
     var rows = (rec && rec.substantial) || [];
-    var out = [], sum = 0;
+    var issued = (rec && typeof rec.issued === "number" && rec.issued > 0) ? rec.issued : 0;
+    // A percentage may be DERIVED from two printed figures, a holder's share
+    // count and the issuer's issued share count, but never from one that was
+    // itself inferred. Where issuedBasis is set, the issued figure was implied
+    // back out of other rows, and dividing by it would compound a guess.
+    var canDerive = issued > 0 && !(rec && rec.issuedBasis);
+    var out = [], sum = 0, derived = 0;
     rows.forEach(function(r){
       var p = (r && typeof r.pct === "number") ? r.pct : null;
-      if(p === null || !(p > 0)) return;          // a dash is never a zero slice
-      out.push({ name: r.name || "unnamed", pct: p, nominee: !!r.note });
+      var isDerived = false;
+      if(p === null && canDerive && r && typeof r.holding === "number" && r.holding > 0){
+        p = r.holding / issued * 100;
+        isDerived = true;
+      }
+      if(p === null || !(p > 0)) return;          // a dash is still never a zero slice
+      out.push({ name: r.name || "unnamed", pct: p, nominee: !!r.note, derived: isDerived });
       sum += p;
+      if(isDerived) derived++;
     });
-    return { rows: out, sum: sum };
+    return { rows: out, sum: sum, derived: derived, issued: issued };
   }
 
   function drawPie(rec){
@@ -345,7 +359,9 @@
              ',' + p.col + '99)"></span>' +
              '<span class="nm' + (p.nominee ? " nomi" : "") + '">' + esc(p.name) +
              (p.nominee ? " <span class=\"nomi\">(nominee)</span>" : "") + "</span>" +
-             '<span class="vl">' + p.pct.toFixed(2) + "%</span></div>";
+             '<span class="vl' + (p.derived ? " drv" : "") + '">' + p.pct.toFixed(2) + "%" +
+             (p.derived ? '<span class="drvm" title="derived from the printed share count">d</span>' : "") +
+             "</span></div>";
     }).join("");
 
     var cap = "";
@@ -353,7 +369,11 @@
       cap = '<div class="cap warn">The printed rows sum to ' + s.sum.toFixed(2) +
             "%, which is above 100. The source is shown as printed and no remainder is drawn.</div>";
     else
-      cap = '<div class="cap">Everyone else is every holder the source did not list, ' +
+      cap = '<div class="cap">' +
+            (s.derived ? "<b>" + s.derived + " of these percentages are not printed by the source.</b> " +
+              "Each is that holder's share count divided by the " + num(s.issued) + " issued shares " +
+              "the same filing prints, and is marked d. " : "") +
+            'Everyone else is every holder the source did not list, ' +
             "not a single owner. A nominee line is a custodian holding for others, " +
             "not the owner.</div>";
 
