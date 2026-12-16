@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>ADMIN</title>
+<!-- ADMIN - who is on the terminal, who uses it, and who is waiting on a broker.
+
+     OWNER ONLY, AND THE SERVER IS WHAT ENFORCES THAT. Every figure here comes
+     from an endpoint that calls _admin_ok() and returns Unauthorized to anyone
+     else. This page hides itself when the call fails, but the hiding is a
+     courtesy, not the control: opening the panel, editing the markup or calling
+     the API directly gets the same refusal, because the check lives behind the
+     session, not in front of it.
+
+     ONLINE is a session that has checked in inside the idle window. Every open
+     page already POSTs /api/auth/me about once a minute to stay alive, so
+     "online" is the same signal that keeps someone logged in. It cannot drift
+     from what the server believes, because it IS what the server believes.
+
+     ACTIVE over a window counts distinct accounts, not visits. Someone who left
+     a tab open all week counts once, and still counts without signing in again.
+
+     WHAT THIS DELIBERATELY DOES NOT SHOW. Panel use is reported per PANEL, never
+     per person, and no ticker is recorded against an account at all. What a
+     named holder is looking at is the order-flow problem wearing a different
+     hat, so the data to answer it is not collected. -->
+<style>
+html{color-scheme:dark;scrollbar-width:none;}
+::-webkit-scrollbar{width:0;height:0;}
+:root{--bg:#000;--pnl:#0a0a0a;--line:#1c1c1c;--tx:#d8d8d8;--tx2:#9a9a9a;--tx3:#7a7a7a;--acc:#33e29a;--up:#33e29a;--down:#ff4d5e;--amb:#f2b134}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:12px/1.35 'Oxygen Mono',ui-monospace,SFMono-Regular,Menlo,monospace;height:100%}
+#wrap{display:flex;flex-direction:column;height:100%}
+.bar{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-bottom:1px solid var(--line);background:#0d0d0d;flex:none}
+.bar .t{letter-spacing:.07em;text-transform:uppercase;font-size:11px}
+.bar .sp{flex:1}
+.bar .dot{width:7px;height:7px;border-radius:50%;background:var(--tx3)}
+.bar .dot.on{background:var(--acc);box-shadow:0 0 6px var(--acc)}
+button{font:inherit;color:var(--tx);background:#141414;border:1px solid var(--line);border-radius:2px;padding:2px 8px;font-size:11px;cursor:pointer}
+button:hover{background:#1d1d1d}
+.body{flex:1;overflow:auto;padding:12px}
+.gate{padding:28px 20px;color:var(--tx3);text-align:center;line-height:1.8}
+.gate b{color:var(--tx)}
+.cards{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.card{flex:1 1 150px;min-width:140px;border:1px solid var(--line);border-radius:6px;background:var(--pnl);padding:10px 12px}
+.card .k{font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--tx3)}
+.card .v{font-size:26px;letter-spacing:-.5px;margin-top:4px;color:var(--tx)}
+.card .v.acc{color:var(--acc)}
+.card .s{font-size:10.5px;color:var(--tx3);margin-top:3px}
+h3{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--tx3);font-weight:400;margin:18px 0 7px}
+table{border-collapse:collapse;width:100%;font-size:11.5px}
+thead th{background:#0d0d0d;border-bottom:1px solid #262626;text-align:right;padding:4px 8px;color:var(--tx3);font-weight:400;white-space:nowrap}
+thead th.l{text-align:left}
+tbody td{border-bottom:1px solid #131313;padding:3px 8px;text-align:right;white-space:nowrap}
+tbody td.l{text-align:left;white-space:normal}
+tbody tr:hover{background:#111}
+.pill{display:inline-block;padding:0 6px;border-radius:9px;font-size:10px;border:1px solid var(--line)}
+.pill.live{color:var(--acc);border-color:#1e4d3a}
+.pill.pending{color:var(--amb);border-color:#4d3f1e}
+.spark{display:flex;align-items:flex-end;gap:2px;height:38px;margin-top:4px}
+.spark i{flex:1;background:#1e3a30;min-height:1px;border-radius:1px 1px 0 0}
+.spark i.hi{background:var(--acc)}
+.note{color:var(--tx3);font-size:10.5px;line-height:1.6;margin-top:8px}
+.err{color:var(--down)}
+</style></head>
+<body><div id="wrap">
+  <div class="bar">
+    <span class="t">Admin</span>
+    <span class="dot" id="dot"></span>
+    <span class="sp"></span>
+    <span class="t" id="when" style="color:var(--tx3)"></span>
+    <button id="refresh">Refresh</button>
+  </div>
+  <div class="body" id="body">
+    <div class="gate" id="gate">checking your session</div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  var P = new URLSearchParams(location.search);
+  var PP = null; try{ PP = new URLSearchParams(parent.location.search); }catch(e){}
+  var API = (P.get('api') || (PP && PP.get('api')) || 'https://mutxri-terminal.onrender.com').replace(/\/$/,'');
+  function token(){ try{ return localStorage.getItem('mt_token') || ''; }catch(e){ return ''; } }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function n(v){ return (v == null || isNaN(v)) ? '-' : Number(v).toLocaleString('en-US'); }
+  var $ = function(id){ return document.getElementById(id); };
+
+  // Every call is a POST, so the session token never sits in a URL, a referrer
+  // or a server log.
+  function post(action, extra){
+    var b = {token: token()};
+    for(var k in (extra || {})) b[k] = extra[k];
+    return fetch(API + '/api/auth/' + action, {
+      method: 'POST', headers: {'content-type': 'application/json'},
+      body: JSON.stringify(b)
+    }).then(function(r){ return r.json(); }).catch(function(){ return {ok: false, error: 'network'}; });
+  }
+
+  function gate(msg, bad){
+    $('body').innerHTML = '<div class="gate' + (bad ? ' err' : '') + '">' + msg + '</div>';
+    $('dot').className = 'dot';
+  }
+
+  function sparkline(byDay){
+    var days = Object.keys(byDay || {}).sort();
+    if(!days.length) return '';
+    var vals = days.map(function(d){ return byDay[d]; });
+    var max = Math.max.apply(null, vals) || 1;
+    var html = '<div class="spark">';
+    for(var i = 0; i < days.length; i++){
+      var h = Math.max(1, Math.round(vals[i] / max * 36));
+      html += '<i class="' + (vals[i] === max ? 'hi' : '') + '" style="height:' + h +
+              'px" title="' + esc(days[i]) + ': ' + vals[i] + '"></i>';
+    }
+    return html + '</div>';
+  }
+
+  function render(p, br, pa){
+    var a = p.active || {};
+    var h = '<div class="cards">' +
+      '<div class="card"><div class="k">Online now</div><div class="v acc">' + n(p.online_accounts) +
+        '</div><div class="s">' + n(p.online) + ' open session' + (p.online === 1 ? '' : 's') +
+        ', ' + Math.round((p.idle_seconds || 600) / 60) + ' min window</div></div>' +
+      '<div class="card"><div class="k">Active 24h</div><div class="v">' + n(a['24h']) + '</div>' +
+        '<div class="s">distinct accounts</div></div>' +
+      '<div class="card"><div class="k">Active 7d</div><div class="v">' + n(a['7d']) + '</div>' +
+        '<div class="s">distinct accounts</div></div>' +
+      '<div class="card"><div class="k">Active 30d</div><div class="v">' + n(a['30d']) + '</div>' +
+        '<div class="s">distinct accounts</div></div>' +
+      '<div class="card"><div class="k">Accounts</div><div class="v">' + n(p.accounts_total) + '</div>' +
+        '<div class="s">' + n(p.accounts_new_7d) + ' new this week</div></div>' +
+      '</div>';
+
+    h += '<h3>Sign-ins, last 30 days</h3>' + (sparkline(p.signins_by_day) ||
+         '<div class="note">no sign-ins recorded in the window</div>');
+
+    h += '<h3>Broker requests</h3>';
+    if(br && br.ok && (br.brokers || []).length){
+      h += '<table><thead><tr><th class="l">Broker</th><th class="l">Board</th>' +
+           '<th>Requests</th><th class="l">Status</th></tr></thead><tbody>';
+      (br.brokers || []).forEach(function(b){
+        h += '<tr><td class="l">' + esc(b.name) + '</td><td class="l">' + esc(b.ex || '-') + '</td>' +
+             '<td>' + n(b.requests) + '</td><td class="l"><span class="pill ' + esc(b.connect) + '">' +
+             esc(b.connect) + '</span></td></tr>';
+      });
+      h += '</tbody></table><div class="note">' + n(br.distinct_people) +
+           ' people have asked for at least one broker. A broker reads <b>pending</b> until it has' +
+           ' signed and issued API credentials; nothing can route an order before then.</div>';
+    } else {
+      h += '<div class="note">No broker requests yet. This fills as readers press' +
+           ' <b>Request</b> in the BROKER tab, and it is the evidence to take to a' +
+           ' broker: how many of your readers asked for them by name.</div>';
+    }
+
+    h += '<h3>Panels used, last 30 days</h3>';
+    if(pa && pa.ok && (pa.panels || []).length){
+      h += '<table><thead><tr><th class="l">Panel</th><th>Accounts</th><th>Opens</th>' +
+           '</tr></thead><tbody>';
+      (pa.panels || []).slice(0, 25).forEach(function(r){
+        h += '<tr><td class="l">' + esc(r.panel) + '</td><td>' + n(r.accounts) + '</td>' +
+             '<td>' + n(r.opens) + '</td></tr>';
+      });
+      h += '</tbody></table>';
+    } else {
+      h += '<div class="note">Nothing recorded yet. Panel opens start counting from' +
+           ' the moment this ships, so this stays empty until readers open panels' +
+           ' on a build that reports them.</div>';
+    }
+
+    h += '<div class="note">Counts are of distinct accounts. Panel use is never' +
+         ' reported per person, and no security is recorded against an account.</div>';
+
+    $('body').innerHTML = h;
+    $('dot').className = 'dot on';
+    $('when').textContent = new Date().toISOString().slice(11, 19) + 'Z';
+  }
+
+  function load(){
+    if(!token()){ gate('Sign in to the terminal first.'); return; }
+    post('pulse').then(function(p){
+      if(!p || !p.ok){
+        gate(p && p.error === 'Unauthorized'
+          ? 'This panel is for the owner account only.'
+          : 'Could not reach the server' + (p && p.error ? ': ' + esc(p.error) : '.'),
+          !(p && p.error === 'Unauthorized'));
+        return;
+      }
+      Promise.all([post('broker_requests'), post('panels', {days: 30})])
+        .then(function(r){ render(p, r[0], r[1]); });
+    });
+  }
+
+  $('refresh').addEventListener('click', load);
+  load();
+  setInterval(load, 60000);   // the online figure is only worth anything if it moves
+})();
+</script>
+</body></html>

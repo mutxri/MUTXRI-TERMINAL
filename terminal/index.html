@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261216165806';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216165806';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261216171758';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261216171758';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -2954,7 +2954,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261216165806"></script>
+<script src="tickerfix.js?v=20261216171758"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -3338,6 +3338,12 @@ let PANELS = [
   // NSE only, because the corporate action file is the NSE's.
   {id:'dvd',   label:'DVD',   url:'features/panels/mx_dvd.html'},
   {id:'help',  label:'HELP',  url:'features/panels/mx_help.html'},
+  // ADMIN is the owner's view: who is on the terminal now, how many accounts
+  // use it over a day, a week and a month, which panels get opened, and who is
+  // waiting on which broker. It is listed for everyone because hiding a tab is
+  // not access control; the panel and every endpoint behind it refuse anyone
+  // but the owner's session, so opening it as anyone else shows a refusal.
+  {id:'admin', label:'ADMIN', url:'features/panels/mx_admin.html'},
 ];
 // restore the user's saved tab order (workflow persistence)
 try{
@@ -7896,10 +7902,30 @@ function panelFor(tok){
   }
   return panelByNameWord(tok);
 }
+// WHICH PANELS GET USED. One line per panel OPEN, against the signed-in
+// account, so the owner can see which parts of the terminal earn their place.
+// It reports the PANEL and the exchange, never the security: what a named
+// person is looking at is not something worth being able to answer. Fire and
+// forget - a failure here must never stop a panel opening.
+function reportPanelOpen(id){
+  try{
+    var t = localStorage.getItem('mt_token') || '';
+    if(!t || !id) return;
+    var api = (window.MX_API || 'https://mutxri-terminal.onrender.com').replace(/\/$/, '');
+    var ex = '';
+    try{ ex = (document.getElementById('exSel') || {}).value || window.CUR_EX || ''; }catch(e){}
+    fetch(api + '/api/auth/panel_open', {
+      method: 'POST', headers: {'content-type': 'application/json'}, keepalive: true,
+      body: JSON.stringify({token: t, panel: String(id).toLowerCase(), ex: ex})
+    }).catch(function(){});
+  }catch(e){}
+}
+
 function openPanelTab(p){
   // callers may hand in the panel object or just its id/code ("financials")
   if(typeof p === 'string') p = PANELS.find(x => x.id === String(p).toLowerCase()) || null;
   if(!p) return null;
+  reportPanelOpen(p.id);
   const idx = PANELS.indexOf(p);
   document.querySelectorAll('.ctab').forEach(x => x.classList.remove('active'));
   const els = document.querySelectorAll('.ctab');
@@ -7947,6 +7973,7 @@ function openPanelWin(p, mode){
     guestPrompt(GUEST_PANELS[p.id]);
     return 'guest';
   }
+  reportPanelOpen(p.id);
   if(window.MTPanelWins && window.MTPanelWins.active()){
     // A BARE PANEL NAME NOW ADDS A WINDOW. It used to toggle the single
     // window that panel was allowed, which is the behaviour that made five
