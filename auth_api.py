@@ -527,8 +527,11 @@ def _record_signin(email, name="", provider="password", kind="signin", ip="", us
 
 def recent_signins(limit=300):
     """Every recorded sign-in, newest first. Never raises."""
+    # The ceiling is what the store keeps. It used to be 2000 while the file
+    # holds SIGNIN_KEEP, so a caller asking for everything got a little over a
+    # third of it back and had no way to tell.
     try:
-        limit = max(1, min(int(limit or 300), 2000))
+        limit = max(1, min(int(limit or 300), SIGNIN_KEEP))
     except Exception:
         limit = 300
     try:
@@ -662,14 +665,31 @@ def admin_pulse(key="", token=""):
             if s["email"]:
                 online_emails.add(s["email"])
 
-    rows = recent_signins(2000)
     windows = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
     active = {}
+    # COUNT IN THE DATABASE, NOT IN A PAGE OF ROWS. Reading the newest N
+    # sign-ins and filtering them here is wrong as soon as the site is busy
+    # enough to write more than N rows inside the window: the oldest get cut
+    # off and the 30 day figure silently falls. A distinct query over a time
+    # range has no such ceiling, and is cheaper besides.
+    truncated = False
     for label, span in windows.items():
         seen_in = set(online_emails)
-        for r in rows:
-            if (now - (r.get("ts") or 0)) <= span and r.get("email"):
-                seen_in.add((r["email"] or "").lower())
+        got = None
+        if _USE_MONGO:
+            try:
+                got = _DB["signins"].distinct("email", {"ts": {"$gte": now - span}})
+            except Exception:
+                got = None
+        if got is None:
+            rows = recent_signins(SIGNIN_KEEP)
+            if len(rows) >= SIGNIN_KEEP:
+                truncated = True
+            got = [r.get("email") for r in rows
+                   if (now - (r.get("ts") or 0)) <= span]
+        for e in got:
+            if e:
+                seen_in.add((e or "").lower())
         for s in sess:
             if s["email"] and s["seen"] and (now - s["seen"]) <= span:
                 seen_in.add(s["email"])
@@ -687,7 +707,16 @@ def admin_pulse(key="", token=""):
         pass
 
     by_day = {}
-    for r in rows:
+    day_rows = []
+    if _USE_MONGO:
+        try:
+            day_rows = list(_DB["signins"].find(
+                {"ts": {"$gte": now - 30 * 86400}}, {"_id": 0, "ts": 1, "email": 1}))
+        except Exception:
+            day_rows = []
+    if not day_rows:
+        day_rows = recent_signins(SIGNIN_KEEP)
+    for r in day_rows:
         if (now - (r.get("ts") or 0)) > 30 * 86400:
             continue
         try:
@@ -701,6 +730,10 @@ def admin_pulse(key="", token=""):
             "idle_seconds": IDLE_SECONDS,
             "active": active, "sessions_open": len(sess),
             "accounts_total": total, "accounts_new_7d": new_7d,
+            # True only on the json fallback, once the kept rows no longer cover
+            # the window. The dashboard says so rather than showing a low number
+            # as though it were the answer.
+            "truncated": truncated,
             "signins_by_day": {k: len(v) for k, v in sorted(by_day.items())}}
 
 
