@@ -60,6 +60,11 @@ tbody tr:hover{background:#111}
 .spark i.hi{background:var(--acc)}
 .note{color:var(--tx3);font-size:10.5px;line-height:1.6;margin-top:8px}
 .err{color:var(--down)}
+h3 .cnt{color:var(--tx3);font-size:10px;letter-spacing:0;margin-left:5px}
+.ctl{display:flex;gap:6px;margin:0 0 7px}
+.ctl input{flex:1;max-width:260px;font:inherit;color:var(--tx);background:#141414;
+  border:1px solid var(--line);border-radius:2px;padding:3px 7px;font-size:11px}
+.ctl input:focus{outline:none;border-color:#333}
 </style></head>
 <body><div id="wrap">
   <div class="bar">
@@ -84,6 +89,7 @@ tbody tr:hover{background:#111}
     return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
   function n(v){ return (v == null || isNaN(v)) ? '-' : Number(v).toLocaleString('en-US'); }
   var $ = function(id){ return document.getElementById(id); };
+  var FILTER = '', SHOW_ALL = false, LAST = null;
 
   // Every call is a POST, so the session token never sits in a URL, a referrer
   // or a server log.
@@ -125,6 +131,7 @@ tbody tr:hover{background:#111}
   }
 
   function render(p, br, pa, pe){
+    LAST = {p: p, br: br, pa: pa, pe: pe};
     var a = p.active || {};
     var h = '<div class="cards">' +
       '<div class="card"><div class="k">Online now</div><div class="v acc">' + n(p.online_accounts) +
@@ -183,13 +190,28 @@ tbody tr:hover{background:#111}
 
     // WHO, not just how many. This is the research view: which reader opens
     // which panel, so a tutorial can be aimed at what people actually use.
-    h += '<h3>People, last 30 days</h3>';
+    // PEOPLE IS A DRAWER, NOT A WALL. At ninety eight accounts a full list is
+    // already unreadable and at five hundred it is useless, so the panel leads
+    // with the shape of the base and opens the names only when asked for.
     var people = (pe && pe.ok && pe.people) || [];
+    var shown = people;
+    if(FILTER){
+      var f = FILTER.toLowerCase();
+      shown = people.filter(function(r){ return (r.email || '').toLowerCase().indexOf(f) >= 0; });
+    }
+    var cap = SHOW_ALL ? 500 : 10;
+    var cut = shown.slice(0, cap);
+    h += '<h3>People, last 30 days ' +
+         '<span class="cnt">' + n(shown.length) + '</span></h3>';
     if(people.length){
+      h += '<div class="ctl">' +
+           '<input id="pf" placeholder="filter by account" value="' + esc(FILTER) + '">' +
+           '<button id="pall">' + (SHOW_ALL ? 'show top 10' : 'show all ' + n(shown.length)) +
+           '</button></div>';
       h += '<table><thead><tr><th class="l">Account</th><th class="l">State</th>' +
            '<th>Sign-ins</th><th>Opens</th><th class="l">Panels they open</th>' +
            '</tr></thead><tbody>';
-      people.forEach(function(r){
+      cut.forEach(function(r){
         var when = r.last_seen ? ago((pe.now || 0) - r.last_seen) : 'never';
         var pl = (r.panels || []).map(function(x){
           return esc(x.panel) + '<span class="dim">&nbsp;' + x.opens + '</span>';
@@ -202,6 +224,10 @@ tbody tr:hover{background:#111}
              '</td></tr>';
       });
       h += '</tbody></table>';
+      if(shown.length > cut.length){
+        h += '<div class="note">showing ' + n(cut.length) + ' of ' + n(shown.length) +
+             '. Use the filter, or show all.</div>';
+      }
       h += '<div class="note">' + n(pe.people_total) + ' account' +
            (pe.people_total === 1 ? '' : 's') + ' active in the window, of ' +
            n(pe.accounts_total) + ' in total. ' + n(pe.dormant) +
@@ -222,6 +248,22 @@ tbody tr:hover{background:#111}
          ' report here can say which company a named person was researching.</div>';
 
     $('body').innerHTML = h;
+    // the filter redraws from the data already in hand, so typing never
+    // re-queries the server and never costs the reader a round trip
+    var pf = $('pf');
+    if(pf){
+      pf.addEventListener('input', function(){
+        FILTER = pf.value || '';
+        var at = pf.selectionStart;
+        render(LAST.p, LAST.br, LAST.pa, LAST.pe);
+        var again = $('pf');
+        if(again){ again.focus(); try{ again.setSelectionRange(at, at); }catch(e){} }
+      });
+    }
+    var pall = $('pall');
+    if(pall) pall.addEventListener('click', function(){
+      SHOW_ALL = !SHOW_ALL; render(LAST.p, LAST.br, LAST.pa, LAST.pe);
+    });
     $('dot').className = 'dot on';
     $('when').textContent = new Date().toISOString().slice(11, 19) + 'Z';
   }
@@ -244,7 +286,9 @@ tbody tr:hover{background:#111}
 
   $('refresh').addEventListener('click', load);
   load();
-  setInterval(load, 60000);   // the online figure is only worth anything if it moves
+  // Do not yank the list out from under someone who is typing in the filter
+  // or reading further down an opened list.
+  setInterval(function(){ if(!FILTER && !SHOW_ALL) load(); }, 60000);   // the online figure is only worth anything if it moves
 })();
 </script>
 </body></html>
