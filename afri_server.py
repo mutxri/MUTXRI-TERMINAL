@@ -153,6 +153,10 @@ def cache_put(key, ttl, payload):
 # ---- auth rate limiting (brute-force / signup-spam protection) ----
 _RATE = {}          # (ip, action) -> [timestamps]
 _RATE_LOCK = threading.Lock()
+# When this process started. Dates the running code, so a push to the backend
+# branch can be told apart from a deploy that has actually landed.
+_STARTED = time.time()
+
 RATE_LIMITS = {"login": (10, 600), "signup": (10, 600), "logout": (60, 600), "me": (120, 600),
                # the room: generous on reading, tight on posting (spam floor)
                "chat_history": (400, 600), "chat_send": (20, 60), "chat_delete": (30, 600),
@@ -1578,9 +1582,20 @@ class Handler(SimpleHTTPRequestHandler):
         elif path.path == "/api/rates":
             self.json(rates())
         elif path.path == "/api/health":
+            # WHEN THIS PROCESS STARTED, AND WHAT IT CAN DO. Pushing a fix to
+            # the backend branch is not the same as Render running it, and the
+            # service answered 200 either way, so "is the fix live" could only
+            # be guessed at. Uptime dates the running code, and the feature list
+            # says what this build actually has, without a version number that
+            # someone has to remember to bump.
             self.json({"ok": True, "time": time.time(), "db": auth_api.store_mode(),
                        "chat": chat_room.store_mode() if chat_room else "off",
-                       "pro": pro_plans.stats()})
+                       "pro": pro_plans.stats(),
+                       "started": _STARTED,
+                       "uptime_s": int(time.time() - _STARTED),
+                       "has": sorted(n for n in ("record_open_set", "admin_open",
+                                                 "admin_people", "record_panel")
+                                     if hasattr(auth_api, n))})
         elif path.path == "/api/financials":
             # Claude's per-statement endpoint, served from OUR real AF data
             q = urllib.parse.parse_qs(path.query)
