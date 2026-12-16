@@ -65,6 +65,9 @@ h3 .cnt{color:var(--tx3);font-size:10px;letter-spacing:0;margin-left:5px}
 .ctl input{flex:1;max-width:260px;font:inherit;color:var(--tx);background:#141414;
   border:1px solid var(--line);border-radius:2px;padding:3px 7px;font-size:11px}
 .ctl input:focus{outline:none;border-color:#333}
+thead th.s{cursor:pointer;user-select:none}
+thead th.s:hover{color:var(--tx2)}
+thead th.s.on{color:var(--acc,#33e29a)}
 </style></head>
 <body><div id="wrap">
   <div class="bar">
@@ -90,6 +93,9 @@ h3 .cnt{color:var(--tx3);font-size:10px;letter-spacing:0;margin-left:5px}
   function n(v){ return (v == null || isNaN(v)) ? '-' : Number(v).toLocaleString('en-US'); }
   var $ = function(id){ return document.getElementById(id); };
   var FILTER = '', SHOW_ALL = false, LAST = null;
+  // the column the people table is ranked by; sign-ins is the question the
+  // owner asked it first, so it is where the table starts
+  var SORT = 'signins';
 
   // Every call is a POST, so the session token never sits in a URL, a referrer
   // or a server log.
@@ -199,6 +205,19 @@ h3 .cnt{color:var(--tx3);font-size:10px;letter-spacing:0;margin-left:5px}
       var f = FILTER.toLowerCase();
       shown = people.filter(function(r){ return (r.email || '').toLowerCase().indexOf(f) >= 0; });
     }
+    var keyOf = {
+      signins: function(r){ return -(r.signins || 0); },
+      opens:   function(r){ return -(r.opens || 0); },
+      recent:  function(r){ return -(r.last_seen || 0); },
+      account: function(r){ return String(r["email"] || '').toLowerCase(); }
+    };
+    var kf = keyOf[SORT] || keyOf.signins;
+    shown = shown.slice().sort(function(a, b){
+      var ka = kf(a), kb = kf(b);
+      if(ka < kb) return -1;
+      if(ka > kb) return 1;
+      return (b.signins || 0) - (a.signins || 0);
+    });
     var cap = SHOW_ALL ? 500 : 10;
     var cut = shown.slice(0, cap);
     h += '<h3>People, last 30 days ' +
@@ -208,8 +227,14 @@ h3 .cnt{color:var(--tx3);font-size:10px;letter-spacing:0;margin-left:5px}
            '<input id="pf" placeholder="filter by account" value="' + esc(FILTER) + '">' +
            '<button id="pall">' + (SHOW_ALL ? 'show top 10' : 'show all ' + n(shown.length)) +
            '</button></div>';
-      h += '<table><thead><tr><th class="l">Account</th><th class="l">State</th>' +
-           '<th>Sign-ins</th><th>Opens</th><th class="l">Panels they open</th>' +
+      function sh(key, label, cls){
+        return '<th class="' + (cls || '') + ' s' + (SORT === key ? ' on' : '') +
+               '" data-sort="' + key + '" title="Sort by ' + label.toLowerCase() +
+               '">' + label + (SORT === key ? ' \u25be' : '') + '</th>';
+      }
+      h += '<table><thead><tr>' + sh('account', 'Account', 'l') +
+           sh('recent', 'State', 'l') + sh('signins', 'Sign-ins') +
+           sh('opens', 'Opens') + '<th class="l">Panels they open</th>' +
            '</tr></thead><tbody>';
       cut.forEach(function(r){
         var when = r.last_seen ? ago((pe.now || 0) - r.last_seen) : 'never';
@@ -260,6 +285,12 @@ h3 .cnt{color:var(--tx3);font-size:10px;letter-spacing:0;margin-left:5px}
         if(again){ again.focus(); try{ again.setSelectionRange(at, at); }catch(e){} }
       });
     }
+    Array.prototype.forEach.call(document.querySelectorAll('th.s'), function(th){
+      th.addEventListener('click', function(){
+        SORT = th.getAttribute('data-sort') || 'signins';
+        render(LAST.p, LAST.br, LAST.pa, LAST.pe);
+      });
+    });
     var pall = $('pall');
     if(pall) pall.addEventListener('click', function(){
       SHOW_ALL = !SHOW_ALL; render(LAST.p, LAST.br, LAST.pa, LAST.pe);
