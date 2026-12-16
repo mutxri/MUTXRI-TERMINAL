@@ -402,6 +402,13 @@ def history(room, after, limit):
     limit = max(1, min(int(limit or 60), 200))
     everything = [m for m in _all() if m.get("room") == room]
     out = [m for m in everything if m.get("ts", 0) > after]
+    # A TOMBSTONE IS AN INSTRUCTION TO A SCREEN, NOT A MESSAGE. It tells a
+    # client already showing a row to drop it. Someone opening the room for the
+    # first time asks from 0 and has nothing to drop, so sending them a list of
+    # things that are not there wastes the answer and risks drawing blanks.
+    # They are only carried on an incremental poll.
+    if after <= 0:
+        out = [m for m in out if not m.get("deleted")]
     out.sort(key=lambda m: m.get("ts", 0))          # oldest first
     out = out[-limit:]
     _resolve_handles(out)
@@ -452,6 +459,24 @@ def invalidate_handle(email):
         _RESOLVE_CACHE.pop(email, None)
 
 
+def _tombstone(m):
+    """What is left of a deleted message: enough to erase it, nothing more.
+
+    A DELETION HAS TO BE SOMETHING A POLL CAN CARRY. history() answers "what has
+    happened since this timestamp", so a row that is simply removed from the
+    store is invisible to it: there is no record to return, and every screen
+    already showing that message keeps showing it until the page is reloaded.
+    The owner deleted a message and watched it stay put for exactly this reason.
+
+    So the row is replaced rather than removed. The content goes - text, image,
+    author, context, reactions - and what remains is the id, the room, and a
+    fresh timestamp that puts the tombstone at the top of the next poll. Clients
+    drop the row with that id and draw nothing.
+    """
+    return {"id": m.get("id"), "room": m.get("room"), "ts": int(time.time()),
+            "deleted": True}
+
+
 def delete(id, email, owner):
     email = (email or "").lower().strip()
     with _LOCK:
@@ -462,8 +487,8 @@ def delete(id, email, owner):
                     return {"ok": False, "error": "message not found"}
                 if not (owner or m.get("email") == email):
                     return {"ok": False, "error": "not yours to delete"}
-                _DB["chat_messages"].delete_one({"id": id})
-                return {"ok": True}
+                _DB["chat_messages"].replace_one({"id": id}, _tombstone(m))
+                return {"ok": True, "id": id}
             except Exception:
                 return {"ok": False, "error": "could not delete"}
         msgs = _load_json()
@@ -471,8 +496,9 @@ def delete(id, email, owner):
             if m.get("id") == id:
                 if not (owner or m.get("email") == email):
                     return {"ok": False, "error": "not yours to delete"}
-                _save_json([x for x in msgs if x.get("id") != id])
-                return {"ok": True}
+                _save_json([_tombstone(m) if x.get("id") == id else x
+                            for x in msgs])
+                return {"ok": True, "id": id}
         return {"ok": False, "error": "message not found"}
 
 
