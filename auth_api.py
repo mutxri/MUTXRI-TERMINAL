@@ -828,9 +828,26 @@ def admin_open(key="", token=""):
             people.setdefault(p, set()).add(r.get("email") or "")
     rows = [{"panel": p, "windows": per[p], "accounts": len(people[p])} for p in per]
     rows.sort(key=lambda r: (-r["accounts"], -r["windows"], r["panel"]))
+    # WHAT THE CALLER'S OWN SESSION HAS REPORTED. An empty table is ambiguous:
+    # it means either nobody has a panel open, or the browser is not reporting
+    # and the figure is simply blind. Those need opposite responses, and the
+    # owner cannot tell them apart by looking. The caller's own session is the
+    # one case the server can speak for exactly, so it says so.
+    mine = {"reporting": False, "panels": 0, "age": None}
+    try:
+        s = _session_get(token or "") or {}
+        op = s.get("open")
+        if op is not None:
+            mine["reporting"] = True
+            mine["panels"] = len(op)
+            ts = s.get("open_ts") or 0
+            mine["age"] = int(now - ts) if ts else None
+    except Exception:
+        pass
     return {"ok": True, "now": now, "panels": rows,
             "sessions_reporting": sessions,
-            "windows_open": sum(per.values())}
+            "windows_open": sum(per.values()),
+            "you": mine}
 
 
 def admin_pulse(key="", token=""):
