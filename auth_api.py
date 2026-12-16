@@ -697,7 +697,17 @@ def admin_people(key="", token="", days=30, limit=300):
     since = now - days * 86400
 
     # live sessions first, so "online" is the same signal the pulse card uses
-    seen_now, online = {}, set()
+    # WHAT EACH ACCOUNT HAS ON SCREEN RIGHT NOW, alongside what they have ever
+    # opened. The per-person row could only ever show a 30 day running total,
+    # so asking it "what has this person got up" gave an answer to a different
+    # question and read as wrong (owner, 2026-12-17: "this numbers are not
+    # accurate according to the number of panels opened"). A total of opens and
+    # a set of open windows are both useful and are not the same number, so the
+    # row now carries both and says which is which.
+    #
+    # Only sessions inside the idle window count, the same test "online" uses,
+    # so a browser that vanished without closing anything stops contributing.
+    seen_now, online, live_open = {}, set(), {}
     for s in _live_sessions():
         e = s.get("email") or ""
         if not e:
@@ -706,6 +716,12 @@ def admin_people(key="", token="", days=30, limit=300):
             seen_now[e] = s.get("seen", 0)
         if s.get("seen") and (now - s["seen"]) <= IDLE_SECONDS:
             online.add(e)
+            # one account can have the terminal open twice; the union is what
+            # "they have this up" means, so the same panel in two windows is
+            # still one panel on their screen
+            bucket = live_open.setdefault(e, set())
+            for p in (s.get("open") or []):
+                bucket.add(p)
 
     ev = []
     try:
@@ -762,6 +778,10 @@ def admin_people(key="", token="", days=30, limit=300):
             "opens": d["opens"],
             "panels": [{"panel": p, "opens": c} for p, c in top[:8]],
             "distinct_panels": len(d["panels"]),
+            # what is on their screen at this moment, as against the running
+            # total above. Sorted so the row is stable between refreshes and
+            # does not reshuffle under the reader.
+            "open_now": sorted(live_open.get(e) or []),
         })
     # MOST SIGN-INS FIRST. The cap below cuts the list, so the order decides
     # who survives it: sorting by recency kept whoever happened to look most
