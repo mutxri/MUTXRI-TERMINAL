@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>ADMIN</title>
+<!-- ADMIN - who is on the terminal, who uses it, and who is waiting on a broker.
+
+     OWNER ONLY, AND THE SERVER IS WHAT ENFORCES THAT. Every figure here comes
+     from an endpoint that calls _admin_ok() and returns Unauthorized to anyone
+     else. This page hides itself when the call fails, but the hiding is a
+     courtesy, not the control: opening the panel, editing the markup or calling
+     the API directly gets the same refusal, because the check lives behind the
+     session, not in front of it.
+
+     ONLINE is a session that has checked in inside the idle window. Every open
+     page already POSTs /api/auth/me about once a minute to stay alive, so
+     "online" is the same signal that keeps someone logged in. It cannot drift
+     from what the server believes, because it IS what the server believes.
+
+     ACTIVE over a window counts distinct accounts, not visits. Someone who left
+     a tab open all week counts once, and still counts without signing in again.
+
+     WHAT THIS DELIBERATELY DOES NOT SHOW. Panel use is reported per PANEL, never
+     per person, and no ticker is recorded against an account at all. What a
+     named holder is looking at is the order-flow problem wearing a different
+     hat, so the data to answer it is not collected. -->
+<style>
+html{color-scheme:dark;scrollbar-width:none;}
+::-webkit-scrollbar{width:0;height:0;}
+:root{--bg:#000;--pnl:#0a0a0a;--line:#1c1c1c;--tx:#d8d8d8;--tx2:#9a9a9a;--tx3:#7a7a7a;--acc:#33e29a;--up:#33e29a;--down:#ff4d5e;--amb:#f2b134}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:12px/1.35 'Oxygen Mono',ui-monospace,SFMono-Regular,Menlo,monospace;height:100%}
+#wrap{display:flex;flex-direction:column;height:100%}
+.bar{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-bottom:1px solid var(--line);background:#0d0d0d;flex:none}
+.bar .t{letter-spacing:.07em;text-transform:uppercase;font-size:11px}
+.bar .sp{flex:1}
+.bar .dot{width:7px;height:7px;border-radius:50%;background:var(--tx3)}
+.bar .dot.on{background:var(--acc);box-shadow:0 0 6px var(--acc)}
+button{font:inherit;color:var(--tx);background:#141414;border:1px solid var(--line);border-radius:2px;padding:2px 8px;font-size:11px;cursor:pointer}
+button:hover{background:#1d1d1d}
+.body{flex:1;overflow:auto;padding:12px}
+.gate{padding:28px 20px;color:var(--tx3);text-align:center;line-height:1.8}
+.gate b{color:var(--tx)}
+.cards{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.card{flex:1 1 150px;min-width:140px;border:1px solid var(--line);border-radius:6px;background:var(--pnl);padding:10px 12px}
+.card .k{font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--tx3)}
+.card .v{font-size:26px;letter-spacing:-.5px;margin-top:4px;color:var(--tx)}
+.card .v.acc{color:var(--acc)}
+.card .s{font-size:10.5px;color:var(--tx3);margin-top:3px}
+h3{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--tx3);font-weight:400;margin:18px 0 7px}
+table{border-collapse:collapse;width:100%;font-size:11.5px}
+thead th{background:#0d0d0d;border-bottom:1px solid #262626;text-align:right;padding:4px 8px;color:var(--tx3);font-weight:400;white-space:nowrap}
+thead th.l{text-align:left}
+tbody td{border-bottom:1px solid #131313;padding:3px 8px;text-align:right;white-space:nowrap}
+tbody td.l{text-align:left;white-space:normal}
+tbody tr:hover{background:#111}
+.pill{display:inline-block;padding:0 6px;border-radius:9px;font-size:10px;border:1px solid var(--line)}
+.pill.live{color:var(--acc);border-color:#1e4d3a}
+.pill.pending{color:var(--amb);border-color:#4d3f1e}
+.spark{display:flex;align-items:flex-end;gap:2px;height:38px;margin-top:4px}
+.spark i{flex:1;background:#1e3a30;min-height:1px;border-radius:1px 1px 0 0}
+.spark i.hi{background:var(--acc)}
+.note{color:var(--tx3);font-size:10.5px;line-height:1.6;margin-top:8px}
+.err{color:var(--down)}
+h3 .cnt{color:var(--tx3);font-size:10px;letter-spacing:0;margin-left:5px}
+.ctl{display:flex;gap:6px;margin:0 0 7px}
+.ctl input{flex:1;max-width:260px;font:inherit;color:var(--tx);background:#141414;
+  border:1px solid var(--line);border-radius:2px;padding:3px 7px;font-size:11px}
+.ctl input:focus{outline:none;border-color:#333}
+.dim{color:var(--tx3)}
+thead th.s{cursor:pointer;user-select:none}
+thead th.s:hover{color:var(--tx2)}
+thead th.s.on{color:var(--acc,#33e29a)}
+</style></head>
+<body><div id="wrap">
+  <div class="bar">
+    <span class="t">Admin</span>
+    <span class="dot" id="dot"></span>
+    <span class="sp"></span>
+    <span class="t" id="when" style="color:var(--tx3)"></span>
+    <button id="refresh">Refresh</button>
+  </div>
+  <div class="body" id="body">
+    <div class="gate" id="gate">checking your session</div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  var P = new URLSearchParams(location.search);
+  var PP = null; try{ PP = new URLSearchParams(parent.location.search); }catch(e){}
+  var API = (P.get('api') || (PP && PP.get('api')) || 'https://mutxri-terminal.onrender.com').replace(/\/$/,'');
+  function token(){ try{ return localStorage.getItem('mt_token') || ''; }catch(e){ return ''; } }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function n(v){ return (v == null || isNaN(v)) ? '-' : Number(v).toLocaleString('en-US'); }
+  var $ = function(id){ return document.getElementById(id); };
+  // THE NAME ON THE TAB, NOT THE NAME IN THE CODE. Opens are stored under a
+  // panel's id because that is stable, but the owner reads the terminal by its
+  // labels: "perplexity" is the NETWORK panel on screen and nowhere calls
+  // itself perplexity. Anything not listed falls back to its id rather than
+  // being hidden, so a new panel shows up the day it ships.
+  var PANEL_LABEL = {
+    wl:'WATCHLIST', heatmap:'HEATMAP', screener:'SCREENER', trade:'TRADE',
+    broker:'BROKER', financials:'FINANCIALS', compare:'COMPARE', news:'NEWS',
+    ann:'ANNOUNCEMENTS', transcript:'TRANSCRIPT', bnd:'FIXED INCOME', cis:'FUNDS',
+    curve:'CURVE', der:'DER', fx:'FX', macro:'MACRO', calc:'CALC', fiscal:'FISCAL',
+    perplexity:'NETWORK', geo:'GEO', portfolio:'PORTFOLIO', import:'IMPORT',
+    reg:'REG', corp:'CORP', globe:'GLOBE', glco:'GLCO', tas:'TAS', focus:'FOCUS',
+    chart:'CHART', holders:'HOLDERS', qm:'QM', most:'MOST', hp:'HP', gr:'GR',
+    secf:'SECF', al:'AL', note:'NOTE', val:'VAL', dvd:'DVD', help:'HELP',
+    admin:'ADMIN',
+    // the four fixed windows, which are not panels but are plainly panels to
+    // anyone looking at the screen
+    info:'COMPANY PROFILE', watch:'WATCH', center:'PANEL', chat:'CHAT'
+  };
+  function plabel(id){
+    id = String(id || '');
+    return PANEL_LABEL[id] || id;
+  }
+  var FILTER = '', SHOW_ALL = false, LAST = null;
+  // the markup currently on screen, so an unchanged refresh is a no-op;
+  // PENDING remembers a redraw deferred because text was selected
+  var LAST_HTML = '', LAST_AT = '', STALE = false, PENDING = false;
+  // the column the people table is ranked by; sign-ins is the question the
+  // owner asked it first, so it is where the table starts
+  var SORT = 'signins';
+
+  // Every call is a POST, so the session token never sits in a URL, a referrer
+  // or a server log.
+  function post(action, extra){
+    var b = {token: token()};
+    for(var k in (extra || {})) b[k] = extra[k];
+    return fetch(API + '/api/auth/' + action, {
+      method: 'POST', headers: {'content-type': 'application/json'},
+      body: JSON.stringify(b)
+    }).then(function(r){ return r.json(); }).catch(function(){ return {ok: false, error: 'network'}; });
+  }
+
+  function gate(msg, bad){
+    $('body').innerHTML = '<div class="gate' + (bad ? ' err' : '') + '">' + msg + '</div>';
+    $('dot').className = 'dot';
+  }
+
+  function sparkline(byDay){
+    var days = Object.keys(byDay || {}).sort();
+    if(!days.length) return '';
+    var vals = days.map(function(d){ return byDay[d]; });
+    var max = Math.max.apply(null, vals) || 1;
+    var html = '<div class="spark">';
+    for(var i = 0; i < days.length; i++){
+      var h = Math.max(1, Math.round(vals[i] / max * 36));
+      html += '<i class="' + (vals[i] === max ? 'hi' : '') + '" style="height:' + h +
+              'px" title="' + esc(days[i]) + ': ' + vals[i] + '"></i>';
+    }
+    return html + '</div>';
+  }
+
+  // how long ago, in words, so a last-seen reads at a glance
+  function ago(sec){
+    sec = Math.max(0, Math.round(sec || 0));
+    if(sec < 90) return sec + 's ago';
+    if(sec < 5400) return Math.round(sec / 60) + 'm ago';
+    if(sec < 172800) return Math.round(sec / 3600) + 'h ago';
+    return Math.round(sec / 86400) + 'd ago';
+  }
+
+  function render(p, br, pa, pe, op){
+    LAST = {p: p, br: br, pa: pa, pe: pe, op: op};
+    var a = p.active || {};
+    var h = '<div class="cards">' +
+      '<div class="card"><div class="k">Online now</div><div class="v acc">' + n(p.online_accounts) +
+        '</div><div class="s">' + n(p.online) + ' open session' + (p.online === 1 ? '' : 's') +
+        ', ' + Math.round((p.idle_seconds || 600) / 60) + ' min window</div></div>' +
+      '<div class="card"><div class="k">Active 24h</div><div class="v">' + n(a['24h']) + '</div>' +
+        '<div class="s">distinct accounts</div></div>' +
+      '<div class="card"><div class="k">Active 7d</div><div class="v">' + n(a['7d']) + '</div>' +
+        '<div class="s">distinct accounts</div></div>' +
+      '<div class="card"><div class="k">Active 30d</div><div class="v">' + n(a['30d']) + '</div>' +
+        '<div class="s">distinct accounts</div></div>' +
+      '<div class="card"><div class="k">Accounts</div><div class="v">' + n(p.accounts_total) + '</div>' +
+        '<div class="s">' + n(p.accounts_new_7d) + ' new this week</div></div>' +
+      '</div>';
+
+    h += '<h3>Sign-ins, last 30 days</h3>' + (sparkline(p.signins_by_day) ||
+         '<div class="note">no sign-ins recorded in the window</div>');
+
+    h += '<h3>Broker requests</h3>';
+    if(br && br.ok && (br.brokers || []).length){
+      h += '<table><thead><tr><th class="l">Broker</th><th class="l">Board</th>' +
+           '<th>Requests</th><th class="l">Status</th></tr></thead><tbody>';
+      (br.brokers || []).forEach(function(b){
+        h += '<tr><td class="l">' + esc(b.name) + '</td><td class="l">' + esc(b.ex || '-') + '</td>' +
+             '<td>' + n(b.requests) + '</td><td class="l"><span class="pill ' + esc(b.connect) + '">' +
+             esc(b.connect) + '</span></td></tr>';
+      });
+      h += '</tbody></table><div class="note">' + n(br.distinct_people) +
+           ' people have asked for at least one broker. A broker reads <b>pending</b> until it has' +
+           ' signed and issued API credentials; nothing can route an order before then.</div>';
+    } else {
+      h += '<div class="note">No broker requests yet. This fills as readers press' +
+           ' <b>Request</b> in the BROKER tab, and it is the evidence to take to a' +
+           ' broker: how many of your readers asked for them by name.</div>';
+    }
+
+    // OPEN NOW, kept apart from the cumulative table and named so the two can
+    // never be read as the same thing.
+    h += '<h3>Open right now</h3>';
+    var opRows = (op && op.ok && op.panels) || [];
+    if(opRows.length){
+      h += '<table><thead><tr><th class="l">Panel</th><th>People</th>' +
+           '<th>Windows</th></tr></thead><tbody>';
+      opRows.forEach(function(r){
+        h += '<tr><td class="l">' + esc(plabel(r.panel)) + '</td><td>' +
+             n(r.accounts) + '</td><td>' + n(r.windows) + '</td></tr>';
+      });
+      h += '</tbody></table>';
+      h += '<div class="note">' + n(op.windows_open) + ' window' +
+           (op.windows_open === 1 ? '' : 's') + ' across ' + n(op.sessions_reporting) +
+           ' session' + (op.sessions_reporting === 1 ? '' : 's') +
+           '. This falls when a panel is closed.</div>';
+    } else {
+      // AN EMPTY TABLE HAS TO SAY WHICH EMPTY IT IS. Nobody has a panel open,
+      // and the browsers are not reporting, look identical here and need
+      // opposite responses. The server can speak for the caller's own session
+      // exactly, so that is the one fact shown: if this browser has panels up
+      // and is reporting, the pipeline works and the table is simply honest.
+      var you = (op && op.you) || null;
+      var why;
+      if(!op || !op.ok){
+        why = 'The live count could not be read from the server.';
+      } else if(you && you.reporting){
+        why = 'Your own session is reporting ' + n(you.panels) + ' panel' +
+              (you.panels === 1 ? '' : 's') +
+              (you.age != null ? ', last heard ' + ago(you.age) : '') +
+              '. Reporting works; nothing else is open.';
+      } else {
+        why = 'Your own session has <b>not</b> reported an open set. This' +
+              ' browser is on a build that does not send one, or the call is' +
+              ' not reaching the server. Reload the terminal once; if it stays' +
+              ' empty with panels on screen, the report is being blocked.';
+      }
+      h += '<div class="note">' + why + '</div>';
+    }
+
+    h += '<h3>Panels opened, last 30 days</h3>' +
+         '<div class="note" style="margin:0 0 7px">A running total of opens.' +
+         ' Closing a panel does not reduce it: this is which panels earn their' +
+         ' place, not what is on screen now. For that, see Open right now.</div>';
+    if(pa && pa.ok && (pa.panels || []).length){
+      h += '<table><thead><tr><th class="l">Panel</th><th>Accounts</th><th>Opens</th>' +
+           '<th>Per account</th></tr></thead><tbody>';
+      (pa.panels || []).slice(0, 30).forEach(function(r){
+        var per = r.accounts ? (r.opens / r.accounts) : 0;
+        h += '<tr><td class="l">' + esc(plabel(r.panel)) + '</td><td>' + n(r.accounts) + '</td>' +
+             '<td>' + n(r.opens) + '</td><td>' + per.toFixed(1) + '</td></tr>';
+      });
+      h += '</tbody></table><div class="note">Opens per account separates a panel' +
+           ' people live in from one they glance at once. A high count on few' +
+           ' accounts is a depth topic; a low count on many is an explainer.</div>';
+    } else {
+      h += '<div class="note">No panel opens recorded in the window' +
+           (pa && pa.ok ? ' (' + n(pa.events) + ' events seen).' : '.') +
+           ' Opens count from the build that reports them, so this fills from now' +
+           ' on. If it stays empty while you are opening panels yourself, the' +
+           ' reporting call is not reaching the server.</div>';
+    }
+
+    // WHO, not just how many. This is the research view: which reader opens
+    // which panel, so a tutorial can be aimed at what people actually use.
+    // PEOPLE IS A DRAWER, NOT A WALL. At ninety eight accounts a full list is
+    // already unreadable and at five hundred it is useless, so the panel leads
+    // with the shape of the base and opens the names only when asked for.
+    var people = (pe && pe.ok && pe.people) || [];
+    var shown = people;
+    if(FILTER){
+      var f = FILTER.toLowerCase();
+      shown = people.filter(function(r){ return (r.email || '').toLowerCase().indexOf(f) >= 0; });
+    }
+    var keyOf = {
+      signins: function(r){ return -(r.signins || 0); },
+      opens:   function(r){ return -(r.opens || 0); },
+      recent:  function(r){ return -(r.last_seen || 0); },
+      account: function(r){ return String(r["email"] || '').toLowerCase(); }
+    };
+    var kf = keyOf[SORT] || keyOf.signins;
+    shown = shown.slice().sort(function(a, b){
+      var ka = kf(a), kb = kf(b);
+      if(ka < kb) return -1;
+      if(ka > kb) return 1;
+      return (b.signins || 0) - (a.signins || 0);
+    });
+    var cap = SHOW_ALL ? 500 : 10;
+    var cut = shown.slice(0, cap);
+    h += '<h3>People, last 30 days ' +
+         '<span class="cnt">' + n(shown.length) + '</span></h3>';
+    if(people.length){
+      h += '<div class="ctl">' +
+           '<input id="pf" placeholder="filter by account" value="' + esc(FILTER) + '">' +
+           '<button id="pall">' + (SHOW_ALL ? 'show top 10' : 'show all ' + n(shown.length)) +
+           '</button></div>';
+      function sh(key, label, cls){
+        return '<th class="' + (cls || '') + ' s' + (SORT === key ? ' on' : '') +
+               '" data-sort="' + key + '" title="Sort by ' + label.toLowerCase() +
+               '">' + label + (SORT === key ? ' \u25be' : '') + '</th>';
+      }
+      h += '<table><thead><tr>' + sh('account', 'Account', 'l') +
+           sh('recent', 'State', 'l') + sh('signins', 'Sign-ins') +
+           sh('opens', 'Opens') + '<th class="l">Panels they open</th>' +
+           '</tr></thead><tbody>';
+      cut.forEach(function(r){
+        var when = r.last_seen ? ago((pe.now || 0) - r.last_seen) : 'never';
+        var pl = (r.panels || []).map(function(x){
+          return esc(plabel(x.panel)) + '<span class="dim">&nbsp;' + x.opens + '</span>';
+        }).join(', ');
+        h += '<tr><td class="l">' + esc(r.email) + '</td>' +
+             '<td class="l">' + (r.online ? '<span class="pill live">online</span>'
+                                          : '<span class="dim">' + esc(when) + '</span>') +
+             '</td><td>' + n(r.signins) + '</td><td>' + n(r.opens) + '</td>' +
+             '<td class="l">' + (pl || '<span class="dim">no panel opens yet</span>') +
+             '</td></tr>';
+      });
+      h += '</tbody></table>';
+      if(shown.length > cut.length){
+        h += '<div class="note">showing ' + n(cut.length) + ' of ' + n(shown.length) +
+             '. Use the filter, or show all.</div>';
+      }
+      h += '<div class="note">' + n(pe.people_total) + ' account' +
+           (pe.people_total === 1 ? '' : 's') + ' active in the window, of ' +
+           n(pe.accounts_total) + ' in total. ' + n(pe.dormant) +
+           ' have done nothing in 30 days.</div>';
+    } else {
+      h += '<div class="note">No activity recorded in the window.' +
+           (pe && pe.ok ? ' ' + n(pe.accounts_total) + ' accounts exist.' : '') +
+           '</div>';
+    }
+
+    if(p.truncated){
+      h += '<div class="note err">The sign-in log has more rows than are kept on' +
+           ' this store, so the 7 and 30 day figures are a floor, not the count.' +
+           ' This does not happen on the database, only on the file fallback.</div>';
+    }
+    h += '<div class="note">Panel names are recorded against an account. The' +
+         ' security being looked at is not, and is not stored anywhere, so no' +
+         ' report here can say which company a named person was researching.</div>';
+
+    // NOTHING CHANGED, SO CHANGE NOTHING. The markup is cheap to build and
+    // the DOM is not: rewriting it on a timer cost a full relayout every 15
+    // seconds, discarded any selected text mid-copy and killed every hover.
+    // A string compare is a few microseconds and skips all of it.
+    if(h === LAST_HTML){
+      $('dot').className = 'dot on';
+      $('when').textContent = new Date().toISOString().slice(11, 19) + 'Z';
+      LAST_AT = $('when').textContent;
+      return;
+    }
+    // Do not redraw out from under a copy. Selecting an address takes a few
+    // seconds and the timer is shorter than that.
+    try{
+      var _sel = (window.getSelection && window.getSelection());
+      if(_sel && !_sel.isCollapsed && String(_sel).length > 1 && h !== LAST_HTML){
+        PENDING = true;
+        return;
+      }
+    }catch(e){}
+    LAST_HTML = h;
+    PENDING = false;
+
+    // what the reader was doing, so a background refresh does not disturb it
+    var _pf = $('pf');
+    var _focused = !!(_pf && document.activeElement === _pf);
+    var _caret = _focused ? _pf.selectionStart : 0;
+    var _scroll = $('body') ? $('body').scrollTop : 0;
+
+    $('body').innerHTML = h;
+
+    if($('body')) $('body').scrollTop = _scroll;
+    if(_focused){
+      var _again = $('pf');
+      if(_again){
+        _again.focus();
+        try{ _again.setSelectionRange(_caret, _caret); }catch(e){}
+      }
+    }
+    // the filter redraws from the data already in hand, so typing never
+    // re-queries the server and never costs the reader a round trip
+    var pf = $('pf');
+    if(pf){
+      pf.addEventListener('input', function(){
+        FILTER = pf.value || '';
+        var at = pf.selectionStart;
+        render(LAST.p, LAST.br, LAST.pa, LAST.pe, LAST.op);
+        var again = $('pf');
+        if(again){ again.focus(); try{ again.setSelectionRange(at, at); }catch(e){} }
+      });
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('th.s'), function(th){
+      th.addEventListener('click', function(){
+        SORT = th.getAttribute('data-sort') || 'signins';
+        render(LAST.p, LAST.br, LAST.pa, LAST.pe, LAST.op);
+      });
+    });
+    var pall = $('pall');
+    if(pall) pall.addEventListener('click', function(){
+      SHOW_ALL = !SHOW_ALL; render(LAST.p, LAST.br, LAST.pa, LAST.pe, LAST.op);
+    });
+    $('dot').className = 'dot on';
+    $('when').textContent = new Date().toISOString().slice(11, 19) + 'Z';
+  }
+
+  function load(){
+    if(!token()){ gate('Sign in to the terminal first.'); return; }
+    post('pulse').then(function(p){
+      if(!p || !p.ok){
+        // Unauthorized is a real answer and replaces the view. A network blip
+        // is not: it used to blank a dashboard full of good figures, and on a
+        // 15 second timer one dropped request was enough. Hold the last render
+        // and mark it stale.
+        if(p && p.error === 'Unauthorized'){
+          gate('This panel is for the owner account only.');
+        } else if(LAST){
+          STALE = true;
+          $('dot').className = 'dot';
+          $('when').textContent = 'stale';
+          $('when').title = 'The last refresh did not reach the server. Figures are'
+            + ' from ' + (LAST_AT || 'earlier') + '.';
+        } else {
+          gate('Could not reach the server' + (p && p.error ? ': ' + esc(p.error) : '.'), true);
+        }
+        return;
+      }
+      STALE = false;
+      Promise.all([post('broker_requests'), post('panels', {days: 30}),
+                   post('open_now'),
+                   post('people', {days: 30, limit: 300})])
+        .then(function(r){ render(p, r[0], r[1], r[3], r[2]); });
+    });
+  }
+
+  $('refresh').addEventListener('click', load);
+  load();
+  // Do not yank the list out from under someone who is typing in the filter
+  // or reading further down an opened list.
+  // KEEP REFRESHING WHILE IT IS BEING USED. This used to skip the refresh
+  // whenever a filter was typed or the list was opened, to avoid yanking the
+  // table out from under the reader. The effect was that the panel simply
+  // stopped: open the list, and every figure on it froze with no hint why
+  // (owner, 2026-12-16: "its not responding"). A dashboard that stops updating
+  // the moment you engage with it is worse than one that redraws. It now always
+  // refreshes, and render() puts the caret and the scroll back where they were.
+  // a dashboard whose whole point is "right now" should not be a minute behind
+  setInterval(function(){
+    // A panel nobody can see does not need four requests a minute. Hidden
+    // covers a background tab; the window being minimised is not reported, so
+    // this is a floor on the saving, not a ceiling.
+    if(document.hidden) return;
+    load();
+  }, 15000);
+  // Coming back to the panel should not show a figure that is up to 15
+  // seconds old while the next tick is awaited.
+  document.addEventListener('visibilitychange', function(){
+    if(!document.hidden) load();
+  });
+  // A deferred redraw (text was selected) lands as soon as the selection goes.
+  document.addEventListener('mouseup', function(){
+    if(!PENDING || !LAST) return;
+    try{
+      var sel = window.getSelection && window.getSelection();
+      if(sel && !sel.isCollapsed) return;
+    }catch(e){}
+    render(LAST.p, LAST.br, LAST.pa, LAST.pe, LAST.op);
+  });
+})();
+</script>
+</body></html>

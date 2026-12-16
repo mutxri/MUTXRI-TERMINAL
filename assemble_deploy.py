@@ -688,8 +688,18 @@ for _root, _dirs, _fs in os.walk(DEPLOY):
             io.open(_p, "w", encoding="utf-8").write(_t)
 # The answer to "what is the current build". Written last, at the deploy root,
 # so '/build.json' resolves for the landing page and for /terminal/ alike.
-io.open(os.path.join(DEPLOY, "build.json"), "w", encoding="utf-8").write(
-    chr(123) + chr(34) + "build" + chr(34) + ": " + chr(34) + _stamp + chr(34) + chr(125))
+_bjson = chr(123) + chr(34) + "build" + chr(34) + ": " + chr(34) + _stamp + chr(34) + chr(125)
+io.open(os.path.join(DEPLOY, "build.json"), "w", encoding="utf-8").write(_bjson)
+# MIRRORED UNDER terminal/ ON PURPOSE. The app subdomain is served by a
+# Cloudflare worker that tries the /terminal/ prefix FIRST and only falls back
+# to the root on a 404, so app.mutxriterminal.com/build.json resolves here when
+# this file exists. It must therefore carry the SAME stamp, in the same shape:
+# a stale or differently typed copy here is read in preference to the root one,
+# and the reload check never settles. (2026-12-16: a copy written as an integer
+# put the live site into a reload loop.)
+_bterm = os.path.join(DEPLOY, "terminal")
+if os.path.isdir(_bterm):
+    io.open(os.path.join(_bterm, "build.json"), "w", encoding="utf-8").write(_bjson)
 print("cache buster v%s added to %d html files, own scripts stamped in %d, build.json written" % (_stamp, _stamped, _scripts))
 
 total = sum(os.path.getsize(os.path.join(r, f))

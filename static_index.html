@@ -1078,6 +1078,11 @@ html[data-win-anim="on"] .wrow.pulse{animation:winpulse .5s ease-out}
 #authGate .gate-name small{color:var(--tx3);font-size:10px;letter-spacing:.15em;display:block;}
 #authGate .gate-sub{color:var(--tx3);font-size:11px;margin:10px 0 14px;letter-spacing:.05em;}
 #authGate .gate-social{display:flex;flex-direction:column;gap:8px;margin-bottom:12px;}
+/* [hidden] loses to any display set on the element itself, and the rule below
+   sets one, so a hidden door stayed on screen. This lived inside the 400px media
+   query at first, which meant it only won on a phone: stated at the top level it
+   holds at every width. One rule, for everything the gate hides. */
+#authGate [hidden]{display:none !important;}
 #authGate .gate-social-btn{width:100%;box-sizing:border-box;background:var(--bg3);border:1px solid var(--line2);color:var(--tx);font-family:var(--mono);font-size:12px;letter-spacing:.03em;padding:10px;border-radius:4px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;}
 #authGate .gate-social-btn:hover{border-color:var(--acc);color:var(--acc);}
 #authGate .gs-g{color:#4285f4;font-weight:700;}
@@ -1744,7 +1749,7 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
     <div class="gate-col-l">
     <div class="gate-social">
       <button class="gate-social-btn" type="button" data-prov="google" onclick="gateSocial('google')"><span class="gs-g">G</span> Continue with Google</button>
-      <button class="gate-social-btn" type="button" data-prov="microsoft" onclick="gateSocial('microsoft')"><span class="gs-m">&#9632;</span> Continue with Microsoft</button>
+      <button class="gate-social-btn" hidden type="button" data-prov="microsoft" onclick="gateSocial('microsoft')"><span class="gs-m">&#9632;</span> Continue with Microsoft</button>
     </div>
     </div>
     <div class="gate-col-r">
@@ -1782,7 +1787,10 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
     </div>
     <div class="gate-note" style="margin-top:12px">By continuing you agree to the <a href="/terms.html" style="color:var(--acc)">Terms of Service</a> and <a href="/privacy.html" style="color:var(--acc)">Privacy Policy</a>.</div>
     <div class="gate-msg" id="gateMsg"></div>
-    <div class="gate-back" onclick="window.gateDismiss()">Continue without an account</div>
+    <!-- Hidden whenever the wall is up: with no way through, an invitation to
+         continue without one is false. Shown again on an ungated build, where
+         dismissing really does leave the reader on the terminal as a guest. -->
+    <div class="gate-back" id="gateBack" onclick="window.gateDismiss()">Continue without an account</div>
     <div class="gate-back" onclick="location.href='/'">&larr; Back to mutxriterminal.com</div>
   </div>
 </div>
@@ -1895,6 +1903,8 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
   function show(){
     if(!gate) return;
     gate.style.display = "flex";
+    try{ if(window.__mtProbeSocial) window.__mtProbeSocial(); }catch(e){}
+    try{ var __gb = document.getElementById('gateBack'); if(__gb) __gb.style.display = window.__mtWall ? 'none' : ''; }catch(e){}
     if(!gate.__mxBackdrop){
       gate.__mxBackdrop = true;
       gate.addEventListener("click", function(ev){
@@ -2000,6 +2010,21 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
       .catch(function(){ check(); });
     return;
   }
+  // A DOOR IS SHOWN ONLY IF IT OPENS. Microsoft is configured on the backend or it
+  // is not, and the gate is the one screen a reader cannot go around, so the button
+  // is asked about rather than assumed. The answer is cheap and has no side effect:
+  // the start endpoint either hands back an authorize URL or says it is not set up.
+  window.__mtProbeSocial = function(){
+    try{
+      var b = document.querySelector('.gate-social-btn[data-prov="microsoft"]');
+      if(!b || b.__mxAsked) return;
+      b.__mxAsked = true;
+      fetch(AUTH_API + "/api/auth/oauth/microsoft/start")
+        .then(function(r){ return r.json().catch(function(){ return {ok:false}; }); })
+        .then(function(d){ if(d && d.ok && d.url) b.hidden = false; })
+        .catch(function(){});
+    }catch(e){}
+  };
   window.gateSocial = function(provider){
     msg("Connecting to " + provider + "…");
     fetch(AUTH_API + "/api/auth/oauth/" + provider + "/start")
@@ -2014,6 +2039,10 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
   // A card with no way out is what made this a wall. Three ways out now, all
   // landing in the same place: the terminal, as a guest.
   window.gateDismiss = function(){
+    // With the wall up there is nothing behind the card to dismiss TO, so a
+    // backdrop click and Escape do nothing, rather than appearing to let someone
+    // through and stranding them on a terminal that cannot load any of their work.
+    if(window.__mtWall) return;
     try{ guest(); }catch(e){ hide(); }
   };
   // The one way in, used by the corner controls and by anything that needs an
@@ -2045,23 +2074,32 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
     // thing refusing a stranger was the backend, and everything on screen was
     // readable without an account. Access now requires a confirmed session.
     if(!t){
-      // A STRANGER GETS THE TERMINAL, NOT A WALL (owner, 2026-12-15).
-      // This page spent a period refusing anyone without a session. The wall
-      // protected very little: the static data behind it is served straight off
-      // a public host and the repository itself is public, so anyone who wanted
-      // those numbers could already fetch them. What it did reliably was hide
-      // the product from every first-time visitor.
-      // What actually guards an account, a saved arrangement or the paid work is
-      // the backend, which holds no session for a stranger and refuses them
-      // whatever this page happens to draw. That is unchanged.
-      // The gate is now a door, opened by asking for it: ?page= from the landing
-      // page's Login and Sign Up, or the controls in the corner.
+      // AN ACCOUNT IS THE DOOR (owner, 2026-12-15, reversing the note above).
+      // The terminal was opened to strangers earlier today, on the reasoning that a
+      // wall protected little because the static data sits on a public host. That
+      // reasoning still holds for the DATA, and it is not the point. The point is that
+      // a visitor who reads everything without an account never becomes a sign-up
+      // anyone can count, and how many people signed up is how this business knows
+      // whether it is working. So the terminal asks first.
+      //
+      // Be honest about what this is: it decides what THIS PAGE draws. The JSON behind
+      // it is still fetchable by anyone who goes looking, exactly as before, and the
+      // backend is still the only thing guarding an account or saved work. This buys a
+      // real sign-up funnel, not secrecy, and must not be described as the latter.
       var asked = "";
       try{ asked = (new URLSearchParams(location.search).get("page") || "").toLowerCase(); }catch(e){}
       if(asked === "login" || asked === "signin" || asked === "register" || asked === "signup"){
-        window.__mtGuest = false; show(); return;
+        window.__mtGuest = false; window.__mtWall = true; show(); return;
       }
-      guest(); return;
+      // A LOCAL BUILD STAYS OPEN. record_panel_clips.py and capture_panel_shots.py drive
+      // this page on localhost with no account; walling them would break the film and
+      // landing-shot pipelines for nothing, since nobody reaches a build on this machine
+      // but the person running it.
+      var hn = String(location.hostname || "").toLowerCase();
+      var localBuild = (hn === "localhost" || hn === "127.0.0.1" || hn === "[::1]" || hn === "::1"
+                        || hn.slice(-10) === ".localhost");
+      if(localBuild){ guest(); return; }
+      window.__mtGuest = false; window.__mtWall = true; show(); return;
     }
     // A token hides the gate straight away rather than parking a returning user
     // on a sign-in screen while a cold Render instance wakes up.
@@ -2823,6 +2861,21 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
     #chatRooms::-webkit-scrollbar-thumb{background:var(--line2);border-radius:2px}
     #chatRooms::-webkit-scrollbar-track{background:transparent}
     #chatRooms>*{flex:0 0 auto}
+    /* the unread badge, on a room chip or a tab */
+    .nb{display:inline-block;min-width:14px;height:14px;line-height:14px;padding:0 4px;
+        margin-left:5px;border-radius:7px;background:var(--acc,#33e29a);color:#04140d;
+        font-size:9px;font-weight:700;text-align:center;vertical-align:middle;
+        letter-spacing:0}
+    .mx-bell{background:none;border:0;color:var(--tx3);cursor:pointer;font-size:10px;
+        padding:0 4px;position:relative;line-height:1}
+    .mx-bell.lit{color:var(--acc,#33e29a)}
+    .mx-bell.lit::after{content:attr(data-n);position:absolute;top:-5px;left:9px;
+        min-width:13px;height:13px;line-height:13px;padding:0 3px;border-radius:7px;
+        background:var(--acc,#33e29a);color:#04140d;font-size:8.5px;font-weight:700;
+        text-align:center}
+    /* a message that names you, so it is findable when you scroll back */
+    .room-msg.hit{background:rgba(51,226,154,.07);
+        box-shadow:inset 2px 0 0 var(--acc,#33e29a)}
     /* ===== SMALLER TYPE, GODEL SCALE (owner, 2026-11-25) =======================
    Verbatim: "the fonts should be smaller like in godel". Godel's interface reads
    at nine to eleven pixels; this shell set twelve on the body and climbed from
@@ -2855,6 +2908,11 @@ body{font-size:11px}
           <button id="chatFind" type="button" title="Find someone on the desk"
                   aria-label="Find someone on the desk">FIND</button>
           <button id="chatClear" type="button" title="Clear the assistant thread">CLEAR</button>
+          <!-- UNREAD AT A GLANCE. Lit with a count when something names you, a
+               direct message arrives, or an alert fires; clicking takes you to
+               the first thing waiting. -->
+          <button id="mxBell" class="mx-bell" type="button"
+                  title="No unread messages" aria-label="Unread messages">&#9679;</button>
           
         </span>
         <button class="pw-x" type="button" data-winclose="chat" title="Close this window" aria-label="Close CHAT">X</button>
@@ -3218,6 +3276,11 @@ let PANELS = [
      today is the agricultural counters and nothing else. */
   {id:'geo',     label:'GEO',      url:'features/panels/mx_geo.html'},
   {id:'portfolio', label:'PORTFOLIO', url:'features/panels/mx_portfolio.html'},
+  /* IMPORT reads a broker's own holding report into the terminal. It exists
+     because no NSE broker publishes an API, so a statement is the only honest
+     route from a real account to real positions. It writes mx_held_v1 and
+     never the paper book the TRADE panel writes. */
+  {id:'import',  label:'IMPORT',  url:'features/panels/mx_import.html'},
   // RESEARCH is the equity research view for one security: price history drawn
   // as a chart, valuation, growth, quality/risk, ratios and audit flags, all
   // from static_data/{market,analytics,history}. Every figure is a chart.
@@ -3262,15 +3325,17 @@ let PANELS = [
   // toolbar, so the chart no longer has to live inside the heatmap.
   {id:'focus',   label:'FOCUS',   url:'features/panels/mx_focus.html'},
   {id:'chart',   label:'CHART',   url:'features/panels/mx_chart.html'},
-  // HOLDERS IS NOT A PANEL ANY MORE. The owner had the shareholder table taken
-  // out of the product, so it carries no entry here: the tab strip, the picker,
-  // the HELP list, the window registry, the panel-name lookup and the command
-  // aliases are all generated from this list, and every one of them follows it.
-  // mx_holders.html is still on disk and still ships in the build
-  // (assemble_deploy.py's STATIC_PANELS lists it), and
-  // static_data/shareholders_<EX>.json still carries the rows the MARKET
-  // window's rail draws inline, so nothing on disk was lost. Do not re-register
-  // it here.
+  // HOLDERS IS A PANEL AGAIN (owner, 2026-12-16, reversing the note that stood
+  // here). It was taken out when the shareholder table was cut from the product.
+  // It returns because the register answers a question nothing else here does,
+  // who actually owns the company, and it now draws that as a share of the whole
+  // rather than a list of names. Reached by HDS.
+  //
+  // What it must never become: the file prints only percentages a filing printed,
+  // names the document and the as-of date on the chart itself, marks a nominee
+  // line as the custodian it is, and says a register is unpublished rather than
+  // drawing a circle out of nothing. 40 of 74 NSE securities have one.
+  {id:'holders', label:'HOLDERS', url:'features/panels/mx_holders.html'},
   // ---- parity pack: the Godel-style panels the terminal was missing.
   // QM is the watchlist monitor, MOST ranks the session, HP is the OHLCV table,
   // GR is a pair ratio with correlation and beta, SECF searches every board, AL watches
@@ -3293,6 +3358,12 @@ let PANELS = [
   // NSE only, because the corporate action file is the NSE's.
   {id:'dvd',   label:'DVD',   url:'features/panels/mx_dvd.html'},
   {id:'help',  label:'HELP',  url:'features/panels/mx_help.html'},
+  // ADMIN is the owner's view: who is on the terminal now, how many accounts
+  // use it over a day, a week and a month, which panels get opened, and who is
+  // waiting on which broker. It is listed for everyone because hiding a tab is
+  // not access control; the panel and every endpoint behind it refuse anyone
+  // but the owner's session, so opening it as anyone else shows a refusal.
+  {id:'admin', label:'ADMIN', url:'features/panels/mx_admin.html'},
 ];
 // restore the user's saved tab order (workflow persistence)
 try{
@@ -4800,6 +4871,18 @@ window.MTZ = (function(){
       if(!w || w.open === on) return;
       // mobile: the stack keeps all four panels, nothing may be dismissed there
       if(!desk()) return;
+      // COMPANY PROFILE, WATCH, PANEL and CHAT are windows rather than panels,
+      // so nothing counted them and the dashboard read fewer than the screen
+      // showed. Opening one is the same act as opening a panel to the person
+      // doing it, so it is recorded the same way. Only an OPEN counts: this
+      // sits after the guards above, so a close or a no-op is not an open.
+      try{
+        if(on && typeof reportPanelOpen === 'function') reportPanelOpen(k);
+        // on OR off: the open set has to shrink when a window is dismissed
+        if(typeof reportOpenPanels === 'function'){
+          setTimeout(function(){ reportOpenPanels(true); }, 300);
+        }
+      }catch(e){}
       // The old guard refused to close the last remaining window, which is what
       // made the default layout impossible to clear. The reader can now empty
       // the workspace and build their own; the WINDOWS / RESET commands (and a
@@ -5824,7 +5907,7 @@ window.MTPanelWins = (function(){
   // that has its own asks which one the reader is meant to type in, and on the
   // rest it filtered rows nobody came to filter. The search mark goes with it,
   // so there is nothing left to press.
-  const NO_SEARCH = {heatmap:1, qm:1, financials:1, portfolio:1, corp:1,
+  const NO_SEARCH = {heatmap:1, qm:1, financials:1, portfolio:1, corp:1, import:1,
                      tas:1, fiscal:1, bnd:1, der:1, trade:1};
   const rowBox = {};                     // id -> the list element the filter hides rows in
   const fittedOnce = {};                 // id -> the window has already been fitted to its content
@@ -7684,6 +7767,8 @@ const PANEL_ALIAS = {WL:'wl', WLIST:'wl', WATCHES:'wl',
                       BOND:'bnd', BONDS:'bnd',
                       FI:'bnd', FIXED:'bnd', FIXEDINCOME:'bnd', FINANCIAL:'financials', FINANCIALS:'financials',
                       PORTFOLIO:'portfolio', PF:'portfolio',
+                        HDS:'holders', HOLDERS:'holders', SHAREHOLDERS:'holders', OWNERS:'holders',
+                        IMPORT:'import', HOLDINGS:'import', STATEMENT:'import',
                       BRKR:'broker', BROKERS:'broker', CONNECT:'broker',
                       // BUDGET is the word a reader types for the FISCAL panel:
                       // its own id and label give FISCAL and FISCALS, and the
@@ -7849,10 +7934,196 @@ function panelFor(tok){
   }
   return panelByNameWord(tok);
 }
+// WHICH PANELS GET USED. One line per panel OPEN, against the signed-in
+// account, so the owner can see which parts of the terminal earn their place.
+// It reports the PANEL and the exchange, never the security: what a named
+// person is looking at is not something worth being able to answer. Fire and
+// forget - a failure here must never stop a panel opening.
+function reportPanelOpen(id){
+  try{
+    var t = localStorage.getItem('mt_token') || '';
+    if(!t || !id) return;
+    // MX_API is an OBJECT here, not a string. Calling .replace on it threw, the
+    // catch below swallowed the throw, and every panel open was lost in silence.
+    // Take the base string, and fall back only if it is missing.
+    var api = '';
+    try{
+      if(window.MX_API && typeof window.MX_API.base === 'string') api = window.MX_API.base;
+    }catch(e){}
+    if(!api) api = 'https://mutxri-terminal.onrender.com';
+    api = api.replace(/\/$/, '');
+    // the shell's own current exchange; there is no element called exSel
+    var ex = '';
+    try{ ex = (typeof currentEx !== 'undefined' && currentEx) ? String(currentEx) : ''; }catch(e){}
+    fetch(api + '/api/auth/panel_open', {
+      method: 'POST', headers: {'content-type': 'application/json'}, keepalive: true,
+      body: JSON.stringify({token: t, panel: String(id).toLowerCase(), ex: ex})
+    }).catch(function(){});
+  }catch(e){ try{ console.warn('panel open not reported:', e && e.message); }catch(_){} }
+}
+
+// ===== A DEPLOY ARRIVES ON ITS OWN =====
+// A panel is an iframe, so it keeps running the JavaScript it loaded no matter
+// how often its Refresh button is pressed: that button re-fetches DATA. Panels
+// are also served with max-age=600. Between the two, a deploy only reached a
+// reader who closed the window and opened it again, which is not something
+// anybody should have to know (owner, 2026-12-16: "it should be real time").
+//
+// assemble_deploy.py now writes build.json with every build. The shell reads it
+// on load, remembers the stamp, and checks again on a timer. When the stamp
+// changes, every open panel is re-pointed at the new files. The frames are
+// rebuilt through the same panelUrl() the shell always uses, so each one gets a
+// fresh v= and cannot be served a cached copy.
+//
+// ONLY THE PANELS ARE RELOADED, NOT THE SHELL. Replacing the page under
+// somebody mid-task is worse than being a version behind, so a shell update
+// raises a chip they can take when it suits them.
+var MX_BUILD = null, MX_BUILD_SEEN = 0;
+
+function mxPanelFrames(){
+  var out = [];
+  try{
+    var st = document.getElementById('stageFrame');
+    if(st) out.push(st);
+  }catch(e){}
+  try{
+    Array.prototype.forEach.call(
+      document.querySelectorAll('#pwLayer iframe'), function(f){ out.push(f); });
+  }catch(e){}
+  return out;
+}
+
+function mxReloadPanels(){
+  var n = 0;
+  mxPanelFrames().forEach(function(f){
+    try{
+      var src = String(f.getAttribute('src') || '');
+      if(!src || src === 'about:blank') return;
+      // a new v= is all that is needed: same panel, same security, new file
+      var next = src.replace(/([?&])v=\d+/, '$1v=' + Date.now());
+      if(next === src) next = src + (src.indexOf('?') >= 0 ? '&' : '?') + 'v=' + Date.now();
+      f.src = next;
+      n++;
+    }catch(e){}
+  });
+  return n;
+}
+
+function mxBuildChip(stamp){
+  try{
+    if(document.getElementById('mxBuildChip')) return;
+    var c = document.createElement('button');
+    c.id = 'mxBuildChip';
+    c.type = 'button';
+    c.textContent = 'New build - reload';
+    c.title = 'The terminal was updated (' + stamp + '). Panels already refreshed.';
+    c.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:99999;' +
+      'background:#0d0d0d;border:1px solid #33e29a;color:#33e29a;border-radius:3px;' +
+      'padding:4px 10px;font:11px ui-monospace,Menlo,monospace;cursor:pointer;' +
+      'letter-spacing:.04em';
+    c.addEventListener('click', function(){ location.reload(); });
+    document.body.appendChild(c);
+  }catch(e){}
+}
+
+function mxCheckBuild(first){
+  try{
+    fetch('build.json?t=' + Date.now(), {cache: 'no-store'})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){
+        if(!j || !j.build) return;
+        // COMPARE AS STRINGS. build.json carries the stamp as a string and
+        // sessionStorage hands back strings; a number here compares unequal to
+        // both for ever. That mismatch is exactly what put the live site into a
+        // reload loop on 2026-12-16, so the coercion is deliberate, not tidying.
+        var b = String(j.build);
+        if(MX_BUILD === null){ MX_BUILD = b; return; }
+        if(b === MX_BUILD) return;
+        MX_BUILD = b;
+        MX_BUILD_SEEN = Date.now();
+        var n = mxReloadPanels();
+        try{ console.log('new build ' + j.build + ': reloaded ' + n + ' panel(s)'); }catch(e){}
+        mxBuildChip(j.built_at || j.build);
+      })['catch'](function(){});
+  }catch(e){}
+}
+try{
+  mxCheckBuild(true);
+  setInterval(mxCheckBuild, 45000);
+}catch(e){}
+window.mxCheckBuild = mxCheckBuild;
+window.mxReloadPanels = mxReloadPanels;
+
+// WHAT IS ON SCREEN RIGHT NOW, as opposed to what has ever been opened.
+// The opens counter answers "which panels earn their place", and it is
+// cumulative on purpose: closing a panel does not un-open it. It is the wrong
+// number for "how many do I have up", which is what the owner kept reading it
+// as (2026-12-16: "shows 10 instead of 1"). So the shell also reports the SET
+// of panels currently open, and the dashboard shows that separately.
+//
+// A SET, NOT EVENTS. Sending opens and closes would drift: a close lost to a
+// crashed tab, a closed laptop or a dropped request leaves a panel counted as
+// open for the life of the session. Sending the whole set every time makes the
+// server's copy self correcting.
+function currentPanelSet(){
+  var out = [];
+  try{
+    if(window.MTPanelWins && typeof window.MTPanelWins.openIds === 'function'){
+      (window.MTPanelWins.openIds() || []).forEach(function(id){
+        // focus__2 is a second window of the same panel; it is the panel that
+        // matters here, and the server counts the windows itself
+        out.push(String(id).split('__')[0]);
+      });
+    }
+  }catch(e){}
+  try{
+    if(window.MTWin && typeof window.MTWin.isOpen === 'function'){
+      ['watch', 'center', 'info', 'chat'].forEach(function(k){
+        if(window.MTWin.isOpen(k)) out.push(k);
+      });
+    }
+  }catch(e){}
+  return out;
+}
+
+var _openSetLast = '', _openSetAt = 0;
+function reportOpenPanels(force){
+  try{
+    var t = localStorage.getItem('mt_token') || '';
+    if(!t) return;
+    var set = currentPanelSet();
+    var sig = set.slice().sort().join(',');
+    var now = Date.now();
+    // unchanged and reported recently: say nothing. The heartbeat below is what
+    // keeps a quiet session from looking stale.
+    if(!force && sig === _openSetLast && (now - _openSetAt) < 45000) return;
+    _openSetLast = sig;
+    _openSetAt = now;
+    var api = '';
+    try{
+      if(window.MX_API && typeof window.MX_API.base === 'string') api = window.MX_API.base;
+    }catch(e){}
+    if(!api) api = 'https://mutxri-terminal.onrender.com';
+    fetch(api.replace(/\/$/, '') + '/api/auth/panels_now', {
+      method: 'POST', headers: {'content-type': 'application/json'}, keepalive: true,
+      body: JSON.stringify({token: t, panels: JSON.stringify(set)})
+    }).catch(function(){});
+  }catch(e){ try{ console.warn('open set not reported:', e && e.message); }catch(_){} }
+}
+window.reportOpenPanels = reportOpenPanels;
+window.currentPanelSet = currentPanelSet;
+// a heartbeat, so a session that has been sitting still still counts
+try{
+  setInterval(function(){ reportOpenPanels(true); }, 45000);
+  setTimeout(function(){ reportOpenPanels(true); }, 4000);
+}catch(e){}
+
 function openPanelTab(p){
   // callers may hand in the panel object or just its id/code ("financials")
   if(typeof p === 'string') p = PANELS.find(x => x.id === String(p).toLowerCase()) || null;
   if(!p) return null;
+  reportPanelOpen(p.id);
+  setTimeout(function(){ reportOpenPanels(true); }, 300);
   const idx = PANELS.indexOf(p);
   document.querySelectorAll('.ctab').forEach(x => x.classList.remove('active'));
   const els = document.querySelectorAll('.ctab');
@@ -7874,7 +8145,8 @@ function openPanelTab(p){
 var GUEST_PANELS = {
   trade: 'Paper trading is for signed-in users.',
   broker: 'Connecting a broker is for signed-in users.',
-  portfolio: 'The paper portfolio is for signed-in users.'
+  portfolio: 'The paper portfolio is for signed-in users.',
+    import: 'Importing your holdings is for signed-in users.'
 };
 // ONE SHORT LINE AND THE CONTROL BESIDE IT, the pattern the chat window already
 // uses for the room. Nothing is asked for here and no field is filled: the
@@ -7899,6 +8171,8 @@ function openPanelWin(p, mode){
     guestPrompt(GUEST_PANELS[p.id]);
     return 'guest';
   }
+  reportPanelOpen(p.id);
+  setTimeout(function(){ reportOpenPanels(true); }, 300);
   if(window.MTPanelWins && window.MTPanelWins.active()){
     // A BARE PANEL NAME NOW ADDS A WINDOW. It used to toggle the single
     // window that panel was allowed, which is the behaviour that made five
@@ -7910,6 +8184,26 @@ function openPanelWin(p, mode){
   }
   openPanelTab(p);
   return false;
+}
+// A ?panel= DEEP LINK MUST OPEN ITS PANEL FOR A READER WHO ALREADY HAS A
+// WORKSPACE, which is nearly everyone who comes back. defaultIds() consults
+// __INIT_PANEL only inside reset(), so the link worked on a first ever visit and
+// quietly did nothing afterwards: no panel, no error, no reason. The landing page
+// now sends people here to import a broker statement, so a silent miss would
+// strand them on a screen that looks fine. Routing it through openPanelWin() also
+// means a guest is told why a gated panel did not open instead of seeing nothing.
+if(window.__INIT_PANEL){
+  window.addEventListener('load', function(){
+    setTimeout(function(){
+      try{
+        if(!(window.MTPanelWins && window.MTPanelWins.active())) return;
+        var id = String(window.__INIT_PANEL).toLowerCase();
+        if(!PANELS.some(function(x){ return x.id === id; })) return;
+        if(document.getElementById('pw_' + id)) return;   // already on screen
+        openPanelWin(id);
+      }catch(e){}
+    }, 600);
+  });
 }
 function showUnknown(msg){
   try{ mkRailClear(); }catch(e){}
@@ -10174,8 +10468,124 @@ function fmtMoney(v){
     {slug:'agriculture',label:'#agriculture'},
     {slug:'property',   label:'#property'},
     {slug:'funds',      label:'#funds'},
+    // Where readers swap picks and research. Named by the owner, who was told
+    // the CMA licenses advisers and chose this name anyway. The standing line
+    // below is what keeps the room honest about whose opinion it carries.
+    {slug:'advice',     label:'#advice'},
   ];
   let activeRoom = 'general';
+
+  // ===== UNREAD AND MENTIONS =====
+  // A message that names you is the one thing in the room you cannot afford to
+  // scroll past, and until now nothing marked it: only @everyone raised a
+  // notice, so a direct mention in a room you were not looking at was silent
+  // (owner, 2026-12-16: "I tried to @ myself and never got a pop up").
+  // Counts live per room, plus one for direct messages, and are drawn as a
+  // badge on the room chip and on the tab.
+  var unread = {rooms: {}, dm: 0, alerts: 0};
+  function mentionsMe(text){
+    if(!me || !text) return false;
+    var hay = String(text), nick = String(me).toLowerCase();
+    var at = hay.toLowerCase().indexOf('@' + nick);
+    if(at < 0) return false;
+    // it has to end on a boundary, so "@ben" does not fire for "@benson"
+    var after = hay.charAt(at + 1 + nick.length);
+    return !(after && /[A-Za-z0-9_.\-]/.test(after));
+  }
+  function bumpUnread(kind, slug){
+    if(kind === 'dm') unread.dm++;
+    else if(kind === 'alert') unread.alerts++;
+    else unread.rooms[slug] = (unread.rooms[slug] || 0) + 1;
+    paintBadges();
+  }
+  function clearUnread(kind, slug){
+    if(kind === 'dm') unread.dm = 0;
+    else if(kind === 'alert') unread.alerts = 0;
+    else delete unread.rooms[slug];
+    paintBadges();
+  }
+  function totalRoomUnread(){
+    var t = 0;
+    for(var k in unread.rooms) t += unread.rooms[k];
+    return t;
+  }
+  function badge(nmb){
+    return nmb > 0 ? '<span class="nb">' + (nmb > 99 ? '99+' : nmb) + '</span>' : '';
+  }
+  function paintBadges(){
+    // the room chips
+    try{
+      var host = roomsHost();
+      if(host){
+        Array.prototype.forEach.call(host.querySelectorAll('.room-chip'), function(b){
+          var slug = b.getAttribute('data-slug') || '';
+          var old = b.querySelector('.nb');
+          if(old) old.remove();
+          var cnt = unread.rooms[slug] || 0;
+          if(cnt > 0) b.insertAdjacentHTML('beforeend', badge(cnt));
+        });
+      }
+    }catch(e){}
+    // the ROOM and DM tabs
+    try{
+      Array.prototype.forEach.call(document.querySelectorAll('.chat-tab'), function(t){
+        var mode = t.getAttribute('data-mode');
+        var old = t.querySelector('.nb');
+        if(old) old.remove();
+        var cnt = (mode === 'room') ? totalRoomUnread() : (mode === 'dm' ? unread.dm : 0);
+        if(cnt > 0) t.insertAdjacentHTML('beforeend', badge(cnt));
+      });
+    }catch(e){}
+    // the bell on the shell's own status strip
+    try{
+      var bell = $('mxBell'), cnt2 = totalRoomUnread() + unread.dm + unread.alerts;
+      if(bell){
+        bell.setAttribute('data-n', cnt2 > 0 ? String(cnt2) : '');
+        bell.className = 'mx-bell' + (cnt2 > 0 ? ' lit' : '');
+        bell.title = cnt2 > 0
+          ? cnt2 + ' unread: ' + totalRoomUnread() + ' in rooms, ' + unread.dm +
+            ' direct, ' + unread.alerts + ' alerts'
+          : 'No unread messages';
+      }
+    }catch(e){}
+  }
+  window.MXUnread = {bump: bumpUnread, clear: clearUnread, paint: paintBadges,
+                     state: function(){ return unread; }};
+  // The bell is a control, not an ornament: it takes you to the first thing
+  // waiting rather than only telling you that something is.
+  try{
+    var bellBtn = document.getElementById('mxBell');
+    if(bellBtn) bellBtn.addEventListener('click', function(){
+      if(unread.dm > 0){
+        var dmTab = document.querySelector('.chat-tab[data-mode="dm"]');
+        if(dmTab) dmTab.click();
+        clearUnread('dm');
+        return;
+      }
+      var first = null;
+      for(var k in unread.rooms){ if(unread.rooms[k] > 0){ first = k; break; } }
+      if(first){
+        var roomTab = document.querySelector('.chat-tab[data-mode="room"]');
+        if(roomTab) roomTab.click();
+        try{ setRoom(first); }catch(e){}
+        return;
+      }
+      try{ askPermission(); }catch(e){}   // nothing waiting: offer desktop alerts instead
+    });
+  }catch(e){}
+
+  function notifyMention(m, slug){
+    var who = (m && m.name) || 'Someone';
+    var body = String((m && m.text) || '').slice(0, 140);
+    try{
+      if('Notification' in window && Notification.permission === 'granted'){
+        new Notification(who + ' mentioned you in ' + roomLabel(slug), {body: body});
+      }
+    }catch(e){}
+    try{ setNote('<b>' + esc(who) + '</b> mentioned you in ' +
+                 esc(roomLabel(slug)) + ': ' + esc(body), false); }catch(e){}
+  }
+
   function roomsHost(){ return $('chatRooms'); }
   function roomLabel(slug){
     for(var i=0;i<ROOMS.length;i++){ if(ROOMS[i].slug === slug) return ROOMS[i].label; }
@@ -10189,6 +10599,7 @@ function fmtMoney(v){
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'room-chip' + (r.slug === activeRoom ? ' on' : '');
+      b.setAttribute('data-slug', r.slug);
       b.textContent = r.label;
       b.title = r.slug + ' room';
       b.setAttribute('data-room', r.slug);
@@ -10196,13 +10607,43 @@ function fmtMoney(v){
       h.appendChild(b);
     });
   }
+  // Every other room discusses figures this terminal published and can stand behind.
+  // This one carries whatever a reader types, a price target or a tip included, and
+  // that difference belongs in the room itself rather than buried in terms nobody
+  // opens. One line on entry, not a modal to dismiss.
+  var ROOM_NOTE = {
+    advice: "Posted by readers, not by MUTXRI. Nothing here is checked against a filing, and none of it is a recommendation from us."
+  };
+  function roomNote(slug){
+    var el = document.getElementById('roomStanding');
+    if(!el){
+      var host = document.getElementById('roomLog');
+      if(!host || !host.parentNode) return;
+      el = document.createElement('div');
+      el.id = 'roomStanding';
+      el.style.cssText = 'padding:6px 8px;margin:0 0 6px;border:1px solid var(--line2);'
+        + 'border-radius:6px;color:var(--tx3);font-size:11px;line-height:1.45;display:none;';
+      host.parentNode.insertBefore(el, host);
+    }
+    var t = ROOM_NOTE[slug] || '';
+    el.textContent = t;
+    el.style.display = t ? 'block' : 'none';
+  }
+  function chatVisible(){
+    try{
+      var c = document.getElementById('colChat');
+      return !!(c && c.offsetParent !== null);
+    }catch(e){ return true; }
+  }
   function setRoom(slug){
+    try{ clearUnread('room', slug); }catch(e){}
     if(slug === activeRoom) return;
     activeRoom = slug;
     Object.keys(seen).forEach(function(k){ delete seen[k]; });
     lastTs = 0; drew = false;
     if(roomLog) roomLog.innerHTML = '';
     renderRooms();
+    roomNote(slug);
     refresh();
   }
 
@@ -10303,7 +10744,7 @@ function fmtMoney(v){
   function fmtText(t){
     var raw = String(t == null ? '' : t);
     if(raw.indexOf('@') === -1 && raw.indexOf('$') === -1) return esc(raw);
-    var known = roomHandles().slice().sort(function(a, b){
+    var known = knownHandles().slice().sort(function(a, b){
       return String(b).length - String(a).length;
     });
     var out = '', i = 0;
@@ -10360,6 +10801,30 @@ function fmtMoney(v){
     }
     return out;
   }
+  // HANDLES THE ROOM HAS NOT HEARD SPEAK. roomHandles() lists only people who
+  // have posted here, and the highlighter matched against that alone, so a
+  // two word handle belonging to somebody who had never posted fell back to
+  // the single token rule: "@Samuel Kinuthia" drew as a mention of "Samuel"
+  // with a loose "Kinuthia" beside it (owner, 2026-12-16: "its not
+  // highlighting all the usernames"). The picker can now reach the directory,
+  // so the room can know a handle without having heard it. Every handle the
+  // directory returns, and every handle inserted from the picker, is kept here
+  // and matched exactly like one that has spoken.
+  var atLearned = {};
+  function learnHandle(h){
+    h = String(h || '').trim();
+    if(h && h.length <= 80) atLearned[h.toLowerCase()] = h;
+  }
+  function knownHandles(){
+    var seenK = {}, out = [];
+    roomHandles().forEach(function(n){
+      if(n && !seenK[n.toLowerCase()]){ seenK[n.toLowerCase()] = 1; out.push(n); }
+    });
+    for(var k in atLearned){
+      if(!seenK[k]){ seenK[k] = 1; out.push(atLearned[k]); }
+    }
+    return out;
+  }
   function roomHandles(){
     var seenH = {}, out = [];
     for(var i = roomSeenList.length - 1; i >= 0 && out.length < 60; i--){
@@ -10413,6 +10878,7 @@ function fmtMoney(v){
       var seq = ++atSeq;
       findUsers(prefix, true).then(function(u){
         atRemote[low] = u || [];
+        (u || []).forEach(learnHandle);
         if(seq === atSeq && atStart >= 0 && (u || []).length) openAt(prefix, atStart);
       }, function(){});
     }
@@ -10431,6 +10897,7 @@ function fmtMoney(v){
     paintAt();
   }
   function takeAt(handle){
+    learnHandle(handle);
     var v = input.value, caret = input.selectionStart;
     var head = v.slice(0, atStart), tail = v.slice(caret);
     input.value = head + '@' + handle + ' ' + tail.replace(/^\s+/, '');
@@ -10478,6 +10945,13 @@ function fmtMoney(v){
     if(atBottom || mine) roomLog.scrollTop = roomLog.scrollHeight;
     if(m.ts > lastTs) lastTs = m.ts;
     if(m.name && roomSeenList.indexOf(m.name) === -1) roomSeenList.push(m.name);
+    // A MENTION OF YOU, FROM SOMEONE ELSE. Your own message naming yourself is
+    // not news, so it is not counted; every other naming of you is.
+    if(!mine && mentionsMe(m.text)){
+      el.classList.add('hit');
+      notifyMention(m, activeRoom);
+      if(document.hidden || !chatVisible()) bumpUnread('room', activeRoom);
+    }
   }
   function drawMine(text, ctx, ts){
     // Optimistic echo: render the sender's own message instantly (mine=true)
