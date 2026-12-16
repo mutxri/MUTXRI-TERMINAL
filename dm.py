@@ -100,12 +100,20 @@ def send(me_email, me_name, me_username, to_handle, text, image="", owner=False)
     # owner is threaded through so the owner's OWN direct messages keep the
     # privileges their account has in the room; it used to be hardcoded False,
     # which the new link gate in chat_room.post would have turned into "the
-    # owner cannot send a link to anybody". allow_image keeps a DM attachment
-    # working for everyone, which the room's image gate would otherwise have
-    # taken away from a feature nobody asked to remove.
+    # owner cannot send a link to anybody".
+    #
+    # ATTACHMENTS ARE OWNER-ONLY HERE TOO, AS OF 2026-12-16. This used to pass
+    # allow_image=True so a DM attachment kept working for everybody, on the
+    # reasoning that a picture reaching one person who opened the conversation
+    # is not the phishing surface a link is. The owner has since narrowed the
+    # rule to the whole product, not just the room: "only <the owner account>
+    # should be able to @everyone or upload any image or file ... other users
+    # should only chat and reply nothing more". A private thread is still a
+    # place to put a picture in front of someone, so the exception goes. The
+    # owner is unaffected: the gate in chat_room.post only runs for non-owners.
     res = chat_room.post(me_email, me_name, text, room, "", me_username,
                          "", bool(owner), image, extra={"dmTo": other_email},
-                         allow_image=True)
+                         allow_image=False)
     if not res.get("ok"):
         return res
     return {"ok": True, "message": _clean(res.get("message") or {}, me_email),
