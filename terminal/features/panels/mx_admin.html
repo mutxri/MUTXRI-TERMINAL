@@ -295,7 +295,22 @@ thead th.s.on{color:var(--acc,#33e29a)}
          ' security being looked at is not, and is not stored anywhere, so no' +
          ' report here can say which company a named person was researching.</div>';
 
+    // what the reader was doing, so a background refresh does not disturb it
+    var _pf = $('pf');
+    var _focused = !!(_pf && document.activeElement === _pf);
+    var _caret = _focused ? _pf.selectionStart : 0;
+    var _scroll = $('body') ? $('body').scrollTop : 0;
+
     $('body').innerHTML = h;
+
+    if($('body')) $('body').scrollTop = _scroll;
+    if(_focused){
+      var _again = $('pf');
+      if(_again){
+        _again.focus();
+        try{ _again.setSelectionRange(_caret, _caret); }catch(e){}
+      }
+    }
     // the filter redraws from the data already in hand, so typing never
     // re-queries the server and never costs the reader a round trip
     var pf = $('pf');
@@ -342,7 +357,14 @@ thead th.s.on{color:var(--acc,#33e29a)}
   load();
   // Do not yank the list out from under someone who is typing in the filter
   // or reading further down an opened list.
-  setInterval(function(){ if(!FILTER && !SHOW_ALL) load(); }, 60000);   // the online figure is only worth anything if it moves
+  // KEEP REFRESHING WHILE IT IS BEING USED. This used to skip the refresh
+  // whenever a filter was typed or the list was opened, to avoid yanking the
+  // table out from under the reader. The effect was that the panel simply
+  // stopped: open the list, and every figure on it froze with no hint why
+  // (owner, 2026-12-16: "its not responding"). A dashboard that stops updating
+  // the moment you engage with it is worse than one that redraws. It now always
+  // refreshes, and render() puts the caret and the scroll back where they were.
+  setInterval(load, 60000);
 })();
 </script>
 </body></html>
