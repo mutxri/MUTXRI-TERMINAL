@@ -312,14 +312,19 @@ def _live(token):
     if not s or s.get("exp", 0) < now:
         _session_del(token)
         return None
-    if not _is_owner(s.get("email")):
-        seen = s.get("seen") or 0
+    owner = _is_owner(s.get("email"))
+    seen = s.get("seen") or 0
+    if not owner:
         if seen and now - seen > IDLE_SECONDS:
             _session_del(token)
             return None
-        if now - seen >= _TOUCH_EVERY:
-            s["seen"] = now
-            _session_put(token, s)
+    # The check-in is recorded for the owner too. It is what "online now" counts,
+    # and before this the owner's session never recorded one, so the owner was
+    # the one account that could never appear in their own dashboard. The owner
+    # is still never idled out above; only the timestamp is kept.
+    if now - seen >= _TOUCH_EVERY:
+        s["seen"] = now
+        _session_put(token, s)
     return s
 
 
@@ -535,6 +540,168 @@ def recent_signins(limit=300):
         return list(reversed(data[-limit:]))
     except Exception:
         return []
+
+
+_PANELS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "panel_events.json")
+PANEL_KEEP = 20000
+
+
+def record_panel(token, panel, ex="", sym=""):
+    """One panel open, against the account that opened it.
+
+    Stores the account, not the security: what a named person is looking at,
+    kept per holder, is the order-flow problem in another costume. The ticker
+    is deliberately NOT written here; the rollup below reports panels only.
+    """
+    s = _session_get(token or "")
+    if not s or (s.get("exp") or 0) < time.time():
+        return {"ok": False}
+    panel = re.sub(r"[^a-z0-9_]+", "", (panel or "").lower())[:40]
+    if not panel:
+        return {"ok": False}
+    row = {"email": (s.get("email") or "").lower(), "panel": panel,
+           "ex": re.sub(r"[^A-Z]+", "", (ex or "").upper())[:6], "ts": time.time()}
+    try:
+        if _USE_MONGO:
+            _DB["panel_events"].insert_one(dict(row))
+        else:
+            data = []
+            if os.path.exists(_PANELS_PATH):
+                with open(_PANELS_PATH, encoding="utf-8") as f:
+                    data = json.load(f)
+            data.append(row)
+            with open(_PANELS_PATH, "w", encoding="utf-8") as f:
+                json.dump(data[-PANEL_KEEP:], f, ensure_ascii=False)
+    except Exception:
+        pass
+    return {"ok": True}
+
+
+def admin_panels(key="", token="", days=30):
+    """Owner-only: which panels get used, and by how many distinct accounts."""
+    if not _admin_ok(key, token):
+        return {"ok": False, "error": "Unauthorized"}
+    try:
+        days = max(1, min(int(days or 30), 365))
+    except Exception:
+        days = 30
+    since = time.time() - days * 86400
+    rows = []
+    try:
+        if _USE_MONGO:
+            rows = list(_DB["panel_events"].find({"ts": {"$gte": since}},
+                                                 {"_id": 0, "panel": 1, "email": 1, "ex": 1}))
+        else:
+            with open(_PANELS_PATH, encoding="utf-8") as f:
+                rows = [r for r in json.load(f) if (r.get("ts") or 0) >= since]
+    except Exception:
+        rows = []
+    opens, people, by_ex = {}, {}, {}
+    for r in rows:
+        p = r.get("panel") or ""
+        if not p:
+            continue
+        opens[p] = opens.get(p, 0) + 1
+        people.setdefault(p, set()).add((r.get("email") or "").lower())
+        e = r.get("ex") or ""
+        if e:
+            by_ex[e] = by_ex.get(e, 0) + 1
+    out = [{"panel": p, "opens": opens[p], "accounts": len(people[p])}
+           for p in opens]
+    out.sort(key=lambda r: (-r["accounts"], -r["opens"]))
+    return {"ok": True, "days": days, "events": len(rows),
+            "panels": out, "by_exchange": dict(sorted(by_ex.items(),
+                                                      key=lambda kv: -kv[1]))}
+
+
+def _live_sessions():
+    """Every unexpired session, as {email, seen, exp}. Never raises.
+
+    Reads the store rather than the in-process cache: the cache only holds what
+    this worker has served, so on more than one worker it would undercount.
+    """
+    now = time.time()
+    rows = []
+    try:
+        if _USE_MONGO:
+            for r in _DB["sessions"].find({}, {"_id": 0, "email": 1, "exp": 1, "seen": 1}):
+                if (r.get("exp") or 0) > now:
+                    rows.append({"email": (r.get("email") or "").lower(),
+                                 "seen": r.get("seen") or 0, "exp": r.get("exp") or 0})
+        else:
+            for _t, r in (_sessions_load() or {}).items():
+                if (r.get("exp") or 0) > now:
+                    rows.append({"email": (r.get("email") or "").lower(),
+                                 "seen": r.get("seen") or 0, "exp": r.get("exp") or 0})
+    except Exception:
+        pass
+    return rows
+
+
+def admin_pulse(key="", token=""):
+    """Owner-only: who is on the terminal right now, and how many use it.
+
+    ONLINE is a session that checked in within the idle window, which is the
+    same signal that keeps a session alive, so it cannot drift from reality.
+    ACTIVE over a window counts distinct accounts seen in that window, from the
+    sign-in log plus live sessions, so a person who stayed logged in all week
+    still counts without having to sign in again.
+
+    Counts are of distinct email addresses and are not public: this returns
+    Unauthorized to everyone but the owner (or the ADMIN_KEY holder).
+    """
+    if not _admin_ok(key, token):
+        return {"ok": False, "error": "Unauthorized"}
+    now = time.time()
+    sess = _live_sessions()
+
+    online, online_emails = 0, set()
+    for s in sess:
+        if s["seen"] and (now - s["seen"]) <= IDLE_SECONDS:
+            online += 1
+            if s["email"]:
+                online_emails.add(s["email"])
+
+    rows = recent_signins(2000)
+    windows = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
+    active = {}
+    for label, span in windows.items():
+        seen_in = set(online_emails)
+        for r in rows:
+            if (now - (r.get("ts") or 0)) <= span and r.get("email"):
+                seen_in.add((r["email"] or "").lower())
+        for s in sess:
+            if s["email"] and s["seen"] and (now - s["seen"]) <= span:
+                seen_in.add(s["email"])
+        active[label] = len(seen_in)
+
+    total = 0
+    new_7d = 0
+    try:
+        for u in (_all_users() or []):
+            total += 1
+            c = u.get("created") or 0
+            if c and (now - float(c)) <= 7 * 86400:
+                new_7d += 1
+    except Exception:
+        pass
+
+    by_day = {}
+    for r in rows:
+        if (now - (r.get("ts") or 0)) > 30 * 86400:
+            continue
+        try:
+            d = time.strftime("%Y-%m-%d", time.gmtime(int(r.get("ts") or 0)))
+        except Exception:
+            continue
+        by_day.setdefault(d, set()).add((r.get("email") or "").lower())
+
+    return {"ok": True, "now": now,
+            "online": online, "online_accounts": len(online_emails),
+            "idle_seconds": IDLE_SECONDS,
+            "active": active, "sessions_open": len(sess),
+            "accounts_total": total, "accounts_new_7d": new_7d,
+            "signins_by_day": {k: len(v) for k, v in sorted(by_day.items())}}
 
 
 def _hash_password(password, salt=None):
@@ -1713,6 +1880,26 @@ def handle_auth(path, q):
     # cover distinct email addresses, which is not public data.
     if action in ("admin", "overview"):
         return admin_overview((q.get("key") or [""])[0], (q.get("token") or [""])[0])
+    # OWNER DASHBOARD. How many people are on the terminal right now, how many
+    # use it over a week, which panels they open, and who is waiting on which
+    # broker. Every one of these is a count of distinct accounts, so all four
+    # go through _admin_ok: owner session or ADMIN_KEY, nothing else.
+    if action == "pulse":
+        return admin_pulse((q.get("key") or [""])[0], (q.get("token") or [""])[0])
+    if action == "panels":
+        return admin_panels((q.get("key") or [""])[0], (q.get("token") or [""])[0],
+                            (q.get("days") or ["30"])[0])
+    if action == "broker_requests":
+        if not _admin_ok((q.get("key") or [""])[0], (q.get("token") or [""])[0]):
+            return {"ok": False, "error": "Unauthorized"}
+        try:
+            import brokers as _bk
+            return _bk.admin_requests()
+        except Exception as e:
+            return {"ok": False, "error": "brokers unavailable: %s" % str(e)[:60]}
+    if action == "panel_open":
+        return record_panel((q.get("token") or [""])[0], (q.get("panel") or [""])[0],
+                            (q.get("ex") or [""])[0])
     if action == "stats":
         # HOW MANY PEOPLE ARE SIGNING IN. Every signup, password login and oauth
         # exchange already writes a row through _record_signin, but no route ever read
