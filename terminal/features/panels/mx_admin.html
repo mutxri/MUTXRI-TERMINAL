@@ -115,7 +115,16 @@ tbody tr:hover{background:#111}
     return html + '</div>';
   }
 
-  function render(p, br, pa){
+  // how long ago, in words, so a last-seen reads at a glance
+  function ago(sec){
+    sec = Math.max(0, Math.round(sec || 0));
+    if(sec < 90) return sec + 's ago';
+    if(sec < 5400) return Math.round(sec / 60) + 'm ago';
+    if(sec < 172800) return Math.round(sec / 3600) + 'h ago';
+    return Math.round(sec / 86400) + 'd ago';
+  }
+
+  function render(p, br, pa, pe){
     var a = p.active || {};
     var h = '<div class="cards">' +
       '<div class="card"><div class="k">Online now</div><div class="v acc">' + n(p.online_accounts) +
@@ -155,16 +164,52 @@ tbody tr:hover{background:#111}
     h += '<h3>Panels used, last 30 days</h3>';
     if(pa && pa.ok && (pa.panels || []).length){
       h += '<table><thead><tr><th class="l">Panel</th><th>Accounts</th><th>Opens</th>' +
-           '</tr></thead><tbody>';
-      (pa.panels || []).slice(0, 25).forEach(function(r){
+           '<th>Per account</th></tr></thead><tbody>';
+      (pa.panels || []).slice(0, 30).forEach(function(r){
+        var per = r.accounts ? (r.opens / r.accounts) : 0;
         h += '<tr><td class="l">' + esc(r.panel) + '</td><td>' + n(r.accounts) + '</td>' +
-             '<td>' + n(r.opens) + '</td></tr>';
+             '<td>' + n(r.opens) + '</td><td>' + per.toFixed(1) + '</td></tr>';
+      });
+      h += '</tbody></table><div class="note">Opens per account separates a panel' +
+           ' people live in from one they glance at once. A high count on few' +
+           ' accounts is a depth topic; a low count on many is an explainer.</div>';
+    } else {
+      h += '<div class="note">No panel opens recorded in the window' +
+           (pa && pa.ok ? ' (' + n(pa.events) + ' events seen).' : '.') +
+           ' Opens count from the build that reports them, so this fills from now' +
+           ' on. If it stays empty while you are opening panels yourself, the' +
+           ' reporting call is not reaching the server.</div>';
+    }
+
+    // WHO, not just how many. This is the research view: which reader opens
+    // which panel, so a tutorial can be aimed at what people actually use.
+    h += '<h3>People, last 30 days</h3>';
+    var people = (pe && pe.ok && pe.people) || [];
+    if(people.length){
+      h += '<table><thead><tr><th class="l">Account</th><th class="l">State</th>' +
+           '<th>Sign-ins</th><th>Opens</th><th class="l">Panels they open</th>' +
+           '</tr></thead><tbody>';
+      people.forEach(function(r){
+        var when = r.last_seen ? ago((pe.now || 0) - r.last_seen) : 'never';
+        var pl = (r.panels || []).map(function(x){
+          return esc(x.panel) + '<span class="dim">&nbsp;' + x.opens + '</span>';
+        }).join(', ');
+        h += '<tr><td class="l">' + esc(r.email) + '</td>' +
+             '<td class="l">' + (r.online ? '<span class="pill live">online</span>'
+                                          : '<span class="dim">' + esc(when) + '</span>') +
+             '</td><td>' + n(r.signins) + '</td><td>' + n(r.opens) + '</td>' +
+             '<td class="l">' + (pl || '<span class="dim">no panel opens yet</span>') +
+             '</td></tr>';
       });
       h += '</tbody></table>';
+      h += '<div class="note">' + n(pe.people_total) + ' account' +
+           (pe.people_total === 1 ? '' : 's') + ' active in the window, of ' +
+           n(pe.accounts_total) + ' in total. ' + n(pe.dormant) +
+           ' have done nothing in 30 days.</div>';
     } else {
-      h += '<div class="note">Nothing recorded yet. Panel opens start counting from' +
-           ' the moment this ships, so this stays empty until readers open panels' +
-           ' on a build that reports them.</div>';
+      h += '<div class="note">No activity recorded in the window.' +
+           (pe && pe.ok ? ' ' + n(pe.accounts_total) + ' accounts exist.' : '') +
+           '</div>';
     }
 
     if(p.truncated){
@@ -172,8 +217,9 @@ tbody tr:hover{background:#111}
            ' this store, so the 7 and 30 day figures are a floor, not the count.' +
            ' This does not happen on the database, only on the file fallback.</div>';
     }
-    h += '<div class="note">Counts are of distinct accounts. Panel use is never' +
-         ' reported per person, and no security is recorded against an account.</div>';
+    h += '<div class="note">Panel names are recorded against an account. The' +
+         ' security being looked at is not, and is not stored anywhere, so no' +
+         ' report here can say which company a named person was researching.</div>';
 
     $('body').innerHTML = h;
     $('dot').className = 'dot on';
@@ -190,8 +236,9 @@ tbody tr:hover{background:#111}
           !(p && p.error === 'Unauthorized'));
         return;
       }
-      Promise.all([post('broker_requests'), post('panels', {days: 30})])
-        .then(function(r){ render(p, r[0], r[1]); });
+      Promise.all([post('broker_requests'), post('panels', {days: 30}),
+                   post('people', {days: 30, limit: 300})])
+        .then(function(r){ render(p, r[0], r[1], r[2]); });
     });
   }
 
