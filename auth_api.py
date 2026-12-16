@@ -641,6 +641,116 @@ def _live_sessions():
     return rows
 
 
+def admin_people(key="", token="", days=30, limit=300):
+    """Owner-only: each account, when it was last seen, and what it opens.
+
+    This is the research view. It answers "which parts of the terminal does a
+    real reader actually use", which is the question behind what to teach, and
+    the aggregate table cannot answer it: twenty opens of FINANCIALS is one
+    person living in it or twenty people glancing once, and those call for
+    opposite tutorials.
+
+    It reports PANELS against an account, and still never a security. Which
+    company a named person is researching is the order-flow problem whatever
+    the intention, so that column does not exist to be leaked, subpoenaed or
+    regretted. Panel names are not sensitive in that way.
+    """
+    if not _admin_ok(key, token):
+        return {"ok": False, "error": "Unauthorized"}
+    try:
+        days = max(1, min(int(days or 30), 365))
+    except Exception:
+        days = 30
+    try:
+        limit = max(1, min(int(limit or 300), 2000))
+    except Exception:
+        limit = 300
+    now = time.time()
+    since = now - days * 86400
+
+    # live sessions first, so "online" is the same signal the pulse card uses
+    seen_now, online = {}, set()
+    for s in _live_sessions():
+        e = s.get("email") or ""
+        if not e:
+            continue
+        if s.get("seen", 0) > seen_now.get(e, 0):
+            seen_now[e] = s.get("seen", 0)
+        if s.get("seen") and (now - s["seen"]) <= IDLE_SECONDS:
+            online.add(e)
+
+    ev = []
+    try:
+        if _USE_MONGO:
+            ev = list(_DB["panel_events"].find(
+                {"ts": {"$gte": since}}, {"_id": 0, "email": 1, "panel": 1, "ts": 1}))
+        else:
+            with open(_PANELS_PATH, encoding="utf-8") as f:
+                ev = [r for r in json.load(f) if (r.get("ts") or 0) >= since]
+    except Exception:
+        ev = []
+
+    per = {}
+    for r in ev:
+        e = (r.get("email") or "").lower()
+        p = r.get("panel") or ""
+        if not e or not p:
+            continue
+        d = per.setdefault(e, {"panels": {}, "opens": 0, "last": 0})
+        d["panels"][p] = d["panels"].get(p, 0) + 1
+        d["opens"] += 1
+        if (r.get("ts") or 0) > d["last"]:
+            d["last"] = r.get("ts") or 0
+
+    # sign-ins give a last-seen for people who have not opened a panel since
+    try:
+        if _USE_MONGO:
+            sig = list(_DB["signins"].find({"ts": {"$gte": since}},
+                                           {"_id": 0, "email": 1, "ts": 1}))
+        else:
+            sig = [r for r in recent_signins(SIGNIN_KEEP)
+                   if (r.get("ts") or 0) >= since]
+    except Exception:
+        sig = []
+    sign_last, sign_count = {}, {}
+    for r in sig:
+        e = (r.get("email") or "").lower()
+        if not e:
+            continue
+        sign_count[e] = sign_count.get(e, 0) + 1
+        if (r.get("ts") or 0) > sign_last.get(e, 0):
+            sign_last[e] = r.get("ts") or 0
+
+    rows = []
+    for e in set(list(per.keys()) + list(sign_last.keys()) + list(seen_now.keys())):
+        d = per.get(e) or {"panels": {}, "opens": 0, "last": 0}
+        last = max(d["last"], sign_last.get(e, 0), seen_now.get(e, 0))
+        top = sorted(d["panels"].items(), key=lambda kv: -kv[1])
+        rows.append({
+            "email": e,
+            "online": e in online,
+            "last_seen": last,
+            "signins": sign_count.get(e, 0),
+            "opens": d["opens"],
+            "panels": [{"panel": p, "opens": c} for p, c in top[:8]],
+            "distinct_panels": len(d["panels"]),
+        })
+    rows.sort(key=lambda r: (not r["online"], -(r["last_seen"] or 0)))
+
+    total_accounts = 0
+    try:
+        total_accounts = len(_all_users())
+    except Exception:
+        pass
+
+    return {"ok": True, "days": days, "now": now,
+            "events": len(ev), "people": rows[:limit],
+            "people_total": len(rows), "accounts_total": total_accounts,
+            # accounts that exist but did nothing in the window. The gap between
+            # this and the total is the dormant base, which is its own signal.
+            "dormant": max(0, total_accounts - len(rows))}
+
+
 def admin_pulse(key="", token=""):
     """Owner-only: who is on the terminal right now, and how many use it.
 
@@ -1930,6 +2040,9 @@ def handle_auth(path, q):
             return _bk.admin_requests()
         except Exception as e:
             return {"ok": False, "error": "brokers unavailable: %s" % str(e)[:60]}
+    if action == "people":
+        return admin_people((q.get("key") or [""])[0], (q.get("token") or [""])[0],
+                            (q.get("days") or ["30"])[0], (q.get("limit") or ["300"])[0])
     if action == "panel_open":
         return record_panel((q.get("token") or [""])[0], (q.get("panel") or [""])[0],
                             (q.get("ex") or [""])[0])
