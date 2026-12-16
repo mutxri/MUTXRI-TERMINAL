@@ -437,6 +437,23 @@ thead th.s.on{color:var(--acc,#33e29a)}
 
   $('refresh').addEventListener('click', load);
   load();
+
+  // REDRAW THE MOMENT THE DESK CHANGES, NOT ON THE NEXT TICK. The shell posts
+  // this as soon as the server has accepted a new open set, so a panel opened
+  // or closed shows here immediately instead of waiting out the poll below.
+  // The poll is not removed: it is what carries OTHER people's sessions, which
+  // this browser is never told about directly.
+  //
+  // The origin is checked because a frame will accept a message from anywhere.
+  // Only the shell that hosts this panel may drive it.
+  window.addEventListener('message', function(ev){
+    try{
+      if(ev.origin !== location.origin) return;
+      var d = ev.data;
+      if(!d || d.mx !== 'open_set_changed') return;
+      load();
+    }catch(e){}
+  });
   // Do not yank the list out from under someone who is typing in the filter
   // or reading further down an opened list.
   // KEEP REFRESHING WHILE IT IS BEING USED. This used to skip the refresh
