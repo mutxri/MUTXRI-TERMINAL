@@ -735,7 +735,11 @@ def admin_people(key="", token="", days=30, limit=300):
             "panels": [{"panel": p, "opens": c} for p, c in top[:8]],
             "distinct_panels": len(d["panels"]),
         })
-    rows.sort(key=lambda r: (not r["online"], -(r["last_seen"] or 0)))
+    # MOST SIGN-INS FIRST. The cap below cuts the list, so the order decides
+    # who survives it: sorting by recency kept whoever happened to look most
+    # recently, which is not the same as who uses the terminal most.
+    rows.sort(key=lambda r: (-(r["signins"] or 0), -(r["opens"] or 0),
+                             -(r["last_seen"] or 0)))
 
     total_accounts = 0
     try:
