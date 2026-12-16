@@ -160,7 +160,7 @@ RATE_LIMITS = {"login": (10, 600), "signup": (10, 600), "logout": (60, 600), "me
                # default 60-per-10-minutes would start dropping them and quietly
                # skew the usage figures. The owner dashboard polls on a timer.
                "panel_open": (600, 600), "pulse": (240, 600), "panels": (120, 600),
-               "broker_requests": (120, 600)}
+               "broker_requests": (120, 600), "people": (120, 600)}
 
 def real_ip(handler):
     """The caller's address, not the proxy's.
