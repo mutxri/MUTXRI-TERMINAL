@@ -8049,6 +8049,42 @@ function mxBuildChip(stamp){
   }catch(e){}
 }
 
+// A NEW BUILD IS ON THE SERVER AND THIS TAB IS NOT RUNNING IT. Says so where
+// it cannot be missed, and reloads on a click rather than on a timer.
+function mxBuildBanner(){
+  try{
+    if(document.getElementById('mxNewBuild')) return;
+    var b = document.createElement('div');
+    b.id = 'mxNewBuild';
+    b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);' +
+      'bottom:18px;z-index:2147483000;background:#0f1512;border:1px solid ' +
+      'var(--acc,#33e29a);color:var(--tx,#d7e0da);padding:9px 12px;' +
+      'border-radius:7px;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;' +
+      'box-shadow:0 6px 26px rgba(0,0,0,.55);display:flex;gap:10px;' +
+      'align-items:center';
+    var t = document.createElement('span');
+    t.textContent = 'A newer build of the terminal is live. This tab is still' +
+                    ' running the previous one.';
+    var go = document.createElement('button');
+    go.textContent = 'Reload';
+    go.style.cssText = 'background:var(--acc,#33e29a);color:#07120d;border:0;' +
+      'border-radius:5px;padding:5px 11px;font:600 12px ui-monospace,Menlo,' +
+      'Consolas,monospace;cursor:pointer';
+    // A plain reload, with nothing added to the address. The loop on
+    // 2026-12-16 grew the URL by one v= on every pass; there is nothing here
+    // to grow.
+    go.onclick = function(){ try{ location.reload(); }catch(e){} };
+    var no = document.createElement('button');
+    no.textContent = 'Later';
+    no.style.cssText = 'background:none;color:var(--tx3,#7a7a7a);border:0;' +
+      'cursor:pointer;font:12px ui-monospace,Menlo,Consolas,monospace';
+    no.onclick = function(){ try{ b.remove(); }catch(e){} };
+    b.appendChild(t); b.appendChild(go); b.appendChild(no);
+    document.body.appendChild(b);
+  }catch(e){}
+}
+window.mxBuildBanner = mxBuildBanner;
+
 function mxCheckBuild(first){
   try{
     fetch('build.json?t=' + Date.now(), {cache: 'no-store'})
@@ -8067,6 +8103,21 @@ function mxCheckBuild(first){
         var n = mxReloadPanels();
         try{ console.log('new build ' + j.build + ': reloaded ' + n + ' panel(s)'); }catch(e){}
         mxBuildChip(j.built_at || j.build);
+        // THE SHELL ITSELF IS STILL THE OLD ONE. Reloading the panel frames
+        // above picks up new panel files, and nothing else: the desk's own
+        // JavaScript was parsed when this tab was opened and stays whatever it
+        // was then. So every fix made in this file reaches the server, reaches
+        // the panels, and never reaches the person with the desk open, who is
+        // then looking at old behaviour while being told it is fixed (owner,
+        // 2026-12-17, after three shell fixes in a row that could not possibly
+        // have been on screen).
+        //
+        // This does NOT reload the document by itself. An automatic reload here
+        // is what put the site into a loop on 2026-12-16: if the tab comes back
+        // from cache still carrying the old stamp, it reloads, mismatches, and
+        // reloads again, for ever. A button cannot loop, because a person has
+        // to press it.
+        mxBuildBanner();
       })['catch'](function(){});
   }catch(e){}
 }
@@ -8099,12 +8150,53 @@ function currentPanelSet(){
       });
     }
   }catch(e){}
+  // WHAT IS ON THE SCREEN, NOT WHAT A FLAG REMEMBERS. These four regions used
+  // to be reported purely on MTWin.isOpen(k). That flag and the picture can
+  // disagree: a workspace restored from storage paints a region while its open
+  // flag stays false, and the reader is then looking straight at a panel the
+  // desk swears is shut. The owner had WATCHLIST, HEATMAP, COMPANY PROFILE,
+  // ROOM and ADMIN up on 2026-12-17 and the dashboard reported three, missing
+  // exactly the two whose flags had drifted. A region counts as open if the
+  // manager says so OR if its element is drawn with a real box, because that
+  // is the thing the reader can see.
+  var REGION_EL = {watch: 'colWatch', center: 'colCenter',
+                   info: 'colInfo', chat: 'colChat'};
+  function regionShown(k){
+    try{
+      if(window.MTWin && typeof window.MTWin.isOpen === 'function'
+         && window.MTWin.isOpen(k)) return true;
+    }catch(e){}
+    try{
+      var el = document.getElementById(REGION_EL[k]);
+      if(!el || !el.offsetParent) return false;
+      var r = el.getBoundingClientRect();
+      return r.width > 8 && r.height > 8;
+    }catch(e){}
+    return false;
+  }
+  // WHICH PANEL IS IN THE CENTRE SLOT. Reporting the slot's own name told the
+  // reader 'PANEL', which is not an answer to "what have they got open": the
+  // owner's screen said HEATMAP. The slot holds whichever panel was sent to it,
+  // so the panel is what gets reported, and the slot name is only the fallback
+  // for an empty one.
+  function centrePanel(){
+    try{
+      var el = document.getElementById('colCenter');
+      var f = el && el.querySelector('iframe');
+      var src = f && (f.getAttribute('src') || '');
+      var m = src && src.match(/mx_([a-z0-9_]+)\.html/i);
+      if(m && m[1]) return m[1].toLowerCase();
+    }catch(e){}
+    return 'center';
+  }
   try{
-    if(window.MTWin && typeof window.MTWin.isOpen === 'function'){
-      ['watch', 'center', 'info', 'chat'].forEach(function(k){
-        if(window.MTWin.isOpen(k)) out.push(k);
-      });
-    }
+    ['watch', 'center', 'info', 'chat'].forEach(function(k){
+      if(!regionShown(k)) return;
+      var id = (k === 'center') ? centrePanel() : k;
+      // the centre may already be counted if the same panel is also open in a
+      // floating window; the server counts windows, the set is a set
+      if(out.indexOf(id) < 0) out.push(id);
+    });
   }catch(e){}
   return out;
 }
