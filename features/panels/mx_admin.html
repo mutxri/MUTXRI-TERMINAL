@@ -206,11 +206,22 @@ thead th.s.on{color:var(--acc,#33e29a)}
     h += '<h3>Open right now</h3>';
     var opRows = (op && op.ok && op.panels) || [];
     if(opRows.length){
+      // WHO IS IN IT. A count alone says a panel is being used and not by
+      // whom, and the whole point of this table is to watch the desk as it is
+      // being used. The accounts are listed beside the count so the owner can
+      // read a panel and a person off the same row.
       h += '<table><thead><tr><th class="l">Panel</th><th>People</th>' +
-           '<th>Windows</th></tr></thead><tbody>';
+           '<th>Windows</th><th class="l">Who has it open</th>' +
+           '</tr></thead><tbody>';
       opRows.forEach(function(r){
+        // the server sends the accounts on newer builds only, so a row still
+        // renders, minus the names, against a backend that has not caught up
+        var who = (r.who || []).map(function(e){ return esc(e); }).join(', ');
         h += '<tr><td class="l">' + esc(plabel(r.panel)) + '</td><td>' +
-             n(r.accounts) + '</td><td>' + n(r.windows) + '</td></tr>';
+             n(r.accounts) + '</td><td>' + n(r.windows) + '</td>' +
+             '<td class="l">' + (who ||
+               '<span class="dim">not reported by this backend</span>') +
+             '</td></tr>';
       });
       h += '</tbody></table>';
       h += '<div class="note">' + n(op.windows_open) + ' window' +
@@ -241,28 +252,16 @@ thead th.s.on{color:var(--acc,#33e29a)}
       h += '<div class="note">' + why + '</div>';
     }
 
-    h += '<h3>Panels opened, last 30 days</h3>' +
-         '<div class="note" style="margin:0 0 7px">A running total of opens.' +
-         ' Closing a panel does not reduce it: this is which panels earn their' +
-         ' place, not what is on screen now. For that, see Open right now.</div>';
-    if(pa && pa.ok && (pa.panels || []).length){
-      h += '<table><thead><tr><th class="l">Panel</th><th>Accounts</th><th>Opens</th>' +
-           '<th>Per account</th></tr></thead><tbody>';
-      (pa.panels || []).slice(0, 30).forEach(function(r){
-        var per = r.accounts ? (r.opens / r.accounts) : 0;
-        h += '<tr><td class="l">' + esc(plabel(r.panel)) + '</td><td>' + n(r.accounts) + '</td>' +
-             '<td>' + n(r.opens) + '</td><td>' + per.toFixed(1) + '</td></tr>';
-      });
-      h += '</tbody></table><div class="note">Opens per account separates a panel' +
-           ' people live in from one they glance at once. A high count on few' +
-           ' accounts is a depth topic; a low count on many is an explainer.</div>';
-    } else {
-      h += '<div class="note">No panel opens recorded in the window' +
-           (pa && pa.ok ? ' (' + n(pa.events) + ' events seen).' : '.') +
-           ' Opens count from the build that reports them, so this fills from now' +
-           ' on. If it stays empty while you are opening panels yourself, the' +
-           ' reporting call is not reaching the server.</div>';
-    }
+    // THE CUMULATIVE PANEL TABLE IS GONE. It listed every panel with its 30
+    // day opens and an opens-per-account ratio, directly below the live table,
+    // and it was the one the owner kept landing on: a table headed Panel with
+    // a column headed Opens reads as what is open, whatever the heading above
+    // it says. The same history is still in the people table, per account, in
+    // the 'Opened, 30d' column, where it answers a question somebody is
+    // actually asking: which reader uses which panel. Removed 2026-12-17 at
+    // the owner's instruction, 'what a user is using in real time, not what
+    // was opened, there is already showing what was opened'. The panel now has
+    // exactly one panel-by-panel table and it is the live one.
 
     // WHO, not just how many. This is the research view: which reader opens
     // which panel, so a tutorial can be aimed at what people actually use.
@@ -302,13 +301,22 @@ thead th.s.on{color:var(--acc,#33e29a)}
                '" data-sort="' + key + '" title="Sort by ' + label.toLowerCase() +
                '">' + label + (SORT === key ? ' \u25be' : '') + '</th>';
       }
+      // ON SCREEN NOW COMES FIRST, AND THERE IS ONE CUMULATIVE COLUMN, NOT TWO.
+      // A bare 'Opens' count used to sit between Sign-ins and 'Open now', and
+      // it held a 30 day running total. Two columns a few pixels apart, both
+      // about opening panels, one live and one cumulative: the owner read its
+      // 19 as the number of panels on screen three separate times, which is
+      // the only sensible reading of a number headed 'Opens' sitting next to
+      // one headed 'Open now'. The figure was never wrong; the table was. The
+      // running total now lives inside the 30 day column it belongs to, as
+      // that column's own stated total, and the live answer is the first thing
+      // read after the account.
       h += '<table><thead><tr>' + sh('account', 'Account', 'l') +
-           sh('recent', 'State', 'l') + sh('signins', 'Sign-ins') +
-           sh('opens', 'Opens') +
-           '<th class="l" title="What is on their screen at this moment">' +
-           'Open now</th>' +
-           '<th class="l" title="A running total over 30 days. Closing a panel' +
-           ' does not reduce it.">Opened, 30d</th>' +
+           sh('recent', 'State', 'l') +
+           '<th class="l" title="What is on their screen at this moment. This' +
+           ' is the only live column in the table.">Open now</th>' +
+           sh('signins', 'Sign-ins') +
+           sh('opens', 'Opened, 30d', 'l') +
            '</tr></thead><tbody>';
       cut.forEach(function(r){
         var when = r.last_seen ? ago((pe.now || 0) - r.last_seen) : 'never';
@@ -320,15 +328,22 @@ thead th.s.on{color:var(--acc,#33e29a)}
         // putting them under one heading is what made the row look wrong.
         var nowList = (r.open_now || []).map(function(x){ return esc(plabel(x)); });
         var nowCell = nowList.length
-          ? '<b>' + n(nowList.length) + '</b> ' + nowList.join(', ')
+          ? '<b>' + n(nowList.length) + '</b> <span class="dim">open:</span> ' +
+            nowList.join(', ')
           : '<span class="dim">' + (r.online ? 'nothing reported' : '-') + '</span>';
+        // The 30 day figure is stated as a total, in words, inside its own
+        // column. A bare number in a column of its own is what kept being read
+        // as 'panels open right now'.
+        var hist = pl
+          ? ('<b>' + n(r.opens) + '</b> <span class="dim">opens in 30d:</span> ' + pl)
+          : '<span class="dim">no panel opens yet</span>';
         h += '<tr><td class="l">' + esc(r.email) + '</td>' +
              '<td class="l">' + (r.online ? '<span class="pill live">online</span>'
                                           : '<span class="dim">' + esc(when) + '</span>') +
-             '</td><td>' + n(r.signins) + '</td><td>' + n(r.opens) + '</td>' +
+             '</td>' +
              '<td class="l">' + nowCell + '</td>' +
-             '<td class="l">' + (pl || '<span class="dim">no panel opens yet</span>') +
-             '</td></tr>';
+             '<td>' + n(r.signins) + '</td>' +
+             '<td class="l">' + hist + '</td></tr>';
       });
       h += '</tbody></table>';
       if(shown.length > cut.length){
@@ -468,10 +483,14 @@ thead th.s.on{color:var(--acc,#33e29a)}
       }
       STALE = false;
       ANSWERED = Date.now();
-      Promise.all([post('broker_requests'), post('panels', {days: 30}),
-                   post('open_now'),
+      // THE 30 DAY PANEL ROLLUP IS NO LONGER FETCHED. Nothing reads it since
+      // the cumulative table was removed, and on a six second poll it was a
+      // quarter of this panel's traffic spent on a payload that was parsed
+      // and dropped. render() keeps its parameter so every caller that
+      // re-renders from LAST still lines up; it is simply null now.
+      Promise.all([post('broker_requests'), post('open_now'),
                    post('people', {days: 30, limit: 300})])
-        .then(function(r){ render(p, r[0], r[1], r[3], r[2]); });
+        .then(function(r){ render(p, r[0], null, r[2], r[1]); });
     });
   }
 
