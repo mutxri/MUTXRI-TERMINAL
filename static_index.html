@@ -3085,13 +3085,36 @@ try{
   if(lc){ LOGO_LITE = new Set(JSON.parse(lc) || []); }
 }catch(e){}
 try{
-  fetch('static_data/logos_lightplate.json')
+// ===== AFTER THE PAGE IS IN, NOT WHILE IT IS ARRIVING =====
+// Measured on the live site: time to first byte 558ms, parsing and executing
+// the whole shell 137ms, and downloading the HTML itself 9507ms. Parsing was
+// never the problem. The download is, because inline scripts run AS the HTML
+// streams, and every fetch they start competes with the rest of the page for
+// the same connection.
+//
+// Logos and CEO names decorate rows that cannot be read until the page is
+// drawn anyway, so they have no business racing it. afterPage() holds a job
+// until DOMContentLoaded, by which point the HTML is fully in and the
+// bandwidth is free. If the document is already parsed the job runs at once,
+// so this is safe wherever it is called from.
+function afterPage(fn){
+  try{
+    if(document.readyState === 'loading'){
+      document.addEventListener('DOMContentLoaded', function(){
+        try{ fn(); }catch(e){}
+      }, {once: true});
+    } else {
+      fn();
+    }
+  }catch(e){ try{ fn(); }catch(_){} }
+}
+  afterPage(function(){ fetch('static_data/logos_lightplate.json')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(d => {
       LOGO_LITE = new Set(d || []);
       try{ localStorage.setItem('mt_logolite_v1', JSON.stringify(d || [])); }catch(e){}
     })
-    .catch(() => {});
+    .catch(() => {}); });
 }catch(e){}
 // Is this logo file one of the dark-ink ones? The map stores paths, so compare on
 // the file name alone.
@@ -3113,7 +3136,7 @@ function logoLocal(u){
   return m ? m[1] : s;
 }
 try{
-  fetch('static_data/logos.json')
+  afterPage(function(){ fetch('static_data/logos.json')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(d => {
       const out = {};
@@ -3123,7 +3146,7 @@ try{
       // one repaint, only if the list is already on screen
       try{ if(typeof renderWatchlist === 'function' && document.getElementById('wlList')) renderWatchlist((document.getElementById('q') || {}).value || ''); }catch(e){}
     })
-    .catch(() => {});
+    .catch(() => {}); });
 }catch(e){}
 
 // ===== company_info cache (fetched once, reused) =====
@@ -3144,10 +3167,10 @@ function loadCompanyInfo(){
 // ===== Company CEOs (Wikipedia-verified) =====
 window.__CEOS = {};
 try{
-  fetch('static_data/ceos.json')
+  afterPage(function(){ fetch('static_data/ceos.json')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(d => { window.__CEOS = d || {}; })
-    .catch(() => {});
+    .catch(() => {}); });
 }catch(e){}
 
 // ===== Clock (exchange capital-city timezone) =====
@@ -8107,6 +8130,20 @@ function reportOpenPanels(force){
     fetch(api.replace(/\/$/, '') + '/api/auth/panels_now', {
       method: 'POST', headers: {'content-type': 'application/json'}, keepalive: true,
       body: JSON.stringify({token: t, panels: JSON.stringify(set)})
+    }).then(function(){
+      // TELL THE DASHBOARD AT ONCE, DO NOT MAKE IT WAIT FOR ITS NEXT POLL.
+      // ADMIN refreshes on a timer, so opening or closing a panel took up to a
+      // full poll interval to show and the live count felt anything but live
+      // (owner, 2026-12-17: "its not real time"). The set has just been
+      // accepted by the server, so the moment to redraw is now. The poll stays
+      // as the backstop: it is what carries OTHER people's changes, which this
+      // browser cannot know about.
+      try{
+        var msg = {mx: 'open_set_changed', n: set.length};
+        document.querySelectorAll('#pwLayer iframe, #stageFrame').forEach(function(f){
+          try{ f.contentWindow && f.contentWindow.postMessage(msg, location.origin); }catch(e){}
+        });
+      }catch(e){}
     }).catch(function(){});
   }catch(e){ try{ console.warn('open set not reported:', e && e.message); }catch(_){} }
 }
@@ -10483,8 +10520,18 @@ function fmtMoney(v){
   // Counts live per room, plus one for direct messages, and are drawn as a
   // badge on the room chip and on the tab.
   var unread = {rooms: {}, dm: 0, alerts: 0};
+  // @everyone, @all and @here address the whole room, so they are a mention
+  // of every reader in it. Checked BEFORE the handle test and without needing
+  // `me`: a reader who has never chosen a handle still belongs to the room and
+  // still has to hear a broadcast.
+  var ROOM_WIDE = /@(everyone|all|here)\b/i;
+  function mentionsEveryone(text){
+    return !!(text && ROOM_WIDE.test(String(text)));
+  }
   function mentionsMe(text){
-    if(!me || !text) return false;
+    if(!text) return false;
+    if(mentionsEveryone(text)) return true;
+    if(!me) return false;
     var hay = String(text), nick = String(me).toLowerCase();
     var at = hay.toLowerCase().indexOf('@' + nick);
     if(at < 0) return false;
@@ -11010,6 +11057,19 @@ function fmtMoney(v){
           // races a poll, so the same message could be drawn twice. The log itself is
           // the record: if that id is already rendered, skip it. A cleared log (the
           // username re-render) clears this answer too.
+          // A DELETION ARRIVES AS A MESSAGE THAT IS NOT ONE. The server now
+          // replaces a deleted row with a tombstone carrying its id and a fresh
+          // timestamp, so this poll is what carries the news. Drop the row and
+          // draw nothing. Before this, a message deleted on one screen stayed
+          // on every other screen until the page was reloaded, which in a room
+          // is as good as not having deleted it (owner, 2026-12-16).
+          if(m && m.deleted){
+            if(m.id){
+              var gone = roomLog.querySelector('[data-id="' + m.id + '"]');
+              if(gone) gone.remove();
+            }
+            return;
+          }
           if(m.id && roomLog.querySelector('[data-id="' + m.id + '"]')) return;
           drawMsg(m);
           decorate(m);
@@ -11107,11 +11167,10 @@ function fmtMoney(v){
     if(!m || !m.everyone) return;
     var who = m.name || 'Someone';
     var body = String(m.text || '').slice(0, 140);
-    try{
-      if('Notification' in window && Notification.permission === 'granted'){
-        new Notification('@everyone - ' + who, {body: body});
-      }
-    }catch(e){}
+    // THE OS NOTIFICATION IS NOT RAISED HERE ANY MORE. @everyone now passes
+    // through mentionsMe, so notifyMention() has already raised one; doing it
+    // again here put two notifications on screen for one message. What this
+    // keeps is the in-room banner, which the mention path does not draw.
     setNote('<b>' + esc(who) + '</b> mentioned everyone: ' + esc(body), false);
   }
   function addReplyButton(el, m){
@@ -11266,6 +11325,24 @@ function fmtMoney(v){
         decorate(d.message);
         clearReply();
         clearImage();
+        // TELL THE SENDER A BROADCAST WENT OUT. A sender is excluded from their
+        // own notifications, and the badge only raises for a reader who is not
+        // looking at the room, so sending @everyone produced no visible effect
+        // of any kind for the person sending it: working and broken looked
+        // identical from that seat (owner, 2026-12-16: "its not working").
+        // The SERVER decides whether a broadcast was actually raised, so its
+        // answer is what is reported, not the text that was typed. A non-owner
+        // has their @everyone stripped, and is told so rather than left to
+        // assume it carried.
+        try{
+          if(d.message.everyone){
+            setNote('Broadcast sent to <b>' + esc(activeRoom) +
+                    '</b>. Everyone in the room is notified.', false);
+          }else if(typeof mentionsEveryone === 'function' && mentionsEveryone(text)){
+            setNote('Posted, but <b>not</b> as a broadcast: only the owner' +
+                    ' account can notify the whole room.', true);
+          }
+        }catch(e){}
       }else{
         input.value = text;
         if(d && d.auth === false){ roomRejected = true; signInLine(LINE_REJECT); }
