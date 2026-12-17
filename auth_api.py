@@ -846,7 +846,16 @@ def admin_open(key="", token=""):
         for p in opened:
             per[p] = per.get(p, 0) + 1
             people.setdefault(p, set()).add(r.get("email") or "")
-    rows = [{"panel": p, "windows": per[p], "accounts": len(people[p])} for p in per]
+    # WHO IS IN IT, not merely how many. The set of accounts was already being
+    # built here and then reduced to its length, which answers "is anyone using
+    # this panel" but not "which panels is each person using right now", and the
+    # second is the question the dashboard exists to answer (owner, 2026-12-17:
+    # "they should show what panels a user is using in realtime"). The same
+    # account can have one panel open in two windows; this is a set, so it is
+    # one person either way, and `windows` beside it carries the duplication.
+    # Sorted so a refresh does not reshuffle the row under the reader.
+    rows = [{"panel": p, "windows": per[p], "accounts": len(people[p]),
+             "who": sorted(e for e in people[p] if e)} for p in per]
     rows.sort(key=lambda r: (-r["accounts"], -r["windows"], r["panel"]))
     # WHAT THE CALLER'S OWN SESSION HAS REPORTED. An empty table is ambiguous:
     # it means either nobody has a panel open, or the browser is not reporting
