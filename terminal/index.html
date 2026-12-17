@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261217230315';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261217230315';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261217231430';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261217231430';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -2974,7 +2974,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261217230315"></script>
+<script src="tickerfix.js?v=20261217231430"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -8049,6 +8049,42 @@ function mxBuildChip(stamp){
   }catch(e){}
 }
 
+// A NEW BUILD IS ON THE SERVER AND THIS TAB IS NOT RUNNING IT. Says so where
+// it cannot be missed, and reloads on a click rather than on a timer.
+function mxBuildBanner(){
+  try{
+    if(document.getElementById('mxNewBuild')) return;
+    var b = document.createElement('div');
+    b.id = 'mxNewBuild';
+    b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);' +
+      'bottom:18px;z-index:2147483000;background:#0f1512;border:1px solid ' +
+      'var(--acc,#33e29a);color:var(--tx,#d7e0da);padding:9px 12px;' +
+      'border-radius:7px;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;' +
+      'box-shadow:0 6px 26px rgba(0,0,0,.55);display:flex;gap:10px;' +
+      'align-items:center';
+    var t = document.createElement('span');
+    t.textContent = 'A newer build of the terminal is live. This tab is still' +
+                    ' running the previous one.';
+    var go = document.createElement('button');
+    go.textContent = 'Reload';
+    go.style.cssText = 'background:var(--acc,#33e29a);color:#07120d;border:0;' +
+      'border-radius:5px;padding:5px 11px;font:600 12px ui-monospace,Menlo,' +
+      'Consolas,monospace;cursor:pointer';
+    // A plain reload, with nothing added to the address. The loop on
+    // 2026-12-16 grew the URL by one v= on every pass; there is nothing here
+    // to grow.
+    go.onclick = function(){ try{ location.reload(); }catch(e){} };
+    var no = document.createElement('button');
+    no.textContent = 'Later';
+    no.style.cssText = 'background:none;color:var(--tx3,#7a7a7a);border:0;' +
+      'cursor:pointer;font:12px ui-monospace,Menlo,Consolas,monospace';
+    no.onclick = function(){ try{ b.remove(); }catch(e){} };
+    b.appendChild(t); b.appendChild(go); b.appendChild(no);
+    document.body.appendChild(b);
+  }catch(e){}
+}
+window.mxBuildBanner = mxBuildBanner;
+
 function mxCheckBuild(first){
   try{
     fetch('build.json?t=' + Date.now(), {cache: 'no-store'})
@@ -8067,6 +8103,21 @@ function mxCheckBuild(first){
         var n = mxReloadPanels();
         try{ console.log('new build ' + j.build + ': reloaded ' + n + ' panel(s)'); }catch(e){}
         mxBuildChip(j.built_at || j.build);
+        // THE SHELL ITSELF IS STILL THE OLD ONE. Reloading the panel frames
+        // above picks up new panel files, and nothing else: the desk's own
+        // JavaScript was parsed when this tab was opened and stays whatever it
+        // was then. So every fix made in this file reaches the server, reaches
+        // the panels, and never reaches the person with the desk open, who is
+        // then looking at old behaviour while being told it is fixed (owner,
+        // 2026-12-17, after three shell fixes in a row that could not possibly
+        // have been on screen).
+        //
+        // This does NOT reload the document by itself. An automatic reload here
+        // is what put the site into a loop on 2026-12-16: if the tab comes back
+        // from cache still carrying the old stamp, it reloads, mismatches, and
+        // reloads again, for ever. A button cannot loop, because a person has
+        // to press it.
+        mxBuildBanner();
       })['catch'](function(){});
   }catch(e){}
 }
