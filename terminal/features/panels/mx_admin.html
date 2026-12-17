@@ -302,13 +302,22 @@ thead th.s.on{color:var(--acc,#33e29a)}
                '" data-sort="' + key + '" title="Sort by ' + label.toLowerCase() +
                '">' + label + (SORT === key ? ' \u25be' : '') + '</th>';
       }
+      // ON SCREEN NOW COMES FIRST, AND THERE IS ONE CUMULATIVE COLUMN, NOT TWO.
+      // A bare 'Opens' count used to sit between Sign-ins and 'Open now', and
+      // it held a 30 day running total. Two columns a few pixels apart, both
+      // about opening panels, one live and one cumulative: the owner read its
+      // 19 as the number of panels on screen three separate times, which is
+      // the only sensible reading of a number headed 'Opens' sitting next to
+      // one headed 'Open now'. The figure was never wrong; the table was. The
+      // running total now lives inside the 30 day column it belongs to, as
+      // that column's own stated total, and the live answer is the first thing
+      // read after the account.
       h += '<table><thead><tr>' + sh('account', 'Account', 'l') +
-           sh('recent', 'State', 'l') + sh('signins', 'Sign-ins') +
-           sh('opens', 'Opens') +
-           '<th class="l" title="What is on their screen at this moment">' +
-           'Open now</th>' +
-           '<th class="l" title="A running total over 30 days. Closing a panel' +
-           ' does not reduce it.">Opened, 30d</th>' +
+           sh('recent', 'State', 'l') +
+           '<th class="l" title="What is on their screen at this moment. This' +
+           ' is the only live column in the table.">Open now</th>' +
+           sh('signins', 'Sign-ins') +
+           sh('opens', 'Opened, 30d', 'l') +
            '</tr></thead><tbody>';
       cut.forEach(function(r){
         var when = r.last_seen ? ago((pe.now || 0) - r.last_seen) : 'never';
@@ -320,15 +329,22 @@ thead th.s.on{color:var(--acc,#33e29a)}
         // putting them under one heading is what made the row look wrong.
         var nowList = (r.open_now || []).map(function(x){ return esc(plabel(x)); });
         var nowCell = nowList.length
-          ? '<b>' + n(nowList.length) + '</b> ' + nowList.join(', ')
+          ? '<b>' + n(nowList.length) + '</b> <span class="dim">open:</span> ' +
+            nowList.join(', ')
           : '<span class="dim">' + (r.online ? 'nothing reported' : '-') + '</span>';
+        // The 30 day figure is stated as a total, in words, inside its own
+        // column. A bare number in a column of its own is what kept being read
+        // as 'panels open right now'.
+        var hist = pl
+          ? ('<b>' + n(r.opens) + '</b> <span class="dim">opens in 30d:</span> ' + pl)
+          : '<span class="dim">no panel opens yet</span>';
         h += '<tr><td class="l">' + esc(r.email) + '</td>' +
              '<td class="l">' + (r.online ? '<span class="pill live">online</span>'
                                           : '<span class="dim">' + esc(when) + '</span>') +
-             '</td><td>' + n(r.signins) + '</td><td>' + n(r.opens) + '</td>' +
+             '</td>' +
              '<td class="l">' + nowCell + '</td>' +
-             '<td class="l">' + (pl || '<span class="dim">no panel opens yet</span>') +
-             '</td></tr>';
+             '<td>' + n(r.signins) + '</td>' +
+             '<td class="l">' + hist + '</td></tr>';
       });
       h += '</tbody></table>';
       if(shown.length > cut.length){
