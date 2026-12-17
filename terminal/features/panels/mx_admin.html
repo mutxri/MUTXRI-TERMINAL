@@ -360,8 +360,8 @@ thead th.s.on{color:var(--acc,#33e29a)}
     // A string compare is a few microseconds and skips all of it.
     if(h === LAST_HTML){
       $('dot').className = 'dot on';
-      $('when').textContent = new Date().toISOString().slice(11, 19) + 'Z';
-      LAST_AT = $('when').textContent;
+      LAST_AT = new Date().toISOString().slice(11, 19) + 'Z';
+      beat();
       return;
     }
     // Do not redraw out from under a copy. Selecting an address takes a few
@@ -415,8 +415,35 @@ thead th.s.on{color:var(--acc,#33e29a)}
       SHOW_ALL = !SHOW_ALL; render(LAST.p, LAST.br, LAST.pa, LAST.pe, LAST.op);
     });
     $('dot').className = 'dot on';
-    $('when').textContent = new Date().toISOString().slice(11, 19) + 'Z';
+    LAST_AT = new Date().toISOString().slice(11, 19) + 'Z';
+    beat();
   }
+
+  // WHEN THE SERVER LAST ANSWERED, counted in seconds rather than printed as
+  // a clock time. Two different facts share this corner: how fresh the
+  // figures are, and whether the panel is still talking to the server. A
+  // rising count carries both, and carries them without a redraw, so it
+  // costs nothing on a dashboard that deliberately skips the redraw when no
+  // figure has moved.
+  var ANSWERED = 0;
+  function beat(){
+    if(!ANSWERED) return;
+    var w = $('when'); if(!w) return;
+    var a = Math.max(0, Math.round((Date.now() - ANSWERED) / 1000));
+    // The word and the colour have to agree. Saying 'live' in red at 20
+    // seconds tells the reader two opposite things at once.
+    w.textContent = a < 2 ? 'live, just now'
+      : (a < 15 ? ('live, ' + a + 's ago')
+      : (a < 60 ? ('no answer for ' + a + 's')
+      : (a < 3600 ? ('no answer for ' + Math.floor(a / 60) + 'm')
+      : ('no answer for ' + Math.floor(a / 3600) + 'h'))));
+    // Past two intervals with no answer the figures are no longer current,
+    // whatever the last render looked like, so say so in the same place.
+    w.style.color = a > 14 ? 'var(--dn,#f0616d)' : 'var(--tx3)';
+    w.title = 'Refreshed every 6 seconds, and the moment a panel opens or'
+      + ' closes on this desk. Last answer at ' + (LAST_AT || 'unknown') + '.';
+  }
+  setInterval(beat, 1000);
 
   function load(){
     if(!token()){ gate('Sign in to the terminal first.'); return; }
@@ -440,6 +467,7 @@ thead th.s.on{color:var(--acc,#33e29a)}
         return;
       }
       STALE = false;
+      ANSWERED = Date.now();
       Promise.all([post('broker_requests'), post('panels', {days: 30}),
                    post('open_now'),
                    post('people', {days: 30, limit: 300})])
@@ -482,7 +510,7 @@ thead th.s.on{color:var(--acc,#33e29a)}
     // this is a floor on the saving, not a ceiling.
     if(document.hidden) return;
     load();
-  }, 15000);
+  }, 6000);
   // Coming back to the panel should not show a figure that is up to 15
   // seconds old while the next tick is awaited.
   document.addEventListener('visibilitychange', function(){
