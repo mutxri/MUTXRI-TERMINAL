@@ -14,6 +14,10 @@ say "revenue and net profit checked against <document>, page N".
 """
 import json, os, re, glob, collections
 
+# Half-year and quarterly markers as they appear in filenames. A document whose
+# own text names its period never reaches this: it is only for the silent ones.
+INTERIM_NAME = re.compile(r"(?i)(?:^|[-_ .])(h[12]|q[1-4]|half[-_ ]?year|interim|6m|9m|three[-_ ]months|six[-_ ]months|nine[-_ ]months)(?:[-_ .]|$)")
+
 import build_guidance as bg
 import build_valuation as bv
 
@@ -193,7 +197,28 @@ def main():
                 continue
             # the document's own words decide its period and whether it is a full year
             ty, tk = bg.text_period(pages)
-            year, annual = (ty, tk == "annual") if ty else (y, kind != "interim results")
+            if ty and tk in ("annual", "interim"):
+                year, annual = ty, tk == "annual"
+            elif ty:
+                # The document dated itself but only said "period ended". The
+                # file name is the remaining evidence: an audited year-end
+                # report is not named h1 or half year.
+                year = ty
+                annual = not INTERIM_NAME.search(os.path.basename(p or ""))
+            else:
+                # The text said nothing, so fall back to what the file is called.
+                # "kind != interim results" alone was too generous: a half year
+                # filed under any other kind passed as a full year, and because a
+                # June 2026 interim satisfies fy+1 for FY2025 it was then read as
+                # the annual report. The full-year profit is of course not printed
+                # in a half-year document, so the security was recorded as a
+                # mismatch: the panel said the figure was not in the filing, when
+                # the truth was that no annual filing had been read at all. That
+                # is an accusation against our own data, and it held Crown Paints,
+                # Family Bank and Liberty out of the ratings on a false one.
+                year = y
+                annual = (kind != "interim results"
+                          and not INTERIM_NAME.search(os.path.basename(p or "")))
             if annual and year in (fy, fy + 1):
                 cands.append((year, kind, p, pages))
         rec = {"fy": "FY%d" % fy, "figures": figures, "revenue": None, "net_profit": None,

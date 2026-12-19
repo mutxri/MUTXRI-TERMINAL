@@ -197,6 +197,7 @@ PERIOD_END = re.compile(r"(?i)(year|period|twelve months|12 months|52 weeks|53 w
                         r"three months|nine months|quarter)\s+ended\s+(?:on\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+)?"
                         + MONTHS + r"\s*(?:\d{1,2}(?:st|nd|rd|th)?,?\s*)?(20\d{2})")
 INTERIM_WORD = re.compile(r"(?i)six months|half[- ]year|three months|nine months|quarter")
+ANNUAL_WORD = re.compile(r"(?i)year|twelve months|12 months|52 weeks|53 weeks")
 
 
 def text_period(pages):
@@ -209,12 +210,38 @@ def text_period(pages):
         return None, None
     years = {}
     for word, y in hits:
-        k = (int(y), "interim" if INTERIM_WORD.search(word) else "annual")
+        if INTERIM_WORD.search(word):
+            k = (int(y), "interim")
+        elif ANNUAL_WORD.search(word):
+            k = (int(y), "annual")
+        else:
+            # "period ended" says nothing about length. It was being counted as
+            # a full year, which is how half-year filings came back annual: a
+            # June interim then satisfied the verifier's year test, the
+            # full-year profit was of course not printed in it, and the security
+            # was recorded as a mismatch. That reads as "the figure is not in
+            # the filing", an accusation against our own data, when nothing had
+            # been checked at all.
+            k = (int(y), "unclear")
         years[k] = years.get(k, 0) + 1
     # the newest period the document reports on; prior-year columns name older years
     newest = max(y for y, _ in years)
     kinds = [k for (y, k) in years if y == newest]
-    return newest, ("annual" if "annual" in kinds else "interim")
+    # Interim wins outright: an annual report does not describe its own period as
+    # a half year, while an interim one routinely quotes full-year comparatives.
+    # Only an explicit full-year phrase earns "annual"; "unclear" alone does not,
+    # because an unread document is a safer answer than a wrongly read one.
+    if "interim" in kinds:
+        return newest, "interim"
+    if "annual" in kinds:
+        return newest, "annual"
+    # Only "period ended" was found, which does not say how long the period
+    # was. Calling it interim cost 11 securities their verification: a real
+    # annual report that happens to say "the period ended 31 December" is a
+    # full year. Say so plainly and let the caller, which can see the file
+    # name, settle it. Callers that only test == "annual" treat this as not
+    # annual, which is the safe reading.
+    return newest, "unclear"
 
 
 # ------------------------------------------------------------------ text
