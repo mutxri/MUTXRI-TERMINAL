@@ -272,6 +272,9 @@ function render(d){
   if(d.short_note && d.signal === 'SHORT') notes.push(d.short_note);
   if(d.confidence_why && d.confidence_why.length) notes.push('Confidence ' + d.confidence + ': ' + d.confidence_why.join('; '));
   if(notes.length) ent += '<div class="notes">' + notes.map(function(n){ return '<div>' + esc(n) + '</div>'; }).join('') + '</div>';
+  // What a held security would need before it can be rated: the reader is told
+  // what is missing, not only that something is.
+  if(d.needed && d.needed.length) ent += '<div class="notes">' + d.needed.map(function(n){ return '<div>Needed to rate it: ' + esc(n) + '</div>'; }).join('') + '</div>';
   ent += '</div>';
   var kv = '<div class="kv">' +
     '<div class="c"><div class="k">Last close</div><div class="v">' + cur + ' ' + px(d.price && d.price.value) + '</div><div class="s">' + esc(d.price && d.price.as_of || '') + '</div></div>' +
@@ -308,9 +311,15 @@ function render(d){
     e.forecast.forEach(function(r){
       es += '<tr class="fc"><td class="l">' + r.period + '</td><td>' + big(r.revenue.base) + '</td><td class="dim">' + big(r.revenue.low) + ' to ' + big(r.revenue.high) + '</td><td>' + pct(r.revenue_growth_pct, true) + '</td><td>' + big(r.net_profit) + '</td><td>' + (r.eps != null ? r.eps.toFixed(2) : '-') + '</td><td class="l ' + (r.basis === 'model' ? 'dim' : 'up') + '">' + esc(r.basis) + '</td></tr>';
     });
-    es += '</table></div><div class="note">' + esc('Revenue grew ' + e.assumptions.revenue_cagr_pct.toFixed(1) + '% a year ' + e.assumptions.cagr_window + '; net margin ' + e.assumptions.net_margin_pct.toFixed(1) + '% (' + e.assumptions.margin_window + '). ' + e.assumptions.method) + '</div>';
+    // The statements' currency is not always the one the share trades in, so it is named here.
+    var ecur = e.assumptions.currency && e.assumptions.currency !== cur ? ' Figures as reported, in ' + e.assumptions.currency + ', not the ' + cur + ' the share trades in.' : '';
+    // Why the EPS column is blank, where it is.
+    if(e.assumptions.eps_basis) ecur += ' ' + e.assumptions.eps_basis + '.';
+    es += '</table></div><div class="note">' + esc('Revenue grew ' + e.assumptions.revenue_cagr_pct.toFixed(1) + '% a year ' + e.assumptions.cagr_window + '; net margin ' + e.assumptions.net_margin_pct.toFixed(1) + '% (' + e.assumptions.margin_window + '). ' + e.assumptions.method + ecur) + '</div>';
   }
-  h += '<div style="height:10px"></div><div class="grid g-w">' + hud(lbl('04', 'Models') + (m || '<div class="dim">No models ran.</div>')) + hud(lbl('05', 'Estimates // model, not company forecast') + (es || '<div class="dim">No estimates: ' + esc((d.reasons || [''])[0]) + '</div>')) + '</div>';
+  h += '<div style="height:10px"></div><div class="grid g-w">' + hud(lbl('04', 'Models') + (m || '<div class="dim">No models ran.</div>')       // A held security still shows what each model found. Say plainly that no
+       // fair value was taken from them, so no row reads as a target.
+       + (m && !rated ? '<div class="note dim">No fair value is taken from these while the security is held: they are shown for what each model found and where it stopped.</div>' : '')) + hud(lbl('05', 'Estimates // model, not company forecast') + (es || '<div class="dim">No estimates: ' + esc((d.reasons || [''])[0]) + '</div>')) + '</div>';
 
   // ---- intel row
   h += '<div style="height:10px"></div><div class="grid g-3">' + hud(lbl('06', 'Company guidance') + guidance(d, e)) + hud(lbl('07', 'Fact check') + factCheck(d.input_check), d.input_check && d.input_check.status === 'mismatch' ? 'warn' : '') + hud(lbl('08', 'Quality // trend') + quality(d)) + '</div>';
