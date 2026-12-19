@@ -59,6 +59,46 @@ FORECAST_YEARS = 3
 DCF_YEARS = 5
 FINANCIAL_SECTOR = re.compile(r"bank|insur|financ|invest|asset manag|reit|mortgage", re.I)
 
+# The JSE's sector field puts 52 securities in "Financial Services", and 21 of
+# them are plainly operating companies: Sea Harvest catches and sells fish,
+# Metair makes car batteries, Trellidor makes security gates, Sephaku makes
+# cement, Omnia makes fertiliser, Premier mills flour, Stadio runs private
+# universities. The word "Investments" or "Holdings" in a company's registered
+# name is not a line of business.
+#
+# The cost of the mislabel is real: dcf() is withheld from a financial because
+# free cash flow to the firm means little for one, and these then fall below
+# the two-model quorum and go unrated. They are not financials and their cash
+# flow is ordinary, so the discounted cash flow is exactly the right model for
+# them. Listed by ticker and judged one at a time on what the company does;
+# the genuinely financial half of that bucket is left alone, investment
+# holdings, insurers, the exchange and the property funds included.
+NOT_FINANCIAL = {
+    "JSE": {
+        "4SI": "information technology services",
+        "ADR": "staffing and human resources services",
+        "BVT": "diversified industrial and services group",
+        "CAA": "consumer goods distribution",
+        "CCC": "pharmaceuticals",
+        "CGR": "residential property development and construction",
+        "DNB": "manufacturing, textiles and branded goods",
+        "MTA": "automotive batteries and components",
+        "NVS": "commercial printing and media",
+        "NWL": "consumer electronics and appliances",
+        "OMN": "chemicals and fertiliser",
+        "PBT": "information technology services",
+        "PMR": "milling, baking and packaged food",
+        "SDO": "private tertiary education",
+        "SEB": "software",
+        "SEP": "cement",
+        "SHG": "fishing and seafood",
+        "SOH": "electrical cable manufacturing",
+        "SSK": "civil engineering and construction",
+        "TRL": "security barrier manufacturing",
+        "VIS": "property development",
+    },
+}
+
 # Residual income (abnormal earnings / Edwards-Bell-Ohlson), for the financials
 # whose free cash flow model is excluded. See rim_model() for the assumptions.
 #
@@ -1243,7 +1283,8 @@ def _evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True, 
     # struck on (st["dlc"]) is not runnable either: every per-share model would
     # divide by the wrong denominator, which is the guard's whole point.
     runnable = bool(st.get("shares")) and price is not None and ccy_ok and not st.get("dlc")
-    is_fin = bool(FINANCIAL_SECTOR.search(s.get("sector") or ""))
+    is_fin = bool(FINANCIAL_SECTOR.search(s.get("sector") or "")) and \
+        t not in NOT_FINANCIAL.get(ex, {})
     models, vals = {}, []
     if runnable and (enrich or not rec["reasons"]):
         models, vals = run_models(ex, t, s, st, q, r, g_lt, est, peers, price, live, is_fin, use_rim)
