@@ -55,6 +55,7 @@ import datetime
 import json
 import os
 import re
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -74,6 +75,65 @@ TODAY = datetime.date.today()
 
 
 # --------------------------------------------------------------- fetch utils
+class SourceBlocked(RuntimeError):
+    """A publisher refused automation, rather than a request going wrong.
+
+    Kept apart from an ordinary failure on purpose. A timeout or a 502 is a
+    blip and the right answer is to keep the rows already on file and say
+    nothing alarming. A bot challenge or a firewall rejection is not a blip:
+    it will still be there on the next run and on the one after that, and
+    rows whose source is behind one must stop describing themselves as
+    sourced however long it lasts. These are not worked around: defeating a
+    publisher's bot protection is not something this project does, so the
+    honest move is to name the block and let the board show its age."""
+
+
+# What a refusal looks like from the services this file reads. These are read
+# from the response, never sent: nothing here is an attempt to get past them.
+_BLOCK_MARKS = (
+    ("sucuri_cloudproxy_js", "a Sucuri CloudProxy javascript challenge"),
+    ("cloudproxy", "a Sucuri CloudProxy javascript challenge"),
+    ("Request Rejected", "an F5 BIG-IP firewall rejection"),
+    ("support ID is", "an F5 BIG-IP firewall rejection"),
+    ("Attention Required", "a Cloudflare challenge"),
+    ("cf-browser-verification", "a Cloudflare challenge"),
+    ("Checking your browser", "a Cloudflare challenge"),
+    ("_Incapsula_Resource", "an Imperva Incapsula challenge"),
+    ("Javascript is required", "a javascript challenge"),
+)
+
+
+def _blocked_as(body, status=None):
+    """The name of the wall, if the answer is a wall rather than the page."""
+    t = body if isinstance(body, str) else ""
+    for mark, what in _BLOCK_MARKS:
+        if mark.lower() in t.lower():
+            return what
+    if status == 307 and "location" not in t.lower() and len(t) < 4000:
+        return "a redirect challenge that serves no destination"
+    return None
+
+
+def _ssl_ctx():
+    """Verify certificates against an up to date bundle.
+
+    The Central Bank of Egypt sends its own root in the chain. OpenSSL will not
+    trust a self signed certificate it does not already hold, so without a
+    current bundle the request dies reporting a self signed certificate, which
+    reads like a broken server and is not. Verification is never switched off
+    here: a bad certificate should stop a fetch."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:  # noqa: BLE001 - fall back to whatever the platform trusts
+        return None
+
+
+def _host(url):
+    m = re.match(r"https?://([^/]+)", url or "")
+    return m.group(1) if m else (url or "a source")
+
+
 def http_get(url, headers=None, timeout=45, retries=2):
     h = {"User-Agent": UA, "Accept": "*/*"}
     if headers:
@@ -82,8 +142,26 @@ def http_get(url, headers=None, timeout=45, retries=2):
     for attempt in range(retries + 1):
         try:
             req = urllib.request.Request(url, headers=h)
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read().decode("utf-8", "replace")
+            with urllib.request.urlopen(req, timeout=timeout, context=_ssl_ctx()) as r:
+                body = r.read().decode("utf-8", "replace")
+            wall = _blocked_as(body, getattr(r, "status", None))
+            if wall:
+                raise SourceBlocked("%s refuses automated requests (%s)"
+                                    % (_host(url), wall))
+            return body
+        except SourceBlocked:
+            raise      # retrying a wall just asks it the same question again
+        except urllib.error.HTTPError as e:
+            body = ""
+            try:
+                body = e.read().decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001
+                pass
+            wall = _blocked_as(body, e.code)
+            if wall:
+                raise SourceBlocked("%s refuses automated requests (%s)"
+                                    % (_host(url), wall)) from e
+            last = e
         except Exception as e:  # noqa: BLE001 - report, never crash the run
             last = e
     raise last
@@ -98,8 +176,15 @@ def http_post_json(url, payload, headers=None, timeout=45, retries=1):
     for _ in range(retries + 1):
         try:
             req = urllib.request.Request(url, data=body, headers=h, method="POST")
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read().decode("utf-8", "replace"))
+            with urllib.request.urlopen(req, timeout=timeout, context=_ssl_ctx()) as r:
+                raw = r.read().decode("utf-8", "replace")
+            wall = _blocked_as(raw, getattr(r, "status", None))
+            if wall:
+                raise SourceBlocked("%s refuses automated requests (%s)"
+                                    % (_host(url), wall))
+            return json.loads(raw)
+        except SourceBlocked:
+            raise
         except Exception as e:  # noqa: BLE001
             last = e
     raise last
@@ -894,10 +979,18 @@ _KNOWN_UNCONFIRMED = {
 }
 
 
-def merge(new_rows, sources_ok):
+def merge(new_rows, sources_ok, blocked=None):
     """new source rows win; existing rows not re-sourced are carried forward.
     Never drops an instrument. Per-exchange source failure leaves that
-    exchange's existing rows untouched (no false downgrade on a transient error)."""
+    exchange's existing rows untouched (no false downgrade on a transient error).
+
+    A source behind a bot wall is the exception. That protection assumes the
+    failure is a blip worth waiting out, and a wall is not: it will refuse the
+    next run too. Carrying those rows on as "sourced" lets a figure keep a
+    present tense it has not earned, which on the Kenyan bills meant a rate
+    with no date on it at all describing itself as sourced while nothing had
+    reached the publisher in months. They are still carried, because a known
+    old figure beats an empty column, but they say what they are."""
     existing = load_existing()
     by_id = {}
     for r in new_rows:
@@ -915,6 +1008,18 @@ def merge(new_rows, sources_ok):
             continue  # confirmed & replaced by the sourced row
         ex = str(e.get("exchange", "")).upper()
         was_sourced = str(e.get("status", "")) in ("sourced", "confirmed")
+        wall = (blocked or {}).get(ex)
+        if wall and was_sourced:
+            held = dict(e)
+            held["status"] = "unconfirmed"
+            held["reason"] = (
+                "not re-read this run: %s. Bot protection is not worked around here, "
+                "so this figure stands as last published and should be read by its "
+                "own date%s" % (wall, "" if e.get("asOf") else
+                                ", which this source does not print"))
+            out.append(held)
+            seen.add(k)
+            continue
         if not sources_ok.get(ex, True) and was_sourced:
             # that exchange's source failed this run - carry its rows untouched
             out.append(e)
@@ -987,6 +1092,7 @@ def legacy_countries(rows):
 
 def main():
     sources_ok = {}
+    blocked = {}          # exchange -> the wall its publisher put up
     findings = []
     new_rows = []
 
@@ -996,6 +1102,13 @@ def main():
             sources_ok[ex] = True
             print("  %-4s %-34s %d row(s)" % (ex, label, len(got)), flush=True)
             return got
+        except SourceBlocked as e:
+            sources_ok[ex] = False
+            blocked[ex] = str(e)
+            findings.append("%s %s is behind bot protection: %s. Not worked around; "
+                            "its rows stand as last published" % (ex, label, str(e)[:120]))
+            print("  %-4s %-34s BLOCKED: %s" % (ex, label, str(e)[:110]), flush=True)
+            return []
         except Exception as e:  # noqa: BLE001
             sources_ok[ex] = False
             findings.append("%s %s source failed this run: %s" % (ex, label, str(e)[:160]))
@@ -1008,6 +1121,12 @@ def main():
     try:
         kbond = fetch_cbk_bonds()
         print("  NSE  CBK Treasury Bonds                %d row(s)" % len(kbond), flush=True)
+    except SourceBlocked as e:
+        kbond = []
+        blocked["NSE"] = str(e)
+        findings.append("NSE CBK Treasury Bonds is behind bot protection: %s. Not "
+                        "worked around; its rows stand as last published" % str(e)[:120])
+        print("  NSE  CBK Treasury Bonds                BLOCKED: %s" % str(e)[:110], flush=True)
     except Exception as e:  # noqa: BLE001
         kbond = []
         findings.append("NSE CBK Treasury Bonds source failed this run: %s" % str(e)[:160])
@@ -1075,7 +1194,7 @@ def main():
         elif err:
             findings.append(err)
 
-    rows = merge(new_rows, sources_ok)
+    rows = merge(new_rows, sources_ok, blocked)
 
     # order: exchange, sovereign before corporate, by maturity then name
     ex_order = {"NSE": 0, "NGX": 1, "JSE": 2, "EGX": 3}
