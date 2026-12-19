@@ -1,0 +1,1059 @@
+#!/usr/bin/env python3
+"""fetch_bonds.py - recurring bond & treasury board builder for the BND panel.
+
+Writes static_data/bonds.json from FREE, dated, recurring primary sources for
+the four MUTXRI exchanges. Every row carries its own asOf date where the source
+publishes one, and a per-row source + source_url so any figure can be traced.
+
+Sources (all free, no key, no account; verified live before wiring - re-verify
+if a source changes its page):
+  NSE Kenya   KES  CBK Treasury Bills  https://www.centralbank.go.ke/bills-bonds/treasury-bills/
+                   fields: tenor, issue number, next auction date,
+                           previous average interest rate            (rate rows are UNDATED)
+              KES  CBK Treasury Bonds  https://www.centralbank.go.ke/bills-bonds/treasury-bonds/
+                   fields: issue date, issue no, ISIN, tenor, face value,
+                           maturity date, coupon rate, redemption yield (dated by issue date)
+  NGX Nigeria NGN  CBN Government Securities (JSON)
+                   https://www.cbn.gov.ng/api/GetAllSecuritiesNTB
+                   fields: auctionDate, securityType, tenor, maturityDate,
+                           rate (marginal), rateDescription, rangeBid,
+                           successfulBidRates, totalSubscription, totalSuccessful,
+                           amtOffered, netValue                            (dated by auctionDate)
+  JSE South Africa ZAR  worldgovernmentbonds.com sovereign curve (JSON POST)
+                   https://www.worldgovernmentbonds.com/wp-json/country/v1/main
+                   fields: lastDataValDesc (date), bond10y, mainTable curve rows
+                           (residual maturity -> annualized yield)   (dated)
+  EGX Egypt   EGP  CBE EGP T-Bills      https://www.cbe.org.eg/en/auctions/egp-t-bills
+                   fields: ISIN, tenor (days), auction date, issue date,
+                           maturity date, weighted avg yield, min/max yield (dated by auction date)
+              EGP  CBE EGP T-Bonds Fixed Coupon
+                   https://www.cbe.org.eg/en/auctions/egp-t-bonds-fixed-coupon
+                   fields: ISIN, tenor (years), auction/issue/maturity date,
+                           coupon rate, weighted avg yield                 (dated by auction date)
+
+The worldgovernmentbonds.com constant-maturity sovereign curve is added for all
+four countries as an extra dated sovereign layer; those rows are labelled
+"(constant maturity)" and are NOT the same instrument as any named bond.
+
+HONESTY (the standing data rule):
+  * A blank is honest, an invented number is not. A field the source does not
+    publish is emitted as null with a "reason" saying so - never derived, never
+    interpolated, never copied from a sibling row.
+  * If a source publishes no date for a figure, the row is marked undated and
+    carries the reason. No date is ever invented.
+  * The pre-existing curated instruments are never dropped. Where a new source
+    confirms the same instrument (exact normalised name, and a matching tenor
+    where both carry one), the sourced value replaces the curated value and the
+    identity is kept. Where it cannot be confirmed, the instrument is carried
+    forward and marked unconfirmed with the reason.
+
+No output value uses an em dash or en dash: our own labels use a plain ASCII
+hyphen. (Source-supplied strings are left verbatim.)
+"""
+
+import datetime
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+SD = os.path.join(BASE, "static_data")
+OUT = os.path.join(SD, "bonds.json")
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+
+MONTHS = {m: i + 1 for i, m in enumerate(
+    ["January", "February", "March", "April", "May", "June", "July",
+     "August", "September", "October", "November", "December"])}
+
+TODAY = datetime.date.today()
+
+
+# --------------------------------------------------------------- fetch utils
+def http_get(url, headers=None, timeout=45, retries=2):
+    h = {"User-Agent": UA, "Accept": "*/*"}
+    if headers:
+        h.update(headers)
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers=h)
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read().decode("utf-8", "replace")
+        except Exception as e:  # noqa: BLE001 - report, never crash the run
+            last = e
+    raise last
+
+
+def http_post_json(url, payload, headers=None, timeout=45, retries=1):
+    body = json.dumps(payload).encode("utf-8")
+    h = {"User-Agent": UA, "Content-Type": "application/json", "Accept": "application/json"}
+    if headers:
+        h.update(headers)
+    last = None
+    for _ in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, data=body, headers=h, method="POST")
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8", "replace"))
+        except Exception as e:  # noqa: BLE001
+            last = e
+    raise last
+
+
+def text_of(html):
+    """Visible text: strip script/style/tags, collapse whitespace."""
+    h = re.sub(r"<script[\s\S]*?</script>", " ", html, flags=re.I)
+    h = re.sub(r"<style[\s\S]*?</style>", " ", h, flags=re.I)
+    h = re.sub(r"<[^>]+>", " ", h)
+    h = h.replace("&nbsp;", " ").replace("&amp;", "&").replace("&#39;", "'")
+    h = h.replace("&quot;", '"').replace("&rsquo;", "'").replace("&#8217;", "'")
+    return re.sub(r"\s+", " ", h)
+
+
+def iso(d):
+    return d.strftime("%Y-%m-%d") if isinstance(d, datetime.date) else ""
+
+
+def norm(s):
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", str(s or "").lower()).split())
+
+
+def fnum(x):
+    try:
+        v = float(str(x).replace(",", "").strip())
+        return v
+    except (TypeError, ValueError):
+        return None
+
+
+# --------------------------------------------------------- shared row factory
+def row(**kw):
+    r = {
+        "exchange": kw.get("exchange", ""),
+        "currency": kw.get("currency", ""),
+        "instrument": kw.get("instrument", ""),
+        "symbol": kw.get("symbol", ""),
+        "type": kw.get("type", "sovereign"),
+        "tenor": kw.get("tenor", ""),
+        "coupon": kw.get("coupon"),
+        "maturity": kw.get("maturity", ""),
+        "yield": kw.get("yld"),
+        "price": kw.get("price"),
+        "asOf": kw.get("asOf", ""),
+        "source": kw.get("source", ""),
+        "source_url": kw.get("source_url", ""),
+        "status": kw.get("status", "sourced"),
+        "undated": bool(kw.get("undated")),
+        "reason": kw.get("reason", ""),
+    }
+    return r
+
+
+# ================================================================== KENYA
+CBK_BILLS_URL = "https://www.centralbank.go.ke/bills-bonds/treasury-bills/"
+CBK_BONDS_URL = "https://www.centralbank.go.ke/bills-bonds/treasury-bonds/"
+CBK_BILLS_SRC = "Central Bank of Kenya - Treasury Bills (previous average rate)"
+CBK_BONDS_SRC = "Central Bank of Kenya - Treasury Bonds Auction Results"
+
+
+def fetch_cbk_bills():
+    """3 T-bill rows. The on-offer block publishes the NEXT auction date and the
+    PREVIOUS average rate; the date of the auction that produced the rate is not
+    on the page, so the rate row is emitted undated with the reason."""
+    html = http_get(CBK_BILLS_URL)
+    t = text_of(html)
+    i = t.find("Treasury Bills on Offer")
+    seg = t[i:i + 2500] if i >= 0 else t
+    out = []
+    for tenor, label in (("91d", "91"), ("182d", "182"), ("364d", "364")):
+        m = re.search(
+            r"[- ]?%s-?DAY[\s\S]{0,260}?"
+            r"Previous Average Interest Rate:\s*([0-9]+(?:\.[0-9]+)?)" % label, seg)
+        if not m:
+            continue
+        y = fnum(m.group(1))
+        nm = {"91d": "91-day T-bill", "182d": "182-day T-bill", "364d": "364-day T-bill"}[tenor]
+        out.append(row(
+            exchange="NSE", currency="KES", instrument=nm, symbol="", type="sovereign",
+            tenor=tenor, yld=y, asOf="", undated=True,
+            source=CBK_BILLS_SRC, source_url=CBK_BILLS_URL,
+            reason=("CBK's on-offer page publishes the previous average rate and the "
+                    "NEXT auction date only; the date of the auction that set this "
+                    "rate is not published, so the row is undated")))
+    return out
+
+
+def fetch_cbk_bonds():
+    """Treasury Bonds Auction Results table: each completed issue/reopen with its
+    own issue date, coupon and redemption yield. Bounded to the most recent
+    issues (the table runs back to 2007)."""
+    html = http_get(CBK_BONDS_URL)
+    m = re.search(r"<table[^>]*>[\s\S]*?Redemption[\s\S]*?</table>", html, re.I)
+    if not m:
+        return []
+    rows = re.findall(r"<tr[\s\S]*?</tr>", m.group(0), re.I)
+    good = []
+    for r in rows:
+        cells = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", c)).strip()
+                 for c in re.findall(r"<t[dh][\s\S]*?</t[dh]>", r, re.I)]
+        cells = [c for c in cells if c]
+        if len(cells) == 8 and re.match(r"\d{2}/\d{2}/\d{4}", cells[0]):
+            good.append(cells)
+
+    def dt(s):
+        dd, mm, yy = s.split("/")
+        try:
+            return datetime.date(int(yy), int(mm), int(dd))
+        except ValueError:
+            return None
+
+    good = [(dt(c[0]), c) for c in good if dt(c[0])]
+    # one row per bond series (ISIN), keeping the most recent auction result
+    best = {}
+    for d, c in good:
+        isin = c[2]
+        if isin not in best or d > best[isin][0]:
+            best[isin] = (d, c)
+    ordered = sorted(best.values(), key=lambda x: x[0], reverse=True)
+    out = []
+    for d, c in ordered[:8]:
+        issue_no, isin, tenor, maturity, coupon, ryield = c[1], c[2], c[3], c[5], c[6], c[7]
+        mat = dt(maturity)
+        out.append(row(
+            exchange="NSE", currency="KES",
+            instrument="%s (%sy)" % (issue_no, tenor), symbol=isin, type="sovereign",
+            tenor="%sy" % tenor, coupon=fnum(coupon), maturity=iso(mat),
+            yld=fnum(ryield), asOf=iso(d),
+            source=CBK_BONDS_SRC, source_url=CBK_BONDS_URL,
+            reason=("asOf is the issue/reopen date for this auction result; the table "
+                    "is auction-driven and its newest row lags live dates")))
+    return out
+
+
+# ===================================================== KENYA, CORPORATE BOARD
+# The CBK sources above publish government paper only: that is what a central
+# bank auctions. Corporate paper trades on the exchange, so it has to come from
+# the exchange's own daily bond price list, which carries every listed note with
+# its ISIN, dates, coupon and, where it traded, its yield and price.
+NSE_STATS_URL = "https://www.nse.co.ke/dataservices/market-statistics/"
+NSE_CORP_SRC = "Nairobi Securities Exchange - daily bond price list, corporate board"
+
+# The price list's columns, left to right. The parser does not hardcode where
+# they sit: it reads the header's own x positions and maps them onto this order,
+# so a layout shift moves the columns without silently mislabelling a figure.
+_NSE_COLS = ["isin", "issue", "maturity", "days", "outstanding", "coupon_type",
+             "coupon_rate", "traded_yield", "dirty", "clean", "previous",
+             "value_traded"]
+_NSE_HDR_WORDS = {"ISIN", "Date", "Days", "Outstanding", "Coupon", "Traded",
+                  "Yield", "Dirty", "Clean", "Previous"}
+
+
+def _nse_bond_pdf_url():
+    """Take the price list the exchange links right now. The filename carries a
+    date and the list is not published on weekends or holidays, so guessing
+    today's filename would 404 on a Sunday and, worse, could land on a stale one."""
+    html = http_get(NSE_STATS_URL)
+    hits = re.findall(r'href="([^"]*BondPrices[^"]*\.pdf)"', html, re.I)
+    if not hits:
+        raise RuntimeError("no BondPrices PDF is linked on the NSE market statistics page")
+    return hits[0]
+
+
+def _nse_pdf_asof(url, doc):
+    """The board's own date. Read it from the page and check the filename agrees:
+    these two disagreeing means the exchange reposted a file under a new name,
+    and a bond board carrying the wrong date is worse than no board."""
+    head = doc[0].get_text() if doc.page_count else ""
+    m = re.search(r"([A-Z][a-z]+)\s+(\d{1,2}),\s*(20\d\d)", head)
+    page_date = None
+    if m:
+        try:
+            page_date = datetime.datetime.strptime(
+                "%s %s %s" % (m.group(1)[:3], m.group(2), m.group(3)), "%b %d %Y").date()
+        except ValueError:
+            page_date = None
+    f = re.search(r"BondPrices_(\d{1,2})-([A-Za-z]{3})-(20\d\d)", url)
+    file_date = None
+    if f:
+        try:
+            file_date = datetime.datetime.strptime(
+                "%s %s %s" % (f.group(2), f.group(1), f.group(3)), "%b %d %Y").date()
+        except ValueError:
+            file_date = None
+    if page_date and file_date and page_date != file_date:
+        raise RuntimeError("NSE bond list date disagrees with its filename (%s vs %s)"
+                           % (page_date, file_date))
+    out = page_date or file_date
+    if not out:
+        raise RuntimeError("NSE bond list carries no readable date")
+    return out
+
+
+def _nse_columns(doc):
+    """Column x positions, read off the header the document prints itself."""
+    xs = []
+    for pno in range(doc.page_count):
+        for w in doc[pno].get_text("words"):
+            if w[4] in _NSE_HDR_WORDS and w[1] < 95:
+                xs.append(w[0])
+        if xs:
+            break
+    uniq = []
+    for x in sorted(xs):
+        if not uniq or x - uniq[-1] > 6.0:
+            uniq.append(x)
+    if len(uniq) != len(_NSE_COLS):
+        raise RuntimeError("NSE bond list header has %d columns, expected %d"
+                           % (len(uniq), len(_NSE_COLS)))
+    return list(zip(uniq, _NSE_COLS))
+
+
+def _nse_cell(cols, x):
+    """A figure belongs to the last column that starts at or before it: the
+    numbers are right aligned, so each sits just right of its own heading."""
+    found = None
+    for cx, name in cols:
+        if x >= cx - 6.0:
+            found = name
+        else:
+            break
+    return found
+
+
+def fetch_nse_corporate():
+    """Every corporate note on the exchange's board, with its own terms.
+
+    Two sections carry corporates, "CORPORATE BONDS" and "SUSTAINABLE FINANCE
+    BONDS"; both are taken, and the section is recorded so a sustainability note
+    is not quietly presented as an ordinary one.
+
+    A note that did not trade has no yield and no price of its own. Rather than
+    carry its last traded price forward as though it were today's, the row says
+    which date that price belongs to, and a note with no price at all says so."""
+    try:
+        import fitz  # PyMuPDF: the board is a PDF, and its columns matter
+    except ImportError as e:
+        raise RuntimeError("PyMuPDF is needed to read the NSE bond price list") from e
+
+    url = _nse_bond_pdf_url()
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        blob = r.read()
+    doc = fitz.open(stream=blob, filetype="pdf")
+    asof = _nse_pdf_asof(url, doc)
+    cols = _nse_columns(doc)
+
+    out = []
+    for pno in range(doc.page_count):
+        words = doc[pno].get_text("words")
+        start = None
+        for w in words:
+            if w[4].upper() == "CORPORATE":
+                start = w[1]
+                break
+        if start is None:
+            continue
+        stop = 1e9
+        for w in words:
+            if w[1] > start and w[4].upper() in ("KEY", "Turnover".upper()):
+                stop = min(stop, w[1])
+
+        # Group the section's words into the rows a reader sees. The coupon
+        # column is typeset a fraction of a point lower than the rest of its own
+        # row, so rounding the y splits the coupon off and the note silently
+        # loses its rate: cluster on a tolerance instead.
+        rows, lefts, section = {}, {}, {}
+        anchors = []
+        for w in sorted([w for w in words if start <= w[1] <= stop], key=lambda w: (w[1], w[0])):
+            if anchors and w[1] - anchors[-1] <= 2.0:
+                key = anchors[-1]
+            else:
+                anchors.append(w[1])
+                key = w[1]
+            if w[0] < 120.0:
+                lefts.setdefault(key, []).append(w[4])
+            else:
+                rows.setdefault(key, []).append(w)
+        current = "corporate bonds"
+        for key in sorted(lefts):
+            joined = " ".join(lefts[key]).upper()
+            if "SUSTAINABLE FINANCE" in joined:
+                current = "sustainable finance bonds"
+            section[key] = current
+
+        ordered = sorted(rows)
+        for key in ordered:
+            rec = {}
+            for w in rows[key]:
+                c = _nse_cell(cols, w[0])
+                if c:
+                    rec[c] = (rec.get(c, "") + " " + w[4]).strip()
+            isin = rec.get("isin", "")
+            if not re.fullmatch(r"KE\d{10}", isin):
+                continue
+
+            # the code sits on the figures' own line; the name on the line above
+            code = " ".join(lefts.get(key, [])).strip()
+            name = ""
+            for prev in reversed([k for k in sorted(lefts) if k < key]):
+                cand = " ".join(lefts[prev]).strip()
+                if cand and cand.upper() not in ("CORPORATE BONDS", "SUSTAINABLE FINANCE BONDS"):
+                    name = cand
+                    break
+            if not name:
+                name = code
+
+            issue = _nse_date(rec.get("issue", ""))
+            mat = _nse_date(rec.get("maturity", ""))
+            floating = "VARIABLE" in (rec.get("coupon_type", "") or "").upper()
+            coupon = None if floating else fnum(rec.get("coupon_rate"))
+
+            clean = fnum(rec.get("clean"))
+            prev_px = fnum(rec.get("previous"))
+            yld = fnum(rec.get("traded_yield"))
+            notes = ["the exchange's own board for %s" % asof.isoformat()]
+            if section.get(key) == "sustainable finance bonds":
+                notes.append("listed under the board's sustainable finance section")
+            if floating:
+                notes.append("the coupon floats (%s), so there is no fixed rate to show"
+                             % (rec.get("coupon_rate") or "formula not printed"))
+            if clean is not None:
+                price = clean
+            elif prev_px is not None:
+                price = prev_px
+                yld = None
+                notes.append("it did not trade on this board, so the price is the last "
+                             "one printed for it and the yield is left empty rather than "
+                             "computed from a stale price")
+            else:
+                price = None
+                notes.append("it is listed but carries no price on this board, so none is shown")
+
+            out.append(row(
+                exchange="NSE", currency="KES", instrument=name, symbol=isin,
+                type="corporate", tenor=_nse_tenor(issue, mat), coupon=coupon,
+                maturity=iso(mat), yld=yld, price=price, asOf=asof.isoformat(),
+                source=NSE_CORP_SRC, source_url=url,
+                reason="; ".join(notes)))
+    return out
+
+
+def _nse_date(s):
+    s = (s or "").strip()
+    m = re.fullmatch(r"(\d{1,2})-([A-Za-z]{3})-(\d{2})", s)
+    if not m:
+        return None
+    try:
+        return datetime.datetime.strptime(
+            "%s %s 20%s" % (m.group(2), m.group(1), m.group(3)), "%b %d %Y").date()
+    except ValueError:
+        return None
+
+
+def _nse_tenor(issue, mat):
+    if not issue or not mat:
+        return ""
+    years = (mat - issue).days / 365.25
+    return "%dy" % round(years) if years >= 1 else ""
+
+
+# ================================================================== NIGERIA
+CBN_NTB_URL = "https://www.cbn.gov.ng/api/GetAllSecuritiesNTB"
+CBN_FGN_URL = "https://www.cbn.gov.ng/api/GetAllSecuritiesFGNBond"
+CBN_NTB_SRC = "Central Bank of Nigeria - Government Securities (NTB primary market)"
+
+
+def _cbn_parse_auction_date(s):
+    try:
+        return datetime.datetime.strptime(s, "%B-%d-%Y").date()
+    except ValueError:
+        return None
+
+
+def fetch_cbn_ntb():
+    """Latest primary-market NTB auction per tenor, dated. Marginal rate = the
+    clearing rate; trueYield is published as 0.0000 (not populated) so it is
+    recorded as absent, never as a zero."""
+    data = json.loads(http_get(CBN_NTB_URL))
+    latest = {}
+    for r in data:
+        if str(r.get("auction", "")).lower() != "primary market":
+            continue
+        d = _cbn_parse_auction_date(r.get("auctionDate", ""))
+        if not d:
+            continue
+        tenor = str(r.get("tenor", "")).strip()
+        key = re.sub(r"[^0-9]", "", tenor)
+        if key not in ("91", "182", "364"):
+            continue
+        cur = latest.get(key)
+        if cur is None or d > cur[0]:
+            latest[key] = (d, r)
+    out = []
+    for key in ("91", "182", "364"):
+        if key not in latest:
+            continue
+        d, r = latest[key]
+        mat = _cbn_parse_auction_date(r.get("maturityDate", ""))
+        nm = "%s-day NTB" % key
+        tr = fnum(r.get("trueYield"))
+        reason = ("CBN publishes trueYield as 0.0000 for this row, which is a blank "
+                  "not a zero, so it is recorded as absent") if (tr in (0, 0.0)) else ""
+        out.append(row(
+            exchange="NGX", currency="NGN", instrument=nm, symbol="", type="sovereign",
+            tenor="%sd" % key, yld=fnum(r.get("rate")), maturity=iso(mat),
+            asOf=iso(d), source=CBN_NTB_SRC, source_url=CBN_NTB_URL, reason=reason))
+    return out
+
+
+def fetch_cbn_fgnbond_finding():
+    """Report (do not source) the FGN bond feed: fetch it and note its newest
+    auction date so the caller can record why no dated FGN bond rows ship."""
+    try:
+        data = json.loads(http_get(CBN_FGN_URL))
+    except Exception as e:  # noqa: BLE001
+        return "CBN FGN bond feed unreachable: %s" % str(e)[:120]
+    ds = [(_cbn_parse_auction_date(r.get("auctionDate", "")), r) for r in data]
+    ds = [(d, r) for d, r in ds if d]
+    if not ds:
+        return "CBN FGN bond feed returned no dated rows"
+    d, r = max(ds, key=lambda t: t[0])
+    return ("CBN FGN bond feed (GetAllSecuritiesFGNBond) newest auction is %s "
+            "(%s-day), so the feed does not carry current FGN bond yields" %
+            (d.isoformat(), re.sub(r"[^0-9]", "", str(r.get("tenor", "")))))
+
+
+# ================================================================== EGYPT
+CBE_BILLS_URL = "https://www.cbe.org.eg/en/auctions/egp-t-bills"
+CBE_TBOND_URL = "https://www.cbe.org.eg/en/auctions/egp-t-bonds-fixed-coupon"
+CBE_SUKUK_URL = "https://www.cbe.org.eg/en/auctions/egp-fixed-sukuk"
+CBE_BILLS_SRC = "Central Bank of Egypt - EGP Treasury Bill auction results"
+CBE_TBOND_SRC = "Central Bank of Egypt - EGP Treasury Fixed Coupon Bond auction results"
+CBE_SUKUK_SRC = "Central Bank of Egypt - EGP Fixed Sukuk auction results"
+
+# labels present in the CBE results block, longest first so splitting is exact
+_CBE_LABELS = [
+    "Weighted Avg. Yield (%)", "Weighted Avg. Rate(%)",
+    "Accepted Bids Nominal Value (EGP)", "Submitted Bids Nominal Value (EGP)",
+    "Required Amount (EGP)", "Number of Bids", "Min. Yield (%)", "Max. Yield (%)",
+    "Coupon Frequency", "Return Frequency", "Type (New / Reopening)",
+    "Original Issue Date", "Maturity Date", "Issue Date", "Auction Date",
+    "Tenor (Years)", "Tenor (days)", "Coupon Rate (%)", "Return (%)", "ISIN",
+]
+
+
+def _cbe_label_values(seg, label):
+    """Return the whitespace-split tokens immediately after `label` up to the
+    next known label."""
+    i = seg.find(label)
+    if i < 0:
+        return []
+    rest = seg[i + len(label):]
+    cut = len(rest)
+    for lb in _CBE_LABELS:
+        j = rest.find(lb)
+        if 0 < j < cut:
+            cut = j
+    return rest[:cut].split()
+
+
+def _cbe_results_block(t):
+    i = t.find("Results")
+    if i < 0:
+        return ""
+    block = t[i:i + 2200]
+    j = block.find("View Historical Data")
+    return block[:j] if j > 0 else block
+
+
+def _cbe_date(s):
+    m = re.match(r"(\d{2})/(\d{2})/(\d{4})", s or "")
+    if not m:
+        return ""
+    dd, mm, yy = m.groups()
+    try:
+        return datetime.date(int(yy), int(mm), int(dd)).isoformat()
+    except ValueError:
+        return ""
+
+
+def fetch_cbe_bills():
+    t = text_of(http_get(CBE_BILLS_URL))
+    seg = _cbe_results_block(t)
+    if not seg:
+        return []
+    tenors = _cbe_label_values(seg, "Tenor (days)")
+    a_dates = _cbe_label_values(seg, "Auction Date")
+    i_dates = _cbe_label_values(seg, "Issue Date")
+    m_dates = _cbe_label_values(seg, "Maturity Date")
+    isins = _cbe_label_values(seg, "ISIN")
+    # the accepted section is the second half; split on "Accepted Bids"
+    apos = seg.find("Accepted Bids")
+    acc = seg[apos:] if apos > 0 else seg
+    wy = _cbe_label_values(acc, "Weighted Avg. Yield (%)")
+    out = []
+    for k, tenor in enumerate(tenors):
+        if not re.match(r"\d+$", tenor):
+            continue
+        y = fnum(wy[k]) if k < len(wy) else None
+        out.append(row(
+            exchange="EGX", currency="EGP", instrument="%s-day T-bill" % tenor,
+            symbol=isins[k] if k < len(isins) else "", type="sovereign",
+            tenor="%sd" % tenor, yld=y,
+            maturity=_cbe_date(m_dates[k]) if k < len(m_dates) else "",
+            asOf=_cbe_date(a_dates[k]) if k < len(a_dates) else "",
+            source=CBE_BILLS_SRC, source_url=CBE_BILLS_URL,
+            reason="yield is the accepted weighted average from the CBE auction result"))
+    return out
+
+
+def _cbe_single_auction(url, src, kind):
+    """CBE T-bonds fixed coupon / sukuk results: one instrument per page, with a
+    coupon rate (bonds) or return (sukuk), dated by auction date."""
+    t = text_of(http_get(url))
+    seg = _cbe_results_block(t)
+    if not seg:
+        return []
+    tenor = (_cbe_label_values(seg, "Tenor (Years)") or [""])[0]
+    a_date = (_cbe_label_values(seg, "Auction Date") or [""])[0]
+    m_date = (_cbe_label_values(seg, "Maturity Date") or [""])[0]
+    isin = (_cbe_label_values(seg, "ISIN") or [""])[0]
+    apos = seg.find("Accepted Bids")
+    acc = seg[apos:] if apos > 0 else seg
+    wy = _cbe_label_values(acc, "Weighted Avg. Yield (%)")
+    coupon = _cbe_label_values(seg, "Coupon Rate (%)") or _cbe_label_values(seg, "Return (%)")
+    name = ("%s-year T-bond (fixed coupon)" % tenor) if kind == "bond" else \
+           ("%s-year sovereign sukuk (fixed)" % tenor)
+    return [row(
+        exchange="EGX", currency="EGP", instrument=name, symbol=isin, type="sovereign",
+        tenor="%sy" % tenor, coupon=fnum(coupon[0]) if coupon else None,
+        maturity=_cbe_date(m_date), yld=fnum(wy[0]) if wy else None,
+        asOf=_cbe_date(a_date), source=src, source_url=url,
+        reason="coupon and yield as fixed at the CBE auction result")]
+
+
+def fetch_cbe_bonds():
+    return _cbe_single_auction(CBE_TBOND_URL, CBE_TBOND_SRC, "bond")
+
+
+def fetch_cbe_sukuk():
+    return _cbe_single_auction(CBE_SUKUK_URL, CBE_SUKUK_SRC, "sukuk")
+
+
+# ================================================= worldgovernmentbonds curve
+WGB_MAIN = "https://www.worldgovernmentbonds.com/wp-json/country/v1/main"
+WGB_ORIGIN = "https://www.worldgovernmentbonds.com"
+WGB_COUNTRIES = {
+    # slug: (symbol, country, exchange, currency)
+    "south-africa": ("28", "South Africa", "JSE", "ZAR"),
+    "nigeria": ("66", "Nigeria", "NGX", "NGN"),
+    "egypt": ("30", "Egypt", "EGX", "EGP"),
+    "kenya": ("43", "Kenya", "NSE", "KES"),
+}
+WGB_SRC = "worldgovernmentbonds.com - sovereign yield curve (constant maturity)"
+
+
+def _wgb_post(sym, slug, name):
+    payload = {"GLOBALVAR": {
+        "JS_VARIABLE": "jsGlobalVars", "FUNCTION": "Country", "DOMESTIC": True,
+        "ENDPOINT": WGB_ORIGIN + "/wp-json/country/v1/historical",
+        "DATE_RIF": "2099-12-31", "OBJ": None,
+        "COUNTRY1": {"SYMBOL": sym, "PAESE": name, "PAESE_UPPERCASE": name.upper(),
+                     "BANDIERA": slug[:2], "URL_PAGE": slug},
+        "COUNTRY2": None, "OBJ1": None, "OBJ2": None}}
+    return http_post_json(WGB_MAIN, payload,
+                          headers={"Origin": WGB_ORIGIN,
+                                   "Referer": WGB_ORIGIN + "/country/" + slug + "/"})
+
+
+_MONTH_ABBR = {m[:3]: i + 1 for i, m in enumerate(
+    ["January", "February", "March", "April", "May", "June", "July",
+     "August", "September", "October", "November", "December"])}
+
+
+def _wgb_date(desc):
+    # desc like "10 October 2026"
+    m = re.match(r"(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})", desc or "")
+    if not m:
+        return ""
+    mon = _MONTH_ABBR.get(m.group(2)[:3])
+    if not mon:
+        return ""
+    try:
+        return datetime.date(int(m.group(3)), mon, int(m.group(1))).isoformat()
+    except ValueError:
+        return ""
+
+
+def _tenor_short(maturity):
+    m = re.match(r"(\d+(?:\.\d+)?)\s*(months?|years?)", maturity or "", re.I)
+    if not m:
+        return (maturity or "").replace(" ", "")
+    unit = "m" if m.group(2).lower().startswith("month") else "y"
+    return "%s%s" % (m.group(1), unit)
+
+
+def _wgb_curve_rows(html, asof):
+    rows = re.findall(r"<tr[\s\S]*?</tr>", html, re.I)
+    out = []
+    for r in rows:
+        cells = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", c)).strip()
+                 for c in re.findall(r"<td[\s\S]*?</td>", r, re.I)]
+        cells = [c for c in cells if c]
+        if len(cells) >= 2 and re.match(r"\d+(?:\.\d+)?\s*(months?|years?)$",
+                                        cells[0], re.I) and re.match(r"[0-9.]+%$", cells[1]):
+            out.append((cells[0], cells[1]))
+    return out
+
+
+def fetch_wgb_all():
+    result = {}
+    for slug, (sym, name, ex, ccy) in WGB_COUNTRIES.items():
+        try:
+            d = _wgb_post(sym, slug, name)
+        except Exception as e:  # noqa: BLE001
+            result[(ex, ccy)] = (None, "worldgovernmentbonds.com unreachable: %s" % str(e)[:120])
+            continue
+        asof = _wgb_date(d.get("lastDataValDesc", ""))
+        curve = _wgb_curve_rows(d.get("mainTable", ""), asof)
+        rows = []
+        for maturity, ytxt in curve:
+            y = fnum(ytxt.rstrip("%"))
+            rows.append(row(
+                exchange=ex, currency=ccy,
+                instrument="%s sovereign %s (constant maturity)" % (name, maturity),
+                symbol="", type="sovereign", tenor=_tenor_short(maturity),
+                yld=y, maturity="", asOf=asof, source=WGB_SRC, source_url=WGB_MAIN,
+                reason=("constant-maturity benchmark point, not a specific bond "
+                        "issue; source publishes no maturity date for it")))
+        result[(ex, ccy)] = (rows, "")
+    return result
+
+
+# ==================================================== merge & compose output
+def load_existing():
+    try:
+        with open(OUT, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    ex_rows = []
+    if isinstance(data, dict) and isinstance(data.get("rows"), list):
+        ex_rows = [r for r in data["rows"] if isinstance(r, dict)]
+    elif isinstance(data, dict) and isinstance(data.get("countries"), list):
+        iso2ex = {"KE": "NSE", "NG": "NGX", "ZA": "JSE", "EG": "EGX"}
+        ccy = {"NSE": "KES", "NGX": "NGN", "JSE": "ZAR", "EGX": "EGP"}
+        for c in data["countries"]:
+            ex = iso2ex.get(str(c.get("iso", "")).upper())
+            for i in (c.get("instruments") or []):
+                ex_rows.append({
+                    "exchange": ex, "currency": ccy.get(ex, ""),
+                    "instrument": i.get("name", ""), "type": "sovereign",
+                    "tenor": i.get("tenor", ""), "coupon": i.get("coupon"),
+                    "maturity": i.get("maturity", ""), "yield": i.get("yield"),
+                    "price": i.get("price"), "asOf": i.get("as_of", ""),
+                    "source": c.get("source", ""), "source_url": c.get("source_url", ""),
+                    "status": "curated", "undated": not i.get("as_of"),
+                    "reason": i.get("reason", ""),
+                })
+    elif isinstance(data, list):
+        ex_rows = [r for r in data if isinstance(r, dict)]
+    return ex_rows
+
+
+def identity(r):
+    return (str(r.get("exchange", "")).upper(), norm(r.get("instrument", "")))
+
+
+# specific, named reasons for the curated instruments no free source re-confirms
+_KNOWN_UNCONFIRMED = {
+    ("NGX", "fgn 2033 bond"):
+        "no free current FGN bond yield is reachable: the CBN FGN bond "
+        "primary-market JSON ends at the 2023-06-19 auction and "
+        "worldgovernmentbonds.com publishes only a constant-maturity curve",
+    ("JSE", "r186 2026"):
+        "JSE debt-market pages return HTTP 403 to automation and SARB "
+        "statistics render client-side only; no free source publishes this "
+        "R-bond's price or yield",
+    ("JSE", "r2032"):
+        "JSE debt-market pages return HTTP 403 to automation and SARB "
+        "statistics render client-side only; no free source publishes this "
+        "R-bond's price or yield",
+    ("JSE", "r2048"):
+        "JSE debt-market pages return HTTP 403 to automation and SARB "
+        "statistics render client-side only; no free source publishes this "
+        "R-bond's price or yield",
+    ("EGX", "364 day t bill"):
+        "CBE auctions 91/182/273/357-day T-bills; there is no 364-day CBE "
+        "tenor, so this curated tenor cannot be confirmed",
+}
+
+
+def merge(new_rows, sources_ok):
+    """new source rows win; existing rows not re-sourced are carried forward.
+    Never drops an instrument. Per-exchange source failure leaves that
+    exchange's existing rows untouched (no false downgrade on a transient error)."""
+    existing = load_existing()
+    by_id = {}
+    for r in new_rows:
+        by_id[identity(r)] = r
+
+    out = []
+    seen = set()
+    for r in new_rows:
+        out.append(r)
+        seen.add(identity(r))
+
+    for e in existing:
+        k = identity(e)
+        if k in seen:
+            continue  # confirmed & replaced by the sourced row
+        ex = str(e.get("exchange", "")).upper()
+        was_sourced = str(e.get("status", "")) in ("sourced", "confirmed")
+        if not sources_ok.get(ex, True) and was_sourced:
+            # that exchange's source failed this run - carry its rows untouched
+            out.append(e)
+            seen.add(k)
+            continue
+        carried = dict(e)
+        carried["status"] = "unconfirmed"
+        if not carried.get("reason"):
+            carried["reason"] = _KNOWN_UNCONFIRMED.get(k) or (
+                "no free recurring source reachable for this instrument confirmed "
+                "it; carried from the prior curated board and left unconfirmed")
+        # collapse a legacy absent-value into null, never zero
+        if carried.get("yield") in ("", None) and not isinstance(carried.get("yield"), (int, float)):
+            carried["yield"] = None
+        out.append(carried)
+        seen.add(k)
+    return out
+
+
+def legacy_countries(rows):
+    """Build the legacy countries[] view (sovereign only) from the rich rows,
+    so the /api/bonds handler and the bot's curve() keep working unchanged."""
+    order = [("KE", "NSE", "Kenya"), ("NG", "NGX", "Nigeria"),
+             ("ZA", "JSE", "South Africa"), ("EG", "EGX", "Egypt")]
+    ccy = {"NSE": "KES", "NGX": "NGN", "JSE": "ZAR", "EGX": "EGP"}
+    by_ex = {}
+    for r in rows:
+        if r.get("type") != "sovereign":
+            continue
+        by_ex.setdefault(r.get("exchange"), []).append(r)
+    countries = []
+    for iso_code, ex, name in order:
+        insts = by_ex.get(ex, [])
+        if not insts:
+            continue
+        srcs = {}
+        for r in insts:
+            if r.get("source"):
+                srcs[r["source"]] = r.get("source_url", "")
+        inst_out = []
+        for r in insts:
+            days = None
+            if r.get("asOf"):
+                try:
+                    days = (TODAY - datetime.date.fromisoformat(r["asOf"])).days
+                except ValueError:
+                    days = None
+            inst_out.append({
+                "name": r.get("instrument"),
+                "tenor": r.get("tenor"),
+                "yield": r.get("yield"),
+                "coupon": r.get("coupon"),
+                "maturity": r.get("maturity"),
+                "as_of": r.get("asOf") or None,
+                "freshness": ("date unknown / not published" if days is None
+                              else ("today" if days <= 0 else "%d days ago" % days)),
+                "stale": (days is not None and days >= 14) or r.get("status") == "unconfirmed",
+                "source_url": r.get("source_url", ""),
+                "status": r.get("status"),
+            })
+        countries.append({
+            "iso": iso_code, "country": name,
+            "source": "; ".join(sorted(srcs.keys())) or "not stated",
+            "source_url": (sorted(srcs.items(), key=lambda kv: kv[0])[0][1]
+                           if srcs else ""),
+            "instruments": inst_out,
+        })
+    return countries
+
+
+def main():
+    sources_ok = {}
+    findings = []
+    new_rows = []
+
+    def step(ex, label, fn):
+        try:
+            got = fn()
+            sources_ok[ex] = True
+            print("  %-4s %-34s %d row(s)" % (ex, label, len(got)), flush=True)
+            return got
+        except Exception as e:  # noqa: BLE001
+            sources_ok[ex] = False
+            findings.append("%s %s source failed this run: %s" % (ex, label, str(e)[:160]))
+            print("  %-4s %-34s FAILED: %s" % (ex, label, str(e)[:120]), flush=True)
+            return []
+
+    # Kenya - both sources must succeed to keep the exchange "ok"; track jointly
+    kb = step("NSE", "CBK Treasury Bills", fetch_cbk_bills)
+    new_rows += kb
+    try:
+        kbond = fetch_cbk_bonds()
+        print("  NSE  CBK Treasury Bonds                %d row(s)" % len(kbond), flush=True)
+    except Exception as e:  # noqa: BLE001
+        kbond = []
+        findings.append("NSE CBK Treasury Bonds source failed this run: %s" % str(e)[:160])
+    new_rows += kbond
+    sources_ok["NSE"] = bool(kb or kbond)
+
+    # The corporate board is a separate source and is kept out of the exchange's
+    # ok flag on purpose: the treasury sources decide whether NSE's existing rows
+    # are carried untouched, and a corporate PDF that failed to parse must not be
+    # able to mark the government curve unconfirmed. Its own rows fall back to
+    # the carry-forward path, which labels them unconfirmed and says why.
+    try:
+        kcorp = fetch_nse_corporate()
+        print("  NSE  NSE corporate bond board            %d row(s)" % len(kcorp), flush=True)
+        new_rows += kcorp
+    except Exception as e:  # noqa: BLE001
+        findings.append("NSE corporate bond board source failed this run: %s" % str(e)[:160])
+        print("  NSE  NSE corporate bond board            FAILED: %s" % str(e)[:110], flush=True)
+
+    new_rows += step("NGX", "CBN NTB (JSON)", fetch_cbn_ntb)
+    try:
+        findings.append(fetch_cbn_fgnbond_finding())
+    except Exception as e:  # noqa: BLE001
+        findings.append("NGX FGN bond feed check failed: %s" % str(e)[:160])
+
+    new_rows += step("EGX", "CBE EGP T-Bills", fetch_cbe_bills)
+    new_rows += step("EGX", "CBE EGP T-Bonds (fixed coupon)", fetch_cbe_bonds)
+    new_rows += step("EGX", "CBE EGP Fixed Sukuk", fetch_cbe_sukuk)
+
+    # WGB curve for all four countries
+    try:
+        wgb = fetch_wgb_all()
+    except Exception as e:  # noqa: BLE001
+        wgb = {}
+        findings.append("worldgovernmentbonds.com curve source failed: %s" % str(e)[:160])
+    for (ex, ccy), (rows, err) in wgb.items():
+        if rows:
+            new_rows += rows
+            print("  %-4s %-34s %d curve point(s)" % (ex, "WGB sovereign curve", len(rows)), flush=True)
+        elif err:
+            findings.append(err)
+
+    rows = merge(new_rows, sources_ok)
+
+    # order: exchange, sovereign before corporate, by maturity then name
+    ex_order = {"NSE": 0, "NGX": 1, "JSE": 2, "EGX": 3}
+    rows.sort(key=lambda r: (
+        ex_order.get(r.get("exchange"), 9),
+        0 if r.get("type") == "sovereign" else 1,
+        r.get("maturity") or "9999-99-99",
+        norm(r.get("instrument"))))
+
+    dated = [r["asOf"] for r in rows if r.get("asOf")]
+    youngest = max(dated) if dated else ""
+    oldest = min(dated) if dated else ""
+    undated = sum(1 for r in rows if not r.get("asOf"))
+    unconfirmed = [r for r in rows if r.get("status") == "unconfirmed"]
+
+    sources_meta = [
+        {"exchange": "NSE", "currency": "KES",
+         "url": CBK_BILLS_URL,
+         "fields": ["tenor", "issue number", "next auction date",
+                    "previous average interest rate"],
+         "cadence": "weekly (T-bill auctions); the rate row is undated by the source",
+         "class": "sovereign bills"},
+        {"exchange": "NSE", "currency": "KES",
+         "url": CBK_BONDS_URL,
+         "fields": ["issue date", "issue no", "ISIN", "tenor", "face value",
+                    "maturity date", "coupon rate", "redemption yield"],
+         "cadence": "auction-driven (T-bond results table)",
+         "class": "sovereign bonds"},
+        {"exchange": "NGX", "currency": "NGN",
+         "url": CBN_NTB_URL,
+         "fields": ["auctionDate", "securityType", "tenor", "maturityDate",
+                    "rate", "rateDescription", "rangeBid", "successfulBidRates",
+                    "totalSubscription", "totalSuccessful", "amtOffered",
+                    "netValue", "trueYield"],
+         "cadence": "weekly (NTB auctions) - JSON",
+         "class": "sovereign bills"},
+        {"exchange": "JSE", "currency": "ZAR",
+         "url": WGB_MAIN,
+         "fields": ["lastDataValDesc", "mainTable (residual maturity -> yield)"],
+         "cadence": "daily (business days)",
+         "class": "sovereign curve (constant maturity)"},
+        {"exchange": "EGX", "currency": "EGP",
+         "url": CBE_BILLS_URL,
+         "fields": ["ISIN", "tenor (days)", "auction date", "issue date",
+                    "maturity date", "weighted avg yield", "min yield", "max yield"],
+         "cadence": "weekly (T-bill auctions)",
+         "class": "sovereign bills"},
+        {"exchange": "EGX", "currency": "EGP",
+         "url": CBE_TBOND_URL,
+         "fields": ["ISIN", "tenor (years)", "auction date", "issue date",
+                    "maturity date", "coupon rate", "weighted avg yield"],
+         "cadence": "auction-driven (T-bond auctions)",
+         "class": "sovereign bonds"},
+    ]
+
+    note = ("Sourced from free public primary sources per exchange (see sources[]): "
+            "CBK Kenya (T-bills/T-bonds), CBN Nigeria (NTB JSON), CBE Egypt "
+            "(T-bills/T-bonds/sukuk), plus the worldgovernmentbonds.com constant-maturity "
+            "sovereign curve for all four. This is a periodic snapshot dated per row, "
+            "not a live feed. Rows the source publishes without a date are marked "
+            "undated with the reason. No free source publishing corporate-bond "
+            "yields or per-ISIN JSE R-bond prices was reachable, so none is shown "
+            "for those; the pre-existing curated instruments that could not be "
+            "confirmed are carried forward as unconfirmed.")
+
+    out = {
+        "schema": "bonds-rows/v1",
+        "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "as_of": youngest or None,
+        "oldest_as_of": oldest or None,
+        "freshness": {
+            "youngest_row": youngest or None,
+            "oldest_row": oldest or None,
+            "undated_rows": undated,
+            "note": ("each row carries its own asOf; rows with asOf null are undated "
+                     "because the source publishes no date for that figure"),
+        },
+        "count": len(rows),
+        "rows": rows,
+        "countries": legacy_countries(rows),
+        "sources": sources_meta,
+        "unconfirmed": [{"exchange": r["exchange"], "instrument": r["instrument"],
+                         "reason": r.get("reason", "")} for r in unconfirmed],
+        "findings": findings,
+        "note": note,
+    }
+
+    os.makedirs(SD, exist_ok=True)
+    tmp = OUT + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, OUT)
+
+    ex_count = {}
+    for r in rows:
+        ex_count[r["exchange"]] = ex_count.get(r["exchange"], 0) + 1
+    print("  wrote %s (%d rows; %s)" % (
+        OUT, len(rows),
+        ", ".join("%s=%d" % (k, ex_count[k]) for k in sorted(ex_count))), flush=True)
+    print("  dated youngest=%s oldest=%s undated=%d unconfirmed=%d" % (
+        youngest or "-", oldest or "-", undated, len(unconfirmed)), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
