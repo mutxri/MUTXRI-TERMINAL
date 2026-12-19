@@ -85,7 +85,7 @@ def report(rows, label):
         ic = spearman([x["up"] for x in e], [x["xs"] for x in e])
         print("    %s n=%d  rank corr %s" % (ex, len(e), "%.3f" % ic if ic is not None else "-"))
     print("  per model (rank corr of that model's own upside vs excess return):")
-    for k in ("dcf", "pe", "pb", "ddm"):
+    for k in ("dcf", "pe", "pb", "ddm", "rim"):
         e = [x for x in rows if k in x["models"]]
         ic = spearman([x["models"][k] for x in e], [x["xs"] for x in e])
         print("    %-4s n=%d  %s" % (k, len(e), "%.3f" % ic if ic is not None else "-"))

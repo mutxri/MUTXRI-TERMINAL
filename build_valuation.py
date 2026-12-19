@@ -53,6 +53,38 @@ FORECAST_YEARS = 3
 DCF_YEARS = 5
 FINANCIAL_SECTOR = re.compile(r"bank|insur|financ|invest|asset manag|reit|mortgage", re.I)
 
+# Residual income (abnormal earnings / Edwards-Bell-Ohlson), for the financials
+# whose free cash flow model is excluded. See rim_model() for the assumptions.
+#
+# OFF by default, and it must stay off until a backtest says otherwise. Run it
+# with MX_RIM=1 to measure it again; nothing published reads it as it stands.
+#
+# Backtest 2026-12-19 (rim_backtest, five formation dates 2023-06-30, 2024-06-28,
+# 2024-12-31, 2025-06-30, 2025-11-27, each against the next 12 months of price
+# return measured off the median of the security's own exchange):
+#   * 106 securities were rated that would otherwise have been NOT RATED.
+#     Median excess return -15.8%, 36% beat their market.
+#   * Signal direction was right 38 times out of 87 actionable calls: 44%, worse
+#     than a coin toss. The 32 ACCUMULATE calls it created were right 6 times
+#     (19%), median excess return -21.6%.
+#   * The rank correlation between this model's own upside and the next year's
+#     excess return is -0.15, and for the fair value it feeds, -0.08. Both have
+#     the WRONG SIGN: the cheaper it called a financial, the worse that security
+#     then did.
+#   * Of 37 securities already rated whose signal it moved, the move was right
+#     10 times and wrong 23.
+# Only the bearish half holds up at all (SELL right 16/26, SHORT 16/29), and
+# cutting the model down to that on a sample this size would be fitting noise.
+# The theory is sound and the implementation below is faithful to it; the
+# evidence on these four boards does not support charging anyone for it.
+RIM_ENABLED = os.environ.get("MX_RIM") == "1"
+RIM_YEARS = 10                   # abnormal returns fade to nothing over ten years
+RIM_PERSISTENCE = 0.62           # each year's abnormal return keeps 62% of the last one's
+RIM_MIN_YEARS = 3                # years of overlapping positive equity and net profit required
+RIM_MAX_ROE = 0.40               # a median ROE above this is not a return a lender can hold
+RIM_MAX_ROE_SD = 0.25            # 25 points of year-to-year ROE scatter: too erratic to stand for one rate
+RIM_PB_BOUND = (0.20, 3.00)      # the implied price to book a residual income model may print
+
 # Signal bands on upside = fair value / price - 1
 BANDS = [(0.40, "BUY"), (0.15, "ACCUMULATE"), (-0.15, "HOLD"), (-0.40, "SELL")]
 LADDER = ["SHORT", "SELL", "HOLD", "ACCUMULATE", "BUY"]
@@ -494,6 +526,82 @@ def pb_model(st, r, g_lt):
             "growth %.1f%%, discount %.1f%%)" % (yrs[-1], bvps, mult, roe * 100, g * 100, r * 100)}, None
 
 
+def rim_model(st, r):
+    """Residual income (abnormal earnings, Edwards-Bell-Ohlson) for a financial.
+
+    V0 = B0 + sum over t of (ROE - r) x B0 x w^(t-1) / (1+r)^t
+
+    Why this model is here at all: free cash flow to the firm is not a meaningful
+    figure for a bank or an insurer - deposits and claims reserves are the raw
+    material of the business, not its financing - so dcf() is excluded for them,
+    and 61 financials across the four boards then had only one model left and
+    went out NOT RATED. Book equity and return on equity ARE meaningful for a
+    financial, and this model works from nothing else.
+
+    What it assumes, stated so a reader can disagree with each one:
+
+    * ROE is the MEDIAN of the last RIM_MIN_YEARS..5 reported years, computed on
+      average equity where the prior year is on file. A median, because one
+      disposal year must not set the rate for the next decade.
+    * The abnormal return (ROE - r) decays geometrically at RIM_PERSISTENCE a
+      year and stops dead at RIM_YEARS. 0.62 is Dechow, Hutton and Sloan's (1999)
+      estimate of the persistence of residual income, and it is the conservative
+      end of the range: banking franchises in these markets face rate cycles and
+      new entrants, and nothing on file supports a longer-lived advantage. After
+      ten years 0.62^10 leaves 0.8% of the first year's abnormal return, so the
+      cut-off costs almost nothing.
+    * There is NO terminal value and NO book growth. Retained earnings would
+      compound the book an ROE above r is earned on; leaving them out understates
+      the value of a genuinely good bank and is the side to err on. It also means
+      the model carries no growth term, so the MIN_SPREAD condition between the
+      discount rate and perpetual growth holds by construction (g = 0 < r).
+
+    A bank earning less than its cost of equity is correctly valued BELOW book
+    here. That is the point of the model, and it is why pb_model's refusal when
+    ROE does not exceed the long-run growth rate (50 of those 61 securities) is
+    not a hole this model has to inherit.
+
+    None of which earned it a place in the published signal: see RIM_ENABLED for
+    what the backtest said. It runs only when MX_RIM=1.
+    """
+    eq = dict(ordered(st["equity"]))
+    npf = dict(ordered(st["net_profit"]))
+    yrs = [y for y in sorted(eq) if y in npf and eq[y] > 0][-5:]
+    if len(yrs) < RIM_MIN_YEARS:
+        return None, ("fewer than %d years of equity and profit: too thin for a residual income model"
+                      % RIM_MIN_YEARS)
+    roes = []
+    for y in yrs:
+        base = (eq[y] + eq[y - 1]) / 2 if eq.get(y - 1, 0) > 0 else eq[y]
+        roes.append(npf[y] / base)
+    roe = statistics.median(roes)
+    if roe <= 0:
+        return None, "median return on equity is not positive over the %d years on file" % len(yrs)
+    if roe > RIM_MAX_ROE:
+        return None, ("median return on equity %.0f%% is above any rate a deposit-funded business holds: "
+                      "the equity base or the profit is not what it appears" % (roe * 100))
+    sd = statistics.pstdev(roes)
+    if sd > RIM_MAX_ROE_SD:
+        return None, ("return on equity swings by %.0f points year to year (%s): too erratic for one "
+                      "sustainable rate" % (sd * 100, ", ".join("%.0f%%" % (v * 100) for v in roes)))
+    if r <= MIN_SPREAD:
+        return None, "discount rate %.1f%% is too low to discount a residual income stream" % (r * 100)
+    bvps = eq[yrs[-1]] / st["shares"]
+    if bvps <= 0:
+        return None, "book value per share is not positive"
+    mult = sum(RIM_PERSISTENCE ** (t - 1) / (1 + r) ** t for t in range(1, RIM_YEARS + 1))
+    pb = 1 + (roe - r) * mult
+    if not (RIM_PB_BOUND[0] <= pb <= RIM_PB_BOUND[1]):
+        return None, ("implied price to book %.2f falls outside %.2f to %.2f, the range a residual income "
+                      "model can be trusted in" % (pb, RIM_PB_BOUND[0], RIM_PB_BOUND[1]))
+    return {"value": bvps * pb,
+            "inputs": "FY%d book value/share %.2f x implied P/B %.2f; return on equity %.1f%% (median of "
+                      "FY%d-FY%d on average equity), discount rate %.1f%%, abnormal return fading %.0f%% a "
+                      "year to nothing over %d years, no terminal value and no book growth"
+                      % (yrs[-1], bvps, pb, roe * 100, yrs[0], yrs[-1], r * 100,
+                         (1 - RIM_PERSISTENCE) * 100, RIM_YEARS)}, None
+
+
 _DIV_EVENTS = None
 
 
@@ -762,12 +870,21 @@ def build(as_of=None, write_out=True, quiet=False):
     # exchange so the median rated security has zero upside. A fixed textbook
     # premium on top of frontier-market bill yields marked almost every stock
     # SELL, which is the assumption talking, not the companies.
+    #
+    # The solve deliberately runs WITHOUT the residual income model (use_rim=
+    # False). The premium is one number for a whole exchange, so if the names
+    # that model newly rates entered the median, the discount rate of every
+    # industrial on the board would move with them: measured 2026-12-19, letting
+    # them in took the NGX premium from 1.95% to 1.03% and changed the signal on
+    # 35 securities the model does not even apply to. The premium therefore
+    # stays solved on exactly the set of securities it was solved on before, and
+    # residual income is purely additive.
     erps = {}
     for ex in EXCHANGES:
         items = [x for x in prepared if x[0] == ex]
         lo, hi = 1.0, 15.0
         def med_up(e):
-            ups = [rec["upside_pct"] for rec in (evaluate(x, e, peers, rf, live=not as_of) for x in items) if rec.get("upside_pct") is not None]
+            ups = [rec["upside_pct"] for rec in (evaluate(x, e, peers, rf, live=not as_of, use_rim=False) for x in items) if rec.get("upside_pct") is not None]
             return (statistics.median(ups) if len(ups) >= 5 else None), len(ups)
         m_lo, n = med_up(lo)
         if m_lo is None:
@@ -804,7 +921,7 @@ def build(as_of=None, write_out=True, quiet=False):
     return recs
 
 
-def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True):
+def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True):
     # live=False means a dated backtest run: see the dividend note below.
     ex, iso, t, fin, s, st, q = item
     rec = {"ticker": t, "exchange": ex, "name": s.get("name"), "sector": s.get("sector"),
@@ -931,10 +1048,14 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True):
 
     is_fin = bool(FINANCIAL_SECTOR.search(s.get("sector") or ""))
     models = {}
+    # Residual income stands in for the cash flow model, and ONLY there: it is
+    # registered for exactly the securities dcf() is withheld from.
+    rim_slot = ((("rim", "Residual income", lambda: rim_model(st, r)),)
+                if (is_fin and RIM_ENABLED and use_rim) else ())
     for key, label, fn in (
         ("dcf", "Discounted free cash flow", (lambda: (None, "not used for banks and insurers: their operating cash flow moves with deposits and claims")) if is_fin else (lambda: dcf(st, r, g_lt, est))),
         ("pe", "Peer earnings multiple", lambda: pe_model(st, peer_pe, peer_basis, q.get("pe"))),
-        ("pb", "Justified price to book", lambda: pb_model(st, r, g_lt)),
+        ("pb", "Justified price to book", lambda: pb_model(st, r, g_lt)),) + rim_slot + (
         # as_of means a backtest. The dividend file is today's only, with no
         # historical snapshot, so feeding it to a run dated years ago would
         # let the model see dividends that had not been declared yet and
