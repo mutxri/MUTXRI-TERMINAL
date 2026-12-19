@@ -369,17 +369,67 @@ def pb_model(st, r, g_lt):
             "growth %.1f%%, discount %.1f%%)" % (yrs[-1], bvps, mult, roe * 100, g * 100, r * 100)}, None
 
 
-def ddm(st, r, g_lt):
+_DIV_EVENTS = None
+
+
+def declared_dps(ex, ticker):
+    """[(year, dividend per share)] as the issuer announced it, oldest first.
+
+    The cash statement is the first source for dividends, but 41 of the NSE's 69
+    cashflow files carry no dividends-paid row at all, Equity and BAT among them,
+    and both plainly pay. Without this the dividend model ran for 14 securities
+    out of 898. static_data/dividend_events.json holds the amount per share from
+    the issuer's own exchange announcements, which is also the figure the model
+    wants: no dividing a cash total by a share count to get back to it.
+
+    Only the NSE file exists today. The other three boards keep the cash route
+    until they have one, and say so rather than quietly valuing on nothing.
+
+    A series the source itself marks doubtful is not used.
+    """
+    global _DIV_EVENTS
+    if ex != "NSE":
+        return []
+    if _DIV_EVENTS is None:
+        _DIV_EVENTS = ((load(os.path.join(SD, "dividend_events.json")) or {}).get("data") or {})
+    e = _DIV_EVENTS.get(ticker) or {}
+    if e.get("doubtful"):
+        return []
+    out = []
+    for a in e.get("annual") or []:
+        try:
+            y = int(str(a.get("year"))[:4])
+        except (TypeError, ValueError):
+            continue
+        v = a.get("paid")
+        if isinstance(v, (int, float)) and v > 0:
+            out.append((y, float(v)))
+    return sorted(out)
+
+
+def ddm(st, r, g_lt, declared=()):
     all_years = ordered(st["dividends"])
     d = [(y, v) for y, v in all_years if v > 0]
     # the newest year on file must itself carry a dividend, and at least two years must
-    if len(d) < 2 or not all_years or all_years[-1][1] <= 0:
-        return None, "fewer than two years of dividends paid"
-    g = min(g_lt, r - MIN_SPREAD)
-    dps = d[-1][1] / st["shares"]
-    return {"value": dps * (1 + g) / (r - g), "inputs": "dividends paid in cash during FY%d, %.3f a share "
-            "(cash paid lags the dividend declared), grown %.1f%%, discount %.1f%%"
-            % (d[-1][0], dps, g * 100, r * 100)}, None
+    if len(d) >= 2 and all_years and all_years[-1][1] > 0:
+        g = min(g_lt, r - MIN_SPREAD)
+        dps = d[-1][1] / st["shares"]
+        return {"value": dps * (1 + g) / (r - g), "inputs": "dividends paid in cash during FY%d, %.3f a share "
+                "(cash paid lags the dividend declared), grown %.1f%%, discount %.1f%%"
+                % (d[-1][0], dps, g * 100, r * 100)}, None
+    # The cash statement does not carry the dividend. Use the amount the issuer
+    # announced, which is the per-share figure the model wants anyway.
+    if len(declared) >= 2:
+        newest = declared[-1][0]
+        if newest < date.today().year - 2:
+            return None, ("the last dividend declared was for %d, too old to value on" % newest)
+        g = min(g_lt, r - MIN_SPREAD)
+        dps = declared[-1][1]
+        return {"value": dps * (1 + g) / (r - g), "inputs": "dividends declared per share for %d, "
+                "%.3f a share, from the issuer's own exchange announcements "
+                "(%d years on file), grown %.1f%%, discount %.1f%%"
+                % (newest, dps, len(declared), g * 100, r * 100)}, None
+    return None, "fewer than two years of dividends paid"
 
 
 def fmt_big(v):
@@ -578,7 +628,7 @@ def build(as_of=None, write_out=True, quiet=False):
         items = [x for x in prepared if x[0] == ex]
         lo, hi = 1.0, 15.0
         def med_up(e):
-            ups = [rec["upside_pct"] for rec in (evaluate(x, e, peers, rf) for x in items) if rec.get("upside_pct") is not None]
+            ups = [rec["upside_pct"] for rec in (evaluate(x, e, peers, rf, live=not as_of) for x in items) if rec.get("upside_pct") is not None]
             return (statistics.median(ups) if len(ups) >= 5 else None), len(ups)
         m_lo, n = med_up(lo)
         if m_lo is None:
@@ -601,7 +651,7 @@ def build(as_of=None, write_out=True, quiet=False):
     index, counts, recs = [], {}, []
     for x in prepared:
         erp, basis, _n = erps[x[0]]
-        rec = evaluate(x, erp, peers, rf, basis)
+        rec = evaluate(x, erp, peers, rf, basis, live=not as_of)
         recs.append(rec)
         if write_out:
             write(x[0], x[2], rec, index, counts)
@@ -615,7 +665,8 @@ def build(as_of=None, write_out=True, quiet=False):
     return recs
 
 
-def evaluate(item, erp, peers, rf, erp_basis="fixed"):
+def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True):
+    # live=False means a dated backtest run: see the dividend note below.
     ex, iso, t, fin, s, st, q = item
     rec = {"ticker": t, "exchange": ex, "name": s.get("name"), "sector": s.get("sector"),
            "built": time.strftime("%Y-%m-%d %H:%M"), "signal": "NOT RATED", "reasons": []}
@@ -708,7 +759,12 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed"):
         ("dcf", "Discounted free cash flow", (lambda: (None, "not used for banks and insurers: their operating cash flow moves with deposits and claims")) if is_fin else (lambda: dcf(st, r, g_lt, est))),
         ("pe", "Peer earnings multiple", lambda: pe_model(st, peer_pe, peer_basis, q.get("pe"))),
         ("pb", "Justified price to book", lambda: pb_model(st, r, g_lt)),
-        ("ddm", "Dividend discount", lambda: ddm(st, r, g_lt)),
+        # as_of means a backtest. The dividend file is today's only, with no
+        # historical snapshot, so feeding it to a run dated years ago would
+        # let the model see dividends that had not been declared yet and
+        # flatter the very track record the reader checks it against.
+        ("ddm", "Dividend discount",
+         lambda: ddm(st, r, g_lt, declared_dps(ex, t) if live else ())),
     ):
         res, why = fn()
         if res and res["value"] > 0:
