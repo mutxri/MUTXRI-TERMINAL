@@ -73,6 +73,22 @@ FINANCIAL_SECTOR = re.compile(r"bank|insur|financ|invest|asset manag|reit|mortga
 # them. Listed by ticker and judged one at a time on what the company does;
 # the genuinely financial half of that bucket is left alone, investment
 # holdings, insurers, the exchange and the property funds included.
+# static_data/financials is keyed by bare ticker with no exchange in front, so
+# two exchanges that use the same code share one file. Only two collide out of
+# 899, and in both the file belongs to the other listing:
+#   JSE:BAT is Brait PLC, and BAT__income.json is BAT Kenya's (batkenya.com)
+#   JSE:UPL is Universal Partners, and UPL__income.json is University Press
+#           Plc of Lagos's (doclib.ngxgroup.com)
+# Neither rates today, because the statements are in KES and NGN against a ZAR
+# price and translation is limited to USD, EUR and GBP. But the trailing P/E is
+# taken in build()'s first pass with no currency test, so University Press's
+# earnings over Universal Partners' price, 36.5, has been sitting in the JSE
+# Real Estate peer median: another company's figure setting a multiple that
+# values real securities. The right repair is an exchange prefix on the
+# financials key, which is a wider change than this file. Until then these two
+# read no statements at all, which is the truth: none are on file for them.
+WRONG_COMPANY_FILE = {("JSE", "BAT"), ("JSE", "UPL")}
+
 NOT_FINANCIAL = {
     "JSE": {
         "4SI": "information technology services",
@@ -945,7 +961,7 @@ def build(as_of=None, write_out=True, quiet=False):
     # first pass: statements + trailing P/E per security, for peer multiples
     prepared = []
     for ex, iso, t, fin, s in universe:
-        st = as_known_at(statements(fin), max_fy)
+        st = None if (ex, t) in WRONG_COMPANY_FILE else as_known_at(statements(fin), max_fy)
         if as_of:
             s = dict(s)
             hp = history_file(ex, t, s)
