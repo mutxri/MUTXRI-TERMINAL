@@ -830,6 +830,104 @@ WGB_COUNTRIES = {
 WGB_SRC = "worldgovernmentbonds.com - sovereign yield curve (constant maturity)"
 
 
+# ============================================== NIGERIA, THE EXCHANGE'S BOARD
+# The CBN source above is the primary market: what the government sold at
+# auction. This is the secondary board, the debt actually listed in Lagos, and
+# it is the only place the Nigerian corporate and state paper appears at all.
+NGX_BOND_URL = "https://doclib.ngxgroup.com/REST/api/issuers/bonddirectory"
+NGX_BOND_SRC = "Nigerian Exchange - listed bond directory"
+NGX_BOND_REF = "https://ngxgroup.com/exchange/trade/debt/listed-bonds/"
+
+# A eurobond is by definition issued in a currency that is not the issuer's own,
+# and Nigeria's are dollar paper. The coupons say so without being asked: these
+# run from six and a half to nine and a quarter where the naira lines run
+# fifteen to seventeen. Tagging them NGN would put a dollar price in a naira
+# column.
+NGX_BOND_KIND = {
+    "FGN BONDS": ("sovereign", "NGN", ""),
+    "FGN SUKUK BONDS": ("sovereign", "NGN", "a sovereign sukuk"),
+    "FGN EURO BONDS": ("sovereign", "USD",
+                       "a eurobond: it is issued in dollars, not naira, so its "
+                       "price and coupon are dollar figures"),
+    "STATE AND GOVERNMENT BONDS": ("sovereign", "NGN",
+                                   "a state government issue, not federal paper"),
+    "CORPORATE BONDS": ("corporate", "NGN", ""),
+    "CORPORATE BONDS (SECURIZATION)": ("corporate", "NGN", "a securitised issue"),
+    "GREEN BONDS": ("corporate", "NGN", "listed as a green bond"),
+    "SUPRA-NATIONAL BONDS": ("sovereign", "NGN", "a supranational issue"),
+    "FGN SAVINGS BONDS": ("sovereign", "NGN", "a retail savings bond"),
+    "FGN DIASPORA BONDS": ("sovereign", "USD", "a diaspora bond, issued in dollars"),
+}
+
+
+def _ngx_dt(s):
+    s = str(s or "")[:10]
+    try:
+        return datetime.datetime.strptime(s, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def fetch_ngx_bonds():
+    """Every bond listed in Lagos, with its own terms.
+
+    Two things in this feed will publish fiction if taken at face value.
+
+    The price is quoted per thousand of face where the rest of this file, and
+    the convention, is per hundred. The record proves it against itself: its
+    current value is exactly ten times its previous price on every line, and the
+    exchange's own ticker publishes the per hundred figure. The per hundred
+    field is used, so a Nigerian bond stands beside a Kenyan one on the same
+    scale.
+
+    And twenty seven of the thirty nine sit at exactly par with no volume, no
+    turnover, no change and no high or low recorded anywhere in the row. That is
+    the field's default, not a day on which the market agreed the bond was worth
+    its face. Those carry no price at all rather than a hundred that nobody
+    paid."""
+    raw = http_get(NGX_BOND_URL, timeout=60)
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise RuntimeError("NGX bond directory did not return JSON") from e
+    if not isinstance(data, list):
+        data = data.get("value") or data.get("data") or []
+
+    out = []
+    for r in data:
+        isin = str(r.get("ISIN") or "").strip()
+        name = str(r.get("Description") or r.get("Name") or "").strip()
+        if not isin or not name:
+            continue
+        kind, ccy, note = NGX_BOND_KIND.get(
+            str(r.get("BondType") or "").strip().upper(), ("sovereign", "NGN", ""))
+        issue, mat = _ngx_dt(r.get("IssueDate")), _ngx_dt(r.get("MaturityDate"))
+
+        px = fnum(r.get("PREV_PRICE"))
+        vol = fnum(r.get("VOLUME")) or 0
+        turn = fnum(r.get("TURNOVER_VALUE")) or 0
+        chg = fnum(r.get("Change_Value")) or 0
+        notes = ["the exchange's listed bond directory"]
+        if note:
+            notes.append(note)
+        if px is not None and px == 100.0 and not vol and not turn and not chg:
+            px = None
+            notes.append("the directory carries it at par with no volume, turnover or "
+                         "change recorded, which is the field's default rather than a "
+                         "trade, so no price is shown")
+        notes.append("the directory publishes no as of date, so this is its latest "
+                     "state and not a figure for a stated day")
+
+        out.append(row(
+            exchange="NGX", currency=ccy, instrument=name, symbol=isin, type=kind,
+            tenor=_nse_tenor(issue, mat), coupon=fnum(r.get("Coupon")),
+            maturity=iso(mat), yld=fnum(r.get("YIELD")), price=px,
+            asOf="", undated=True,
+            source=NGX_BOND_SRC, source_url=NGX_BOND_REF,
+            reason="; ".join(notes)))
+    return out
+
+
 def _wgb_post(sym, slug, name):
     payload = {"GLOBALVAR": {
         "JS_VARIABLE": "jsGlobalVars", "FUNCTION": "Country", "DOMESTIC": True,
@@ -1172,6 +1270,7 @@ def main():
         print("  NSE  NSE government bond board           FAILED: %s" % str(e)[:110], flush=True)
 
     new_rows += step("NGX", "CBN NTB (JSON)", fetch_cbn_ntb)
+    new_rows += step("NGX", "NGX listed bond directory", fetch_ngx_bonds)
     try:
         findings.append(fetch_cbn_fgnbond_finding())
     except Exception as e:  # noqa: BLE001
