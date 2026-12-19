@@ -7,6 +7,8 @@ Reads, for every security on the four boards:
   static_data/financials/<T>__balance.json  equity, borrowings, cash
   static_data/financials/<T>__cashflow.json operating cash flow, capex, dividends
   static_data/analytics/<T>.json            F-score and risk flags (quality)
+  static_data/fx.json                       rate to restate statements filed in
+                                            another currency into the price's
   features/api/bonds.json                   government yield per country (risk-free)
   pro_data/guidance/<EX>_<T>.json           company guidance, when one is on file
 
@@ -19,6 +21,10 @@ Honesty rules this file keeps:
   * Unit mismatches (EPS vs net profit / shares) and stale prices give NOT RATED,
     with the reason, never a number built on a figure that cannot be checked.
   * Company guidance is only ever quoted from a file that names its page/source.
+  * Statements filed in another currency are restated into the price's currency
+    at a dated rate from static_data/fx.json, named on the record. No rate on
+    file, or one over MAX_FX_AGE_DAYS old, gives NOT RATED and says so; a rate
+    is never invented or fetched.
 """
 import json, os, re, statistics, sys, time
 from datetime import date, datetime, timedelta
@@ -31,6 +37,8 @@ GUIDE = os.path.join(ROOT, "pro_data", "guidance")
 EXCHANGES = {"NSE": "KE", "NGX": "NG", "JSE": "ZA", "EGX": "EG"}
 EQUITY_RISK_PREMIUM = 6.0        # percentage points over the government yield
 MAX_PRICE_AGE_DAYS = 10          # an older close is not a price to value against
+MAX_FX_AGE_DAYS = 7              # an older translation rate is not used: the statements stay untranslated
+TRANSLATABLE = ("USD", "EUR", "GBP")  # reporting currencies a translation is accepted for (see translate_statements)
 MODEL_SANE = (0.1, 10.0)         # a model value outside 0.1x..10x the price is a data error
 OUTLIER_SPREAD = 3.0             # max/min of the models above which the furthest one is dropped
 TREND_DAYS = 182                 # price trend window for the signal's momentum step
@@ -172,6 +180,123 @@ def statements(ticker):
 
 
 SERIES = ("revenue", "net_profit", "eps", "ebit", "pbt", "equity", "cash", "debt", "ocf", "capex", "fcf", "dividends")
+
+
+def price_currency(s):
+    """The currency a quoted price is in once the cents factor is taken off:
+    the JSE quotes in cents ("ZAc"), and 7713100c is 771.31 ZAR, not 771.31c."""
+    return "ZAR" if (s.get("currency") or "").lower() == "zac" else (s.get("currency") or "")
+
+
+# ------------------------------------------------------- currency translation
+# Fifty-three JSE securities file their statements in USD, GBP or EUR while the
+# share is quoted in ZAR cents - Anglo American, British American Tobacco and
+# Richemont among them. They used to be NOT RATED on the currency alone. The
+# statements are now restated into the currency the share is priced in, at the
+# rate static_data/fx.json holds, and the rate is written onto the record.
+_FX = None
+
+
+def fx_matrix():
+    """{(base, to): (rate, as_of, kind)} from static_data/fx.json.
+
+    A cell's rate is units of `to` per ONE unit of `base`: the file carries
+    base USD -> to ZAR = 17.72, which is the right way round for USD/ZAR. So a
+    figure filed in USD is MULTIPLIED by it to become ZAR.
+    """
+    global _FX
+    if _FX is None:
+        _FX = {}
+        for row in (load(os.path.join(SD, "fx.json")) or {}).get("matrix") or []:
+            base = (row.get("base") or "").upper()
+            if not base:
+                continue
+            for cell in row.get("cells") or []:
+                to, rate = (cell.get("to") or "").upper(), cell.get("rate")
+                if to and isinstance(rate, (int, float)) and rate > 0:
+                    _FX[(base, to)] = (float(rate), row.get("as_of"), row.get("kind"))
+    return _FX
+
+
+def fx_age_days(as_of):
+    try:
+        return (date.today() - datetime.fromisoformat(str(as_of).replace("Z", "+00:00")).date()).days
+    except (TypeError, ValueError):
+        return None
+
+
+def translate_statements(st, to_ccy):
+    """The statements restated into the currency the share is priced in.
+
+    Every figure in SERIES is an amount of money, EPS included, so one rate
+    multiplies all of them; `shares` is a count and is left exactly as filed.
+    (`shares_basis` can be "net profit / EPS", a ratio of two figures in the
+    same currency, so the count it implied is unaffected either way.)
+
+    Nothing is ever estimated. Without a rate on file, or on a rate older than
+    MAX_FX_AGE_DAYS, the statements come back carrying "fx_error" and the
+    security stays NOT RATED with that reason. This is fx.json's own
+    convention: "Currencies without a source rate show blank cells rather than
+    an estimate." Four JSE securities report in AUD (Aveng, Europa Metals,
+    Orion Minerals, Sable Resources) and the file holds no AUD rate, so they
+    keep an honest refusal naming the rate that is missing.
+
+    A translation is only accepted from USD, EUR or GBP. The other mismatched
+    reporting currencies on the JSE board are not a currency problem but the
+    wrong company: JSE:BAT is Brait PLC and its income file is BAT Kenya's,
+    JSE:UPL is Universal Partners and its file is University Press Plc of
+    Lagos. Translating those would put a confident number on a filing that
+    belongs to someone else, so they stay unrated. Oando (JSE:OAO, NGN) is a
+    genuine cross-listing and is held back with them until its file is checked.
+
+    A currency tag that is simply wrong is caught downstream rather than here.
+    Investec Limited (JSE:INL) files in rands and its income file is tagged GBP;
+    translating it multiplies every figure by 22.6, which leaves a trailing P/E
+    of 0.6 and models 20x the price, so MIN_OWN_PE and MODEL_SANE both refuse
+    it. The security stays NOT RATED either way; the reason text is the one that
+    changes. The tag itself belongs in the financials file, not in this script.
+    """
+    frm, to = (st.get("currency") or "").upper(), (to_ccy or "").upper()
+    if not frm or not to or frm == to:
+        return st
+    held = fx_matrix().get((frm, to))
+    if frm not in TRANSLATABLE:
+        if held is None:
+            why = ("statements are in %s but the price is in %s, and no %s/%s rate is on file to translate "
+                   "them (static_data/fx.json carries no %s rate)" % (frm, to, frm, to, frm))
+        else:
+            why = ("statements are in %s but the price is in %s; a rate between the two is on file, but a "
+                   "translation is only made from a major reporting currency, so this one is held until a "
+                   "person has confirmed the filing belongs to this company" % (frm, to))
+        return dict(st, fx_error=why)
+    if held is None:
+        return dict(st, fx_error="statements are in %s but the price is in %s, and no %s/%s rate is on file to "
+                                 "translate them (static_data/fx.json)" % (frm, to, frm, to))
+    rate, as_of, kind = held
+    age = fx_age_days(as_of)
+    if age is None or age > MAX_FX_AGE_DAYS:
+        return dict(st, fx_error="statements are in %s but the price is in %s, and the %s/%s rate on file %s, "
+                                 "so it is not used to restate a set of statements"
+                                 % (frm, to, frm, to,
+                                    "carries no date" if age is None else
+                                    "is %d days old, past the %d-day limit" % (age, MAX_FX_AGE_DAYS)))
+    out = dict(st)
+    for k in SERIES:
+        out[k] = {p: v * rate for p, v in (st.get(k) or {}).items()}
+    out["currency"] = to
+    out["fx"] = {
+        "from": frm, "to": to, "rate": rate,
+        "direction": "%s per 1 %s" % (to, frm),
+        "as_of": as_of, "age_days": age, "kind": kind or "spot",
+        "applied_to": "every figure in the statements, earnings per share included; "
+                      "the share count is as filed and is not translated",
+        "basis": "Spot rate on the date above, not the average rate for each reporting year. IAS 21 would "
+                 "translate income at the average rate for the period and the balance sheet at the closing "
+                 "rate; a single spot rate is an approximation, and it moves the whole statement by the same "
+                 "factor, so ratios (margin, return on equity, the earnings multiple) are unchanged by it.",
+        "source": "static_data/fx.json",
+    }
+    return out
 
 
 def as_known_at(st, max_fy):
@@ -581,8 +706,22 @@ def build(as_of=None, write_out=True, quiet=False):
             prepared.append((ex, iso, t, fin, s, st, None))
             continue
         px = s.get("price")
+        # JSE boards quote in cents ("ZAc"): the price becomes rands here, once,
+        # and every model downstream reads this figure and not s["price"].
         unit = 0.01 if (s.get("currency") or "").lower() == "zac" else 1.0
         price = px * unit if isinstance(px, (int, float)) and px > 0 else None
+        # Statements filed in another currency are restated into the currency the
+        # price is in - never the other way round - before the trailing P/E is
+        # taken, so a translated security carries a real multiple into the peer
+        # medians instead of a nonsense one. The cents factor above is applied to
+        # the price alone and the rate below to the statements alone, so the two
+        # never compound.
+        #
+        # Not on a dated backtest run: fx.json holds today's spot rate and no
+        # history, so translating a 2019 statement with it would be a figure from
+        # the future. Those runs keep the old refusal.
+        if not as_of:
+            st = translate_statements(st, price_currency(s))
         eps = ordered(st["eps"])
         pe = price / eps[-1][1] if price and eps and eps[-1][1] > 0 else None
         prepared.append((ex, iso, t, fin, s, st, {"price": price, "pe": pe}))
@@ -678,12 +817,18 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True):
         return rec
 
     price, age = q["price"], price_age(s.get("asOf") or "", s.get("_today"))
-    px_ccy = "ZAR" if (s.get("currency") or "").lower() == "zac" else (s.get("currency") or "")
+    px_ccy = price_currency(s)
+    if st.get("fx_error"):
+        rec["reasons"].append(st["fx_error"])
+        return rec
     if st.get("currency") and px_ccy and st["currency"].upper() != px_ccy.upper():
         rec["reasons"].append("statements are in %s but the price is in %s" % (st["currency"], px_ccy))
         return rec
     rec["price"] = {"value": r2(price, 4), "currency": st["currency"], "as_of": s.get("asOf"),
                     "quoted": s.get("price"), "quoted_unit": s.get("currency")}
+    # Shown on the panel, not hidden: which rate, which way round, and which date.
+    if st.get("fx"):
+        rec["fx_translation"] = st["fx"]
     rf_c = rf.get(iso)
     if not rf_c:
         rec["reasons"].append("no government yield on file for %s" % iso)
