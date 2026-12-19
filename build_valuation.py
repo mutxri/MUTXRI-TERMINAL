@@ -25,6 +25,12 @@ Honesty rules this file keeps:
     at a dated rate from static_data/fx.json, named on the record. No rate on
     file, or one over MAX_FX_AGE_DAYS old, gives NOT RATED and says so; a rate
     is never invented or fetched.
+  * A security that cannot be rated still carries everything that does not depend
+    on a fair value - its last close, its 6-month trend, its quality score, the
+    filing check, the revenue and earnings estimates, the rate any translation
+    used, the other lines it shares its accounts with, and what every model found
+    and where it stopped - plus "needed": what it would take to rate it. None of
+    that is ever a guess: a figure that is not on disk stays absent.
 """
 import json, os, re, statistics, sys, time
 from datetime import date, datetime, timedelta
@@ -451,7 +457,14 @@ def estimates(st, g_lt, guidance):
     # forecasting an earnings fall nothing in the statements points to.
     w = [1, 2, 3][-len(margins):]
     margin = sum(m * k for m, k in zip(margins, w)) / sum(w)
-    shares = st["shares"]
+    # One set of group accounts behind more than one listed line means this
+    # line's share count is NOT the base the group's earnings per share is
+    # struck on, so a forecast EPS divided by it would be overstated by the
+    # very factor the dual-listing guard exists to refuse (Ninety One: 2.9x on
+    # NY1). The revenue and net profit forecasts are group figures and need no
+    # denominator, so they stand; the per-share line is left out instead of
+    # being printed wrong.
+    shares = None if st.get("dlc") else st["shares"]
 
     # Company-guided growth replaces the model for the first forecast year only
     # when the guidance was published with or after the newest reported year;
@@ -490,6 +503,10 @@ def estimates(st, g_lt, guidance):
         "history": hist,
         "forecast": rows,
         "assumptions": {
+            # The statements' own currency. It is not always the one the share
+            # trades in (AngloGold reports in USD and trades in ZAR), so the
+            # reader is told which currency these figures are in.
+            "currency": st.get("currency"),
             "revenue_cagr_pct": r2(cagr * 100, 2),
             "cagr_window": "FY%d to FY%d" % (rev[0][0], rev[-1][0]),
             "start_growth_pct": r2(g0 * 100, 2),
@@ -497,6 +514,11 @@ def estimates(st, g_lt, guidance):
             "range_pct": r2(spread * 100, 2),
             "net_margin_pct": r2(margin * 100, 2),
             "margin_window": "last %d years, newest weighted most" % len(margins),
+            "eps_basis": None if shares else (
+                "no earnings per share: these accounts are filed under more than one listed line and this "
+                "line's share count is not the base the group's own earnings per share is struck on"
+                if st.get("dlc") else
+                "no earnings per share: the number of shares in issue is not on file"),
             "guidance_used": guided_g is not None,
             "guidance_note": guide_note,
             "method": "Growth starts at the historical CAGR and fades in a straight line to the "
@@ -809,6 +831,28 @@ def confidence(n_models, spread_ratio, check_status, extreme, erp_floor):
 
 
 # ------------------------------------------------------------------ main
+def trend_block(q, ex):
+    """The 6-month price trend as a record block, or None.
+
+    It stands on the price history and the exchange's own median alone, so a
+    security the models cannot reach still carries it: the reader of a NOT RATED
+    page learns how the price has behaved even where no fair value exists.
+    It never touches the fair value or the premium/discount.
+    """
+    if not q or "trend_tercile" not in q:
+        return None
+    return {"return_pct": r2(q["trend"] * 100, 1), "vs_market_pct": r2(q["trend_vs_market"] * 100, 1),
+            "tercile": q["trend_tercile"], "exchange": ex, "days": TREND_DAYS,
+            "reading": ["weakest third", "middle third", "strongest third"][q["trend_tercile"]]}
+
+
+def quality_block(fin, st, s):
+    """The quality score, or the unscored stand-in on a dated backtest run."""
+    if s.get("_today"):
+        return {"grade": "unscored", "fscore": None, "flags": []}
+    return quality(fin, st)
+
+
 def price_age(asof, today=None):
     try:
         return ((today or date.today()) - datetime.strptime(asof[:10], "%Y-%m-%d").date()).days
@@ -945,7 +989,7 @@ def build(as_of=None, write_out=True, quiet=False):
         items = [x for x in prepared if x[0] == ex]
         lo, hi = 1.0, 15.0
         def med_up(e):
-            ups = [rec["upside_pct"] for rec in (evaluate(x, e, peers, rf, live=not as_of, use_rim=False) for x in items) if rec.get("upside_pct") is not None]
+            ups = [rec["upside_pct"] for rec in (evaluate(x, e, peers, rf, live=not as_of, use_rim=False, enrich=False) for x in items) if rec.get("upside_pct") is not None]
             return (statistics.median(ups) if len(ups) >= 5 else None), len(ups)
         m_lo, n = med_up(lo)
         if m_lo is None:
@@ -968,7 +1012,9 @@ def build(as_of=None, write_out=True, quiet=False):
     index, counts, recs = [], {}, []
     for x in prepared:
         erp, basis, _n = erps[x[0]]
-        rec = evaluate(x, erp, peers, rf, basis, live=not as_of)
+        # A dated backtest run reads the signal and the upside only, so it does
+        # not pay for the descriptive blocks a written record carries.
+        rec = evaluate(x, erp, peers, rf, basis, live=not as_of, enrich=write_out)
         recs.append(rec)
         if write_out:
             write(x[0], x[2], rec, index, counts)
@@ -982,23 +1028,63 @@ def build(as_of=None, write_out=True, quiet=False):
     return recs
 
 
-def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True):
+def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True, enrich=True):
+    rec = _evaluate(item, erp, peers, rf, erp_basis, live, use_rim, enrich)
+    if not rec.get("needed"):
+        rec.pop("needed", None)
+    return rec
+
+
+def _evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True, enrich=True):
     # live=False means a dated backtest run: see the dividend note below.
+    #
+    # enrich=False is the equity-premium solver's own pass over the board. It
+    # reads upside_pct and nothing else, so the descriptive blocks a NOT RATED
+    # security carries (its last close, trend, quality score, and what each model
+    # found) are not built there. The solved premium is therefore exactly what it
+    # was before those blocks existed, and the solver does not pay for them.
     ex, iso, t, fin, s, st, q = item
     rec = {"ticker": t, "exchange": ex, "name": s.get("name"), "sector": s.get("sector"),
-           "built": time.strftime("%Y-%m-%d %H:%M"), "signal": "NOT RATED", "reasons": []}
+           "built": time.strftime("%Y-%m-%d %H:%M"), "signal": "NOT RATED", "reasons": [], "needed": []}
+    price, age = (q or {}).get("price"), price_age(s.get("asOf") or "", s.get("_today"))
+    px_ccy = price_currency(s)
+    st_ccy = (st or {}).get("currency")
+    ccy_ok = not (st or {}).get("fx_error") and not (st_ccy and px_ccy and st_ccy.upper() != px_ccy.upper())
+
+    # The last close, the 6-month trend, the quality score and the filing check
+    # stand on the price history, the analytics file and the filing alone: none
+    # of them needs a fair value. They are recorded before anything that can hold
+    # the security, so a page that carries NOT RATED still carries them.
+    rec["price"] = {"value": r2(price, 4), "currency": st_ccy if (ccy_ok and st_ccy) else (px_ccy or st_ccy),
+                    "as_of": s.get("asOf"), "quoted": s.get("price"), "quoted_unit": s.get("currency")}
+    rec["trend"] = trend_block(q, ex)
+    # Shown on the panel, not hidden: which rate, which way round, which date,
+    # and which other listed lines share these accounts. Both belong to a held
+    # security as much as to a rated one - more so, since they are why it is held.
+    if (st or {}).get("fx"):
+        rec["fx_translation"] = st["fx"]
+    if (st or {}).get("dlc"):
+        rec["dlc_lines"] = [{"line": nm, "shares": sh, "this_line": nm == fin} for nm, sh in st["dlc"]]
+    if not s.get("_today"):
+        rec["input_check"] = INPUT_CHECKS.get("%s_%s" % (ex, t))
+    # A trailing P/E is price over the EPS the company printed. It needs no model
+    # and no share count, so it is shown wherever both sides are real and in the
+    # same currency.
+    if ccy_ok and q and q.get("pe") is not None:
+        rec["pe"] = r2(q["pe"], 2)
+    # The quality score reads a file, so the premium solver's pass does not take it.
+    if enrich:
+        rec["quality"] = quality_block(fin, st, s)
+
     if not st:
         rec["reasons"].append("no annual statements on file")
-    elif not st.get("shares"):
+        rec["needed"].append("a full-year income statement: the financial statement file on disk for this "
+                             "security carries no annual (FY) column, only interim periods")
+        return rec
+    if not st.get("shares"):
         rec["reasons"].append("shares outstanding not on file")
-    if rec["reasons"]:
-        return rec
-
-    price, age = q["price"], price_age(s.get("asOf") or "", s.get("_today"))
-    px_ccy = price_currency(s)
-    if st.get("fx_error"):
-        rec["reasons"].append(st["fx_error"])
-        return rec
+        rec["needed"].append("the number of shares in issue, which every per-share value is divided by; "
+                             "the revenue and net profit estimates below do not need it and are shown")
     # One set of group accounts behind more than one listed line. Dividing group
     # profit, equity or cash flow by a single line's share count overstates every
     # per share figure, because the printed EPS is struck on the lines together.
@@ -1007,26 +1093,40 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True):
     # the group, and neither is on file. A held security is the honest answer; a
     # confident number built on the wrong denominator is not. This also catches a
     # preference line measured against the ordinary accounts, KPLC's P4 and P7.
+    #
+    # Nothing here says the accounts are wrong: they are the group's own and are
+    # correctly filed. It is the denominator that is missing, so the statements,
+    # the estimates and the quality score below are all sound and are shown.
     if st.get("dlc"):
-        others = ", ".join("%s (%s shares)" % (t, fmt_big(sh))
+        others = ", ".join("%s (%s shares)" % (nm, fmt_big(sh))
                            for nm, sh in st["dlc"] if nm != fin)
         rec["reasons"].append(
             "these accounts are filed under more than one listed line, with a "
             "different share count on each: %s. The figures are the group's, so "
             "dividing them by this line's count alone overstates every per share "
             "figure; the combined base is not on file" % (others or "another line"))
-        return rec
-    if st.get("currency") and px_ccy and st["currency"].upper() != px_ccy.upper():
-        rec["reasons"].append("statements are in %s but the price is in %s" % (st["currency"], px_ccy))
-        return rec
-    rec["price"] = {"value": r2(price, 4), "currency": st["currency"], "as_of": s.get("asOf"),
-                    "quoted": s.get("price"), "quoted_unit": s.get("currency")}
-    # Shown on the panel, not hidden: which rate, which way round, and which date.
-    if st.get("fx"):
-        rec["fx_translation"] = st["fx"]
+        rec["needed"].append("the share base the group's own earnings per share is struck on, across every "
+                             "listed line (%s and this one), or this line's own claim on the group. The "
+                             "accounts below are correct and are the group's; only the denominator is "
+                             "missing" % (others or "the other line"))
+    if st.get("fx_error"):
+        # translate_statements() has already refused and said why. The reason is
+        # recorded and the page still carries everything that does not need the
+        # statements and the price to be in one currency.
+        rec["reasons"].append(st["fx_error"])
+        rec["needed"].append("a %s/%s rate no more than %d days old in static_data/fx.json, to put the "
+                             "statements and the price in one currency; the estimates below are in %s, "
+                             "as filed" % (st_ccy, px_ccy, MAX_FX_AGE_DAYS, st_ccy))
+    elif not ccy_ok:
+        # Fallback for a pair translate_statements() leaves alone entirely.
+        rec["reasons"].append("statements are in %s but the price is in %s" % (st_ccy, px_ccy))
+        rec["needed"].append("the %s to %s rate on the closing date, to put the statements and the price in "
+                             "one currency; the estimates below are in %s, as reported" % (st_ccy, px_ccy, st_ccy))
     rf_c = rf.get(iso)
     if not rf_c:
         rec["reasons"].append("no government yield on file for %s" % iso)
+        rec["needed"].append("a government bond or bill yield for %s, which sets the discount rate every "
+                             "model uses" % iso)
         return rec
     r = (rf_c["yield"] + erp) / 100
     g_lt = min(clamp((rf_c["yield"] - 2) / 100, 0.03, 0.25), r - MIN_SPREAD)
@@ -1055,7 +1155,7 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True):
     # needs no repair either way: it is audited, and pe_model already values on
     # it rather than on anything derived here.
     eps, npf = dict(ordered(st["eps"])), dict(ordered(st["net_profit"]))
-    common = [y for y in eps if y in npf]
+    common = [y for y in eps if y in npf] if st.get("shares") else []
     if common:
         y = max(common)
         implied = npf[y] / st["shares"]
@@ -1074,8 +1174,12 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True):
                                 % (y, eps[y], implied))
     if price is None:
         rec["reasons"].append("no closing price")
+        rec["needed"].append("a closing price for this line: the exchange's board carries no quote for it")
     elif age is None or age > MAX_PRICE_AGE_DAYS:
         rec["reasons"].append("closing price is %s days old" % age)
+        rec["needed"].append("a close no more than %d days old; the last one on file is %s, %s days back, and a "
+                             "premium or discount measured against a stale price is not a current call"
+                             % (MAX_PRICE_AGE_DAYS, s.get("asOf") or "-", age))
 
     guidance = load(os.path.join(GUIDE, "%s_%s.json" % (ex, t)))
     est, why = estimates(st, g_lt, guidance)
@@ -1093,14 +1197,24 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True):
             rec["reasons"].append("held for review: %s net profit %s is not printed in the company's full-year "
                                   "filing on file (%s)" % (chk["fy"], fmt_big(npv) if npv else "-",
                                                            (chk.get("documents") or ["-"])[0].split("/")[-1]))
+            rec["needed"].append("a reading of %s net profit against the company's own full-year filing by a "
+                                 "person; until the figure on file is matched to the document, every model "
+                                 "built on it is held" % chk["fy"])
     if not est:
         rec["reasons"].append(why)
+        rec["needed"].append("three or more consecutive years of reported revenue, with a net profit figure in "
+                             "the same years: a growth rate and a margin cannot be measured from less"
+                             if "three consecutive" in (why or "") else
+                             "revenue and net profit history the estimate can stand on (%s)" % why)
     # Audit 2026-11-28: a trailing P/E under 3 (Kenya Power 1.7, Sanlam 1.7, Calgro
     # 1.8) is almost always a one-off gain or a misstated figure, and every model
     # built on those earnings inherits it. Held until a person checks the year.
     if q.get("pe") is not None and q["pe"] < MIN_OWN_PE:
         rec["reasons"].append("held for review: trailing P/E %.1f implies earnings that are probably one-off "
                               "(a disposal or revaluation gain) or misstated" % q["pe"])
+        rec["needed"].append("a reading of the latest year's net profit by a person: at a trailing P/E of %.1f "
+                             "the market is not pricing these earnings as repeatable, and every model built on "
+                             "them would inherit that" % q["pe"])
     # Net profit above pre-tax or operating profit can only come from gains outside
     # the operating business (a sale of a division, discontinued operations). Audit
     # 2026-11-28: Life Healthcare FY2025 net profit 3,864m on a pre-tax LOSS of 620m
@@ -1108,14 +1222,49 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True):
     oneoff = one_off_earnings(st)
     if oneoff:
         rec["reasons"].append("held for review: " + oneoff)
+        rec["needed"].append("a year of earnings from the operating business: the latest one carries gains "
+                             "that do not repeat, so a value built on it would be too high")
     # statements more than a year behind are not a basis for a current call
     if est and est.get("history") and not s.get("_today"):
         fy_last = int(est["history"][-1]["period"][2:])
         if fy_last < date.today().year - 1:
             rec["reasons"].append("stale: the latest reported year is FY%d" % fy_last)
+            rec["needed"].append("the FY%d annual report: the newest full year on file is FY%d, and a call "
+                                 "made on it would be at least a year behind the company"
+                                 % (date.today().year - 1, fy_last))
+
+    # Each model's value, and the reason it could or could not run, stands on the
+    # statements alone; so does the quality score. A security held for review is
+    # told exactly what every model found, because that is what a reader needs in
+    # order to judge the hold. The fair value, the premium or discount and the
+    # signal still need the two-model quorum, which is below the gate: nothing
+    # here can produce one.
+    # A line whose share count is not the base its own earnings per share is
+    # struck on (st["dlc"]) is not runnable either: every per-share model would
+    # divide by the wrong denominator, which is the guard's whole point.
+    runnable = bool(st.get("shares")) and price is not None and ccy_ok and not st.get("dlc")
+    is_fin = bool(FINANCIAL_SECTOR.search(s.get("sector") or ""))
+    models, vals = {}, []
+    if runnable and (enrich or not rec["reasons"]):
+        models, vals = run_models(ex, t, s, st, q, r, g_lt, est, peers, price, live, is_fin, use_rim)
+        rec["models"] = models
+        if len(vals) < 2:
+            rec["reasons"].append("only %d valuation model could run; two are needed" % len(vals))
+            rec["needed"].append("a second model that can run on these statements; each of the others stopped "
+                                 "where the statements ran out, not at a view on the company")
+            for m in models.values():
+                if not m["value"]:
+                    rec["needed"].append("%s - %s" % (m["label"], (m.get("why") or "no positive value").rstrip(".")))
+    qual = rec.get("quality")
+    if qual is None and (enrich or not rec["reasons"]):
+        qual = rec["quality"] = quality_block(fin, st, s)
     if rec["reasons"]:
         return rec
+    return _rate(rec, item, erp_basis, est, qual, vals, price, is_fin)
 
+
+def run_models(ex, t, s, st, q, r, g_lt, est, peers, price, live, is_fin, use_rim=True):
+    """({key: model block}, [usable values]) for one security."""
     sec_pe = peers.get((ex, s.get("sector") or ""), [])
     if len(sec_pe) >= 4:
         peer_pe, peer_basis = statistics.median(sec_pe), "%s sector median (%d peers)" % (s.get("sector"), len(sec_pe))
@@ -1124,14 +1273,16 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True):
         peer_pe = statistics.median(allp) if len(allp) >= 8 else None
         peer_basis = "%s market median (%d stocks)" % (ex, len(allp))
 
-    is_fin = bool(FINANCIAL_SECTOR.search(s.get("sector") or ""))
     models = {}
     # Residual income stands in for the cash flow model, and ONLY there: it is
     # registered for exactly the securities dcf() is withheld from.
     rim_slot = ((("rim", "Residual income", lambda: rim_model(st, r)),)
                 if (is_fin and RIM_ENABLED and use_rim) else ())
     for key, label, fn in (
-        ("dcf", "Discounted free cash flow", (lambda: (None, "not used for banks and insurers: their operating cash flow moves with deposits and claims")) if is_fin else (lambda: dcf(st, r, g_lt, est))),
+        ("dcf", "Discounted free cash flow",
+         (lambda: (None, "not used for banks and insurers: their operating cash flow moves with deposits and claims")) if is_fin
+         else (lambda: dcf(st, r, g_lt, est)) if est
+         else (lambda: (None, "no revenue estimates to build a cash flow path on"))),
         ("pe", "Peer earnings multiple", lambda: pe_model(st, peer_pe, peer_basis, q.get("pe"))),
         ("pb", "Justified price to book", lambda: pb_model(st, r, g_lt)),) + rim_slot + (
         # as_of means a backtest. The dividend file is today's only, with no
@@ -1159,33 +1310,31 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True):
             models[key] = {"label": label, "value": None, "why": why or "model gave no positive value"}
     # One model far from the others: with three or more, drop the one furthest
     # (in log terms) from the median of the rest, once, and say so.
-    live = {k: m["value"] for k, m in models.items() if m["value"]}
-    if len(live) >= 3 and max(live.values()) / min(live.values()) > OUTLIER_SPREAD:
+    usable = {k: m["value"] for k, m in models.items() if m["value"]}
+    if len(usable) >= 3 and max(usable.values()) / min(usable.values()) > OUTLIER_SPREAD:
         import math
         def dist(k):
-            rest = [v for kk, v in live.items() if kk != k]
-            return abs(math.log(live[k] / statistics.median(rest)))
-        worst = max(live, key=dist)
+            rest = [v for kk, v in usable.items() if kk != k]
+            return abs(math.log(usable[k] / statistics.median(rest)))
+        worst = max(usable, key=dist)
         m = models[worst]
         models[worst] = {"label": m["label"], "value": None, "excluded_value": m["value"], "inputs": m["inputs"],
                          "why": "excluded as an outlier: furthest from the other models"}
-    vals = [m["value"] for m in models.values() if m["value"]]
-    rec["models"] = models
-    qual = quality(fin, st) if not s.get("_today") else {"grade": "unscored", "fscore": None, "flags": []}
-    rec["quality"] = qual
-    if len(vals) < 2:
-        rec["reasons"].append("only %d valuation model could run; two are needed" % len(vals))
-        return rec
+    return models, [m["value"] for m in models.values() if m["value"]]
 
+
+def _rate(rec, item, erp_basis, est, qual, vals, price, is_fin):
+    """The fair value, the premium or discount, the signal and its confidence.
+
+    Only reached when nothing held the security: rec["reasons"] is empty and at
+    least two independent models produced a value.
+    """
+    ex, iso, t, fin, s, st, q = item
+    r = rec["discount_rate"]["pct"] / 100
     fair = statistics.median(vals)
     spread_ratio = max(vals) / min(vals)
     upside = fair / price - 1
-    trend = None
-    if "trend_tercile" in q:
-        trend = {"return_pct": r2(q["trend"] * 100, 1), "vs_market_pct": r2(q["trend_vs_market"] * 100, 1),
-                 "tercile": q["trend_tercile"], "exchange": ex, "days": TREND_DAYS,
-                 "reading": ["weakest third", "middle third", "strongest third"][q["trend_tercile"]]}
-    rec["trend"] = trend
+    trend = rec["trend"] = rec.get("trend") or trend_block(q, ex)
     sig, notes = signal(upside, "unscored" if is_fin else qual["grade"], spread_ratio, trend)
     # A buy call cannot sit on top of estimates that forecast a loss next year.
     nxt = (est.get("forecast") or [{}])[0].get("net_profit")
