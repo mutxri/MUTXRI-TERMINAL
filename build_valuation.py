@@ -150,6 +150,65 @@ def fy(p):
     return int(m.group(1)) if m else None
 
 
+_DLC = None
+
+
+def dlc_groups():
+    """Statements that appear under more than one ticker, keyed by ticker.
+
+    A dual listed company keeps one set of group accounts behind two listed
+    lines, and files the same figures under both. Ninety One is the case that
+    forced this: NY1 and N91 both carry revenue 763.3m, net profit 153.5m and
+    EPS 0.171, against share counts of 327.0m and 625.5m. The printed EPS is
+    struck on the two lines together, about 897m shares, so dividing group
+    profit, equity or cash flow by either line on its own overstates every per
+    share figure, by 2.9x for NY1 and 1.5x for N91. That is how a 32.50 share
+    came to carry a fair value of 190.77.
+
+    The earnings multiple is unharmed, since it reads the printed EPS, which is
+    already on the right base. It is the book value and cash flow models that
+    break, and the outlier rule then drops the sound multiple as the one
+    furthest from the median of the two broken ones.
+
+    Returns {ticker: (fingerprint, [(ticker, shares), ...])} for the groups
+    where the figures match but the share counts do not.
+    """
+    global _DLC
+    if _DLC is not None:
+        return _DLC
+    seen = {}
+    try:
+        names = os.listdir(os.path.join(SD, "financials"))
+    except OSError:
+        names = []
+    for fn in names:
+        if not fn.endswith("__income.json") or fn.startswith("_backup"):
+            continue
+        r = load(os.path.join(SD, "financials", fn)) or {}
+        rows = r.get("rows")
+        if not isinstance(rows, list):
+            continue
+        key = []
+        for row in rows:
+            lab = str(row.get("label") or "").strip().lower()
+            if lab in ("revenue", "net profit", "profit before tax"):
+                key.append((lab, tuple(row.get("values") or ())))
+        sh = r.get("sharesOutstanding")
+        if len(key) < 2 or not sh:
+            continue
+        seen.setdefault((r.get("currency"), tuple(sorted(key))), []).append(
+            (fn[:-len("__income.json")], float(sh)))
+    _DLC = {}
+    for fp, members in seen.items():
+        if len(members) < 2:
+            continue
+        if len({sh for _, sh in members}) < 2:
+            continue      # same figures AND same count: not this problem
+        for tk, _ in members:
+            _DLC[tk] = (fp, sorted(members))
+    return _DLC
+
+
 def statements(ticker):
     base = os.path.join(SD, "financials", ticker + "__%s.json")
     inc, bal, cfs = (load(base % s) for s in ("income", "balance", "cashflow"))
@@ -179,6 +238,7 @@ def statements(ticker):
                 divmerge[p] = max(divmerge.get(p, 0.0), abs(v))
     div = [divmerge.get(p) for p in pc] if divmerge else None
     shares = inc.get("sharesOutstanding") or (bal or {}).get("sharesOutstanding")
+    dlc = dlc_groups().get(ticker)
     shares_basis = "as filed"
     if not shares:
         # Implied from the issuer's own figures: net profit / printed EPS, newest
@@ -192,6 +252,7 @@ def statements(ticker):
     return {
         "currency": inc.get("currency"),
         "shares_basis": shares_basis,
+        "dlc": dlc[1] if dlc else None,
         "shares": shares,
         "source_url": inc.get("source_url"),
         "revenue": series(pi, pick(ri, "Revenue", "Insurance Revenue", "Revenue From Contracts With Customers")),
@@ -937,6 +998,23 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True, use_rim=True):
     px_ccy = price_currency(s)
     if st.get("fx_error"):
         rec["reasons"].append(st["fx_error"])
+        return rec
+    # One set of group accounts behind more than one listed line. Dividing group
+    # profit, equity or cash flow by a single line's share count overstates every
+    # per share figure, because the printed EPS is struck on the lines together.
+    # Ninety One is the worked case: a 32.50 share carried a fair value of 190.77.
+    # Valuing this properly needs the combined base, or each line's own claim on
+    # the group, and neither is on file. A held security is the honest answer; a
+    # confident number built on the wrong denominator is not. This also catches a
+    # preference line measured against the ordinary accounts, KPLC's P4 and P7.
+    if st.get("dlc"):
+        others = ", ".join("%s (%s shares)" % (t, fmt_big(sh))
+                           for nm, sh in st["dlc"] if nm != fin)
+        rec["reasons"].append(
+            "these accounts are filed under more than one listed line, with a "
+            "different share count on each: %s. The figures are the group's, so "
+            "dividing them by this line's count alone overstates every per share "
+            "figure; the combined base is not on file" % (others or "another line"))
         return rec
     if st.get("currency") and px_ccy and st["currency"].upper() != px_ccy.upper():
         rec["reasons"].append("statements are in %s but the price is in %s" % (st["currency"], px_ccy))
