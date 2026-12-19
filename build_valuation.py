@@ -692,15 +692,46 @@ def evaluate(item, erp, peers, rf, erp_basis="fixed", live=True):
     g_lt = min(clamp((rf_c["yield"] - 2) / 100, 0.03, 0.25), r - MIN_SPREAD)
     rec["discount_rate"] = {"pct": r2(r * 100, 2), "risk_free": rf_c, "equity_risk_premium_pct": erp, "premium_basis": erp_basis}
 
-    # unit check: printed EPS against net profit / shares
+    # Scale check: the EPS the company printed against net profit / shares.
+    #
+    # These are not the same measure and are not meant to agree. IAS 33 computes
+    # basic EPS on the profit attributable to ordinary equity holders of the
+    # parent, over the weighted average number of ordinary shares in issue
+    # during the year. This ratio uses consolidated profit, which still carries
+    # the non-controlling interests, over the share count on file at the period
+    # end. A group that owns 60% of its subsidiaries reports a gap of exactly
+    # that shape and is correctly stated. Preference dividends come out of the
+    # numerator too, and shares issued mid-year pull the two denominators apart.
+    #
+    # The old test allowed a flat 43% either way and then refused to rate the
+    # security, which failed Unga, Car & General, TPS Eastern Africa, Crown,
+    # Centum and Home Afrika for reporting their own minorities honestly. Unga
+    # prints EPS 3.27 on group profit of 404.6m against 75.7m shares; the
+    # residual is its minorities, not an error.
+    #
+    # What is worth catching is a share count or a statement scale wrong by an
+    # order of magnitude, because the dividend and cash flow models divide by
+    # that count. A minority holding cannot produce a tenfold gap. The filed EPS
+    # needs no repair either way: it is audited, and pe_model already values on
+    # it rather than on anything derived here.
     eps, npf = dict(ordered(st["eps"])), dict(ordered(st["net_profit"]))
     common = [y for y in eps if y in npf]
     if common:
         y = max(common)
         implied = npf[y] / st["shares"]
-        if eps[y] and implied and not (0.7 < implied / eps[y] < 1.43):
-            rec["reasons"].append("EPS %.3f does not match net profit / shares %.3f for FY%d (unit mismatch)"
-                                  % (eps[y], implied, y))
+        ratio = implied / eps[y] if eps[y] and implied else None
+        if ratio is not None and not (0.1 < ratio < 10.0):
+            rec["reasons"].append("FY%d EPS %.3f against net profit / shares %.3f is a factor of %.0f apart, "
+                                  "which the interests of a minority cannot account for; the share count or "
+                                  "the scale of the statements is wrong"
+                                  % (y, eps[y], implied, max(ratio, 1 / ratio)))
+        elif ratio is not None and not (0.7 < ratio < 1.43):
+            rec["eps_basis"] = ("FY%d EPS of %.3f is the figure the company printed, on the profit "
+                                "belonging to its ordinary shareholders. Consolidated profit over the "
+                                "shares on file gives %.3f; the difference is what belongs to minority "
+                                "holdings in the group, and to any preference dividend. The earnings "
+                                "multiple uses the printed figure."
+                                % (y, eps[y], implied))
     if price is None:
         rec["reasons"].append("no closing price")
     elif age is None or age > MAX_PRICE_AGE_DAYS:
