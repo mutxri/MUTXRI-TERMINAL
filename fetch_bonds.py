@@ -242,6 +242,7 @@ def fetch_cbk_bonds():
 # its ISIN, dates, coupon and, where it traded, its yield and price.
 NSE_STATS_URL = "https://www.nse.co.ke/dataservices/market-statistics/"
 NSE_CORP_SRC = "Nairobi Securities Exchange - daily bond price list, corporate board"
+NSE_TSY_SRC = "Nairobi Securities Exchange - daily bond price list, government board"
 
 # The price list's columns, left to right. The parser does not hardcode where
 # they sit: it reads the header's own x positions and maps them onto this order,
@@ -325,16 +326,151 @@ def _nse_cell(cols, x):
     return found
 
 
-def fetch_nse_corporate():
-    """Every corporate note on the exchange's board, with its own terms.
+# The board's own section headings. A row means nothing without the heading it
+# sits under: the same bond appears again lower down as a repo trade, at a
+# different rate, and reading that rate as the bond's yield would be wrong.
+_NSE_SEC_SOV = re.compile(
+    r"^(THREE|FIVE|TEN|FIFTEEN|TWENTY FIVE|TWENTY|THIRTY) YEAR BONDS?$", re.I)
+_NSE_SEC_IFB = re.compile(r"^INFRASTRUCTURE BONDS$", re.I)
+_NSE_SEC_REPO = re.compile(r"SELL\s*/\s*BUY\s*BACK", re.I)
+_NSE_SEC_CORP = re.compile(r"^CORPORATE BONDS$", re.I)
+_NSE_SEC_SUST = re.compile(r"^SUSTAINABLE FINANCE BONDS$", re.I)
+_NSE_ANY_SEC = re.compile(r"^((THREE|FIVE|TEN|FIFTEEN|TWENTY FIVE|TWENTY|THIRTY) YEAR BONDS?"
+                          r"|INFRASTRUCTURE BONDS|CORPORATE BONDS|SUSTAINABLE FINANCE BONDS"
+                          r"|BONDS LISTED.*|.*SELL\s*/\s*BUY\s*BACK.*)$", re.I)
 
-    Two sections carry corporates, "CORPORATE BONDS" and "SUSTAINABLE FINANCE
-    BONDS"; both are taken, and the section is recorded so a sustainability note
-    is not quietly presented as an ordinary one.
 
-    A note that did not trade has no yield and no price of its own. Rather than
-    carry its last traded price forward as though it were today's, the row says
-    which date that price belongs to, and a note with no price at all says so."""
+def _nse_board_rows(doc, cols):
+    """Walk the whole price list in reading order and hand back every priced row
+    with the section it belongs to.
+
+    Sections run across page breaks: the repo table starts on page one and
+    carries on over page two, so a per-page reading would take its continuation
+    rows for instruments. The section is therefore tracked document-wide."""
+    section = None
+    for pno in range(doc.page_count):
+        words = doc[pno].get_text("words")
+        groups, anchors = [], []
+        # cluster into the rows a reader sees: the coupon column is typeset a
+        # fraction of a point below the rest of its own row, so rounding the
+        # position splits the coupon off and the bond silently loses its rate
+        for w in sorted(words, key=lambda w: (w[1], w[0])):
+            if anchors and w[1] - anchors[-1] <= 2.0:
+                groups[-1][1].append(w)
+            else:
+                anchors.append(w[1])
+                groups.append((w[1], [w]))
+        prev_left = ""
+        for _, ws in groups:
+            left = " ".join(x[4] for x in sorted([x for x in ws if x[0] < 120.0],
+                                                 key=lambda x: x[0])).strip()
+            rec = {}
+            for w in ws:
+                if w[0] < 120.0:
+                    continue
+                c = _nse_cell(cols, w[0])
+                if c:
+                    rec[c] = (rec.get(c, "") + " " + w[4]).strip()
+
+            head = left.upper().strip()
+            if _NSE_SEC_SOV.match(head):
+                section = "sovereign"
+            elif _NSE_SEC_IFB.match(head):
+                section = "infrastructure"
+            elif _NSE_SEC_REPO.search(head):
+                section = "repo"
+            elif _NSE_SEC_CORP.match(head):
+                section = "corporate"
+            elif _NSE_SEC_SUST.match(head):
+                section = "sustainable"
+
+            isin = rec.get("isin", "")
+            if re.fullmatch(r"KE\d{10}", isin):
+                yield section, left, prev_left, rec
+            elif left and not rec:
+                prev_left = left
+
+
+def _nse_num(s):
+    """A board figure. The thousands separators are the board's, not a decimal."""
+    return fnum(str(s or "").replace(",", ""))
+
+
+def _nse_build(section, code, name, recs, asof, url):
+    """One bond from however many rows the board gave it.
+
+    The government sections print one row per trade, not one per bond: a single
+    infrastructure bond traded seven times in a day across more than two points
+    of yield. The rows are ordered by yield rather than by time, so neither the
+    first nor the last is the closing trade, and picking one would be choosing
+    an extreme and calling it the price. They are combined by value traded,
+    which is what a day's yield on a bond means, and the spread is reported
+    rather than hidden behind the average."""
+    rec = recs[0]
+    issue = _nse_date(rec.get("issue", ""))
+    mat = _nse_date(rec.get("maturity", ""))
+    floating = "VARIABLE" in (rec.get("coupon_type", "") or "").upper()
+    coupon = None if floating else _nse_num(rec.get("coupon_rate"))
+
+    trades = []
+    for r in recs:
+        y = _nse_num(r.get("traded_yield"))
+        v = _nse_num(r.get("value_traded"))
+        px = _nse_num(r.get("clean"))
+        if y is not None:
+            trades.append((y, px, v if (v and v > 0) else None))
+
+    notes = ["the exchange's own board for %s" % asof.isoformat()]
+    if section == "sustainable":
+        notes.append("listed under the board's sustainable finance section")
+    if section == "infrastructure":
+        notes.append("an infrastructure bond: the interest is tax exempt in Kenya, so "
+                     "this yield is not comparable like for like with a taxed one")
+    if floating:
+        notes.append("the coupon floats (%s), so there is no fixed rate to show"
+                     % (rec.get("coupon_rate") or "formula not printed"))
+
+    yld = price = None
+    if trades:
+        weights = [v for _, _, v in trades]
+        if len(trades) > 1 and all(w for w in weights):
+            tv = sum(weights)
+            yld = sum(y * v for y, _, v in trades) / tv
+            pxs = [(px, v) for _, px, v in trades if px is not None]
+            price = (sum(px * v for px, v in pxs) / sum(v for _, v in pxs)) if pxs else None
+            lo, hi = min(y for y, _, _ in trades), max(y for y, _, _ in trades)
+            notes.append("%d trades on the day, weighted by value; they ran from %.4g%% "
+                         "to %.4g%% and this is the weighted yield, not a single trade"
+                         % (len(trades), lo, hi))
+        else:
+            yld, px0, _ = trades[0]
+            price = px0
+            if len(trades) > 1:
+                notes.append("%d trades on the day, but the board prints no value for "
+                             "every one, so they cannot be weighted; the first is shown"
+                             % len(trades))
+    else:
+        prev_px = _nse_num(rec.get("previous"))
+        if prev_px is not None:
+            price = prev_px
+            notes.append("it did not trade on this board, so the price is the last one "
+                         "printed for it and the yield is left empty rather than computed "
+                         "from a stale price")
+        else:
+            notes.append("it is listed but carries no price on this board, so none is shown")
+
+    return row(
+        exchange="NSE", currency="KES",
+        instrument=name or code, symbol=rec.get("isin", ""),
+        type="corporate" if section in ("corporate", "sustainable") else "sovereign",
+        tenor=_nse_tenor(issue, mat), coupon=coupon, maturity=iso(mat),
+        yld=yld, price=price, asOf=asof.isoformat(),
+        source=NSE_CORP_SRC if section in ("corporate", "sustainable") else NSE_TSY_SRC,
+        source_url=url, reason="; ".join(notes))
+
+
+def _nse_board(keep):
+    """Rows from the exchange's daily bond price list, for the wanted sections."""
     try:
         import fitz  # PyMuPDF: the board is a PDF, and its columns matter
     except ImportError as e:
@@ -348,99 +484,50 @@ def fetch_nse_corporate():
     asof = _nse_pdf_asof(url, doc)
     cols = _nse_columns(doc)
 
-    out = []
-    for pno in range(doc.page_count):
-        words = doc[pno].get_text("words")
-        start = None
-        for w in words:
-            if w[4].upper() == "CORPORATE":
-                start = w[1]
-                break
-        if start is None:
+    order, grouped = [], {}
+    for section, code, name, rec in _nse_board_rows(doc, cols):
+        if section not in keep:
             continue
-        stop = 1e9
-        for w in words:
-            if w[1] > start and w[4].upper() in ("KEY", "Turnover".upper()):
-                stop = min(stop, w[1])
-
-        # Group the section's words into the rows a reader sees. The coupon
-        # column is typeset a fraction of a point lower than the rest of its own
-        # row, so rounding the y splits the coupon off and the note silently
-        # loses its rate: cluster on a tolerance instead.
-        rows, lefts, section = {}, {}, {}
-        anchors = []
-        for w in sorted([w for w in words if start <= w[1] <= stop], key=lambda w: (w[1], w[0])):
-            if anchors and w[1] - anchors[-1] <= 2.0:
-                key = anchors[-1]
-            else:
-                anchors.append(w[1])
-                key = w[1]
-            if w[0] < 120.0:
-                lefts.setdefault(key, []).append(w[4])
-            else:
-                rows.setdefault(key, []).append(w)
-        current = "corporate bonds"
-        for key in sorted(lefts):
-            joined = " ".join(lefts[key]).upper()
-            if "SUSTAINABLE FINANCE" in joined:
-                current = "sustainable finance bonds"
-            section[key] = current
-
-        ordered = sorted(rows)
-        for key in ordered:
-            rec = {}
-            for w in rows[key]:
-                c = _nse_cell(cols, w[0])
-                if c:
-                    rec[c] = (rec.get(c, "") + " " + w[4]).strip()
-            isin = rec.get("isin", "")
-            if not re.fullmatch(r"KE\d{10}", isin):
-                continue
-
-            # the code sits on the figures' own line; the name on the line above
-            code = " ".join(lefts.get(key, [])).strip()
+        # A government line carries its own issue number on the figures row, so
+        # the line above it is the section heading, not a name. A corporate note
+        # carries its name there. Taking the heading would title every bond
+        # "TEN YEAR BONDS".
+        if _NSE_ANY_SEC.match((name or "").upper().strip()):
             name = ""
-            for prev in reversed([k for k in sorted(lefts) if k < key]):
-                cand = " ".join(lefts[prev]).strip()
-                if cand and cand.upper() not in ("CORPORATE BONDS", "SUSTAINABLE FINANCE BONDS"):
-                    name = cand
-                    break
-            if not name:
-                name = code
+        key = (section, rec.get("isin", ""))
+        if key not in grouped:
+            grouped[key] = (code, name, [])
+            order.append(key)
+        grouped[key][2].append(rec)
 
-            issue = _nse_date(rec.get("issue", ""))
-            mat = _nse_date(rec.get("maturity", ""))
-            floating = "VARIABLE" in (rec.get("coupon_type", "") or "").upper()
-            coupon = None if floating else fnum(rec.get("coupon_rate"))
-
-            clean = fnum(rec.get("clean"))
-            prev_px = fnum(rec.get("previous"))
-            yld = fnum(rec.get("traded_yield"))
-            notes = ["the exchange's own board for %s" % asof.isoformat()]
-            if section.get(key) == "sustainable finance bonds":
-                notes.append("listed under the board's sustainable finance section")
-            if floating:
-                notes.append("the coupon floats (%s), so there is no fixed rate to show"
-                             % (rec.get("coupon_rate") or "formula not printed"))
-            if clean is not None:
-                price = clean
-            elif prev_px is not None:
-                price = prev_px
-                yld = None
-                notes.append("it did not trade on this board, so the price is the last "
-                             "one printed for it and the yield is left empty rather than "
-                             "computed from a stale price")
-            else:
-                price = None
-                notes.append("it is listed but carries no price on this board, so none is shown")
-
-            out.append(row(
-                exchange="NSE", currency="KES", instrument=name, symbol=isin,
-                type="corporate", tenor=_nse_tenor(issue, mat), coupon=coupon,
-                maturity=iso(mat), yld=yld, price=price, asOf=asof.isoformat(),
-                source=NSE_CORP_SRC, source_url=url,
-                reason="; ".join(notes)))
+    out = []
+    for key in order:
+        code, name, recs = grouped[key]
+        out.append(_nse_build(key[0], code, name, recs, asof, url))
     return out
+
+
+def fetch_nse_corporate():
+    """Every corporate note on the exchange's board, with its own terms.
+
+    Two sections carry corporates, "CORPORATE BONDS" and "SUSTAINABLE FINANCE
+    BONDS"; both are taken, and the section is recorded so a sustainability note
+    is not quietly presented as an ordinary one."""
+    return _nse_board(("corporate", "sustainable"))
+
+
+def fetch_nse_treasury():
+    """Listed government paper, priced by the market rather than at auction.
+
+    The CBK source above gives the yield struck when a bond was issued or
+    reopened, which for an older line is years stale. This is the same bond as
+    the market prices it today.
+
+    The repo table is deliberately left out. Its rows are single sell/buy back
+    transactions, not instruments: the same bond appears in it more than once,
+    at a different rate each time, and that rate prices a financing trade rather
+    than the bond."""
+    return _nse_board(("sovereign", "infrastructure"))
 
 
 def _nse_date(s):
@@ -767,7 +854,20 @@ def load_existing():
 
 
 def identity(r):
-    return (str(r.get("exchange", "")).upper(), norm(r.get("instrument", "")))
+    """What makes two rows the same instrument.
+
+    An ISIN names a security; a label does not. The central bank writes one bond
+    "FXD3/2019/015 (15y)" and the exchange writes it "FXD3/2019/15Yr", so keying
+    on the label alone put the same bond on the board twice, once at the yield
+    struck at its auction and once at the yield it traded at today. On one line
+    that was fourteen point three against twelve point three, both current, two
+    years apart in age and contradicting each other. Where a row carries an
+    ISIN, that is the identity, and the newly sourced row replaces the old."""
+    ex = str(r.get("exchange", "")).upper()
+    sym = str(r.get("symbol") or "").strip().upper()
+    if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", sym):
+        return (ex, sym)
+    return (ex, norm(r.get("instrument", "")))
 
 
 # specific, named reasons for the curated instruments no free source re-confirms
@@ -926,6 +1026,31 @@ def main():
     except Exception as e:  # noqa: BLE001
         findings.append("NSE corporate bond board source failed this run: %s" % str(e)[:160])
         print("  NSE  NSE corporate bond board            FAILED: %s" % str(e)[:110], flush=True)
+
+    # The same price list carries the listed government paper. The CBK table
+    # above gives the yield struck when a bond was issued or reopened, which on
+    # an older line is years old; this is the same bond as the market prices it
+    # today. Where both describe one ISIN the auction row is dropped rather than
+    # carried alongside, because two rows for one bond at two yields is not a
+    # fuller board, it is a board that contradicts itself.
+    try:
+        ktsy = fetch_nse_treasury()
+        priced = {r["symbol"] for r in ktsy if r.get("symbol")}
+        superseded = [r for r in new_rows
+                      if str(r.get("exchange")) == "NSE" and r.get("symbol") in priced]
+        if superseded:
+            new_rows = [r for r in new_rows if r not in superseded]
+            findings.append(
+                "NSE: %d CBK auction row(s) superseded by the exchange's dated price "
+                "list for the same ISIN (auction yield replaced by the traded one)"
+                % len(superseded))
+        new_rows += ktsy
+        print("  NSE  NSE government bond board           %d row(s)%s" % (
+            len(ktsy), (" (%d auction row(s) superseded)" % len(superseded)) if superseded else ""),
+            flush=True)
+    except Exception as e:  # noqa: BLE001
+        findings.append("NSE government bond board source failed this run: %s" % str(e)[:160])
+        print("  NSE  NSE government bond board           FAILED: %s" % str(e)[:110], flush=True)
 
     new_rows += step("NGX", "CBN NTB (JSON)", fetch_cbn_ntb)
     try:
