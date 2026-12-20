@@ -779,28 +779,97 @@ def declared_dps(ex, ticker):
     return sorted(out)
 
 
+def dividend_funding(st, dps):
+    """Return on equity, and what share of earnings the dividend takes.
+
+    A perpetual growth model pays for its growth out of what the company keeps.
+    The ceiling is therefore return on equity times the retained share, the
+    sustainable growth rate, and a dividend bigger than earnings retains
+    nothing at all."""
+    eq = dict(ordered(st["equity"]))
+    npf = dict(ordered(st["net_profit"]))
+    yrs = [y for y in sorted(eq) if y in npf and eq[y] > 0][-3:]
+    if len(yrs) < 2 or not st.get("shares"):
+        return None, None, None
+    roe = statistics.median(npf[y] / eq[y] for y in yrs)
+    # Earnings are often filed a year ahead of equity. Judge the dividend against
+    # the newest profit actually on file, not against whichever year happens to
+    # have a balance sheet beside it: on Williamson Tea those were different
+    # years, and the older one was a loss.
+    ey = max(npf)
+    eps = npf[ey] / st["shares"]
+    if not dps:
+        return roe, None, ey
+    if eps <= 0:
+        return roe, float("inf"), ey      # a dividend paid out of a loss funds nothing
+    return roe, dps / eps, ey
+
+
+def ddm_growth(st, r, g_lt, dps):
+    """The growth a dividend can actually sustain, or a refusal.
+
+    audit 2026-12-20: nothing here tested whether the dividend could be paid out
+    of earnings, let alone grown. Four NSE securities were being valued on a
+    dividend larger than their whole profit, compounding at seven percent for
+    ever: Williamson Tea paying two and a half times earnings, BAT Kenya a
+    third more than earnings and carrying a fair value of 1,055 against a
+    market of 485. The arithmetic is unforgiving because the denominator is
+    r - g, so a few points of unearned growth multiply the answer rather than
+    nudging it."""
+    roe, payout, y = dividend_funding(st, dps)
+    cap = r - MIN_SPREAD
+    if payout is None:
+        return min(g_lt, cap), None, None
+    if payout == float("inf"):
+        return None, payout, (
+            "the company lost money in FY%d and paid %.3f a share anyway; a perpetual growth "
+            "model funds its growth out of retained earnings, and a dividend paid out of a "
+            "loss retains nothing, so the model does not apply to this security" % (y, dps))
+    if payout >= 1.0:
+        return None, payout, (
+            "the dividend of %.3f a share is %.0f%% of FY%d earnings per share; a perpetual "
+            "growth model funds its growth out of what is retained, and nothing is being "
+            "retained here, so the model does not apply to this security"
+            % (dps, payout * 100, y))
+    sgr = roe * (1.0 - payout) if roe is not None else None
+    g = min(g_lt, cap)
+    if sgr is not None and sgr < g:
+        return sgr, payout, None
+    return g, payout, None
+
+
 def ddm(st, r, g_lt, declared=()):
     all_years = ordered(st["dividends"])
     d = [(y, v) for y, v in all_years if v > 0]
     # the newest year on file must itself carry a dividend, and at least two years must
     if len(d) >= 2 and all_years and all_years[-1][1] > 0:
-        g = min(g_lt, r - MIN_SPREAD)
         dps = d[-1][1] / st["shares"]
+        g, payout, refuse = ddm_growth(st, r, g_lt, dps)
+        if refuse:
+            return None, refuse
         return {"value": dps * (1 + g) / (r - g), "inputs": "dividends paid in cash during FY%d, %.3f a share "
-                "(cash paid lags the dividend declared), grown %.1f%%, discount %.1f%%"
-                % (d[-1][0], dps, g * 100, r * 100)}, None
+                "(cash paid lags the dividend declared), grown %.1f%%%s, discount %.1f%%"
+                % (d[-1][0], dps, g * 100,
+                   (" (capped at what %.0f%% of earnings paid out leaves the company able to fund)"
+                    % (payout * 100)) if payout is not None and g < min(g_lt, r - MIN_SPREAD) - 1e-9 else "",
+                   r * 100)}, None
     # The cash statement does not carry the dividend. Use the amount the issuer
     # announced, which is the per-share figure the model wants anyway.
     if len(declared) >= 2:
         newest = declared[-1][0]
         if newest < date.today().year - 2:
             return None, ("the last dividend declared was for %d, too old to value on" % newest)
-        g = min(g_lt, r - MIN_SPREAD)
         dps = declared[-1][1]
+        g, payout, refuse = ddm_growth(st, r, g_lt, dps)
+        if refuse:
+            return None, refuse
         return {"value": dps * (1 + g) / (r - g), "inputs": "dividends declared per share for %d, "
                 "%.3f a share, from the issuer's own exchange announcements "
-                "(%d years on file), grown %.1f%%, discount %.1f%%"
-                % (newest, dps, len(declared), g * 100, r * 100)}, None
+                "(%d years on file), grown %.1f%%%s, discount %.1f%%"
+                % (newest, dps, len(declared), g * 100,
+                   (" (capped at what %.0f%% of earnings paid out leaves the company able to fund)"
+                    % (payout * 100)) if payout is not None and g < min(g_lt, r - MIN_SPREAD) - 1e-9 else "",
+                   r * 100)}, None
     return None, "fewer than two years of dividends paid"
 
 
@@ -935,6 +1004,24 @@ def close_on(path, day):
             if best is None or t[:10] > best[0]:
                 best = (t[:10], float(c))
     return best
+
+
+def check_badge(c):
+    """What the board column should say about the inputs behind a rating.
+
+    audit 2026-12-20: "Differs" was shown for any unconfirmed figure, so KCB and
+    NCBA wore the same amber badge as a security whose profit could not be found
+    at all. Their net profit IS printed in the audited accounts; what does not
+    tie is revenue, because a Kenyan bank files on the Central Bank template,
+    which prints interest income and net interest income and never a line called
+    revenue. Net profit is the figure the rating is built on, so a row whose
+    profit matches the filing should not be marked the same as one whose
+    profit does not."""
+    c = c or {}
+    st = c.get("status")
+    if st == "mismatch" and c.get("net_profit"):
+        return "profit_matched"
+    return st
 
 
 def build(as_of=None, write_out=True, quiet=False):
@@ -1452,7 +1539,7 @@ def write(ex, t, rec, index, counts):
                   "upside_extreme": rec.get("upside_extreme"), "confidence": rec.get("confidence"),
                   "price": (rec.get("price") or {}).get("value"), "currency": (rec.get("price") or {}).get("currency"),
                   "fair_value": rec.get("fair_value"), "models_used": rec.get("models_used"),
-                  "check": (rec.get("input_check") or {}).get("status"),
+                  "check": check_badge(rec.get("input_check")),
                   "trend_step": (-1 if any(n.startswith("one step down: the 6-month") for n in rec.get("signal_notes") or [])
                                  else 1 if any(n.startswith("one step up: the 6-month") for n in rec.get("signal_notes") or [])
                                  else 0),

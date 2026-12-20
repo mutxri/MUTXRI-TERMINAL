@@ -322,7 +322,7 @@ function render(d){
        + (m && !rated ? '<div class="note dim">No fair value is taken from these while the security is held: they are shown for what each model found and where it stopped.</div>' : '')) + hud(lbl('05', 'Estimates // model, not company forecast') + (es || '<div class="dim">No estimates: ' + esc((d.reasons || [''])[0]) + '</div>')) + '</div>';
 
   // ---- intel row
-  h += '<div style="height:10px"></div><div class="grid g-3">' + hud(lbl('06', 'Company guidance') + guidance(d, e)) + hud(lbl('07', 'Fact check') + factCheck(d.input_check), d.input_check && d.input_check.status === 'mismatch' ? 'warn' : '') + hud(lbl('08', 'Quality // trend') + quality(d)) + '</div>';
+  h += '<div style="height:10px"></div><div class="grid g-3">' + hud(lbl('06', 'Company guidance') + guidance(d, e)) + hud(lbl('07', 'Fact check') + factCheck(d.input_check), d.input_check && d.input_check.status === 'mismatch' && !d.input_check.net_profit ? 'warn' : '') + hud(lbl('08', 'Quality // trend') + quality(d)) + '</div>';
 
   // ---- assumptions + track record
   h += '<div style="height:10px"></div><div class="grid g-2">' + hud(lbl('09', 'Assumptions') + assumptions(d, e)) + hud(lbl('10', 'Track record // backtest') + trackRecord(d.track_record)) + '</div>';
@@ -331,7 +331,14 @@ function render(d){
 
 function checkBadge(c){
   var s = c && c.status;
+  // A Kenyan bank files on the Central Bank template, which prints interest
+  // income and net interest income and never a line called revenue. Net profit
+  // is what the rating is built on, so when the profit ties to the filing and
+  // only revenue does not, say that, rather than marking the row the same as
+  // one whose profit could not be found at all.
   if(s === 'verified') return '<span class="stat up"><span class="dot"></span>Matched</span>';
+  if(s === 'profit_matched' || (s === 'mismatch' && c && c.net_profit))
+    return '<span class="stat dim" title="Net profit matches the filing. The revenue line is defined differently from the filing&#39;s own headline figure."><span class="dot"></span>Profit matched</span>';
   if(s === 'mismatch') return '<span class="stat warn"><span class="dot warn"></span>Differs</span>';
   return '<span class="stat dim"><span class="dot dim"></span>Unchecked</span>';
 }
@@ -393,12 +400,14 @@ function factCheck(c){
   var f = c.figures || {}, doc = function(x){ return esc(String(x.document || '').split('/').pop()) + ' p.' + esc(x.page); };
   if(c.status === 'verified') return '<div class="stat up" style="margin-bottom:8px"><span class="dot"></span>Matched to filing</div><ul class="l"><li>' + esc(c.fy) + ' revenue ' + big(f.revenue) + '<br><span class="dim">' + doc(c.revenue) + '</span></li><li>' + esc(c.fy) + ' net profit ' + big(f.net_profit) + '<br><span class="dim">' + doc(c.net_profit) + '</span></li></ul>';
   if(c.status === 'mismatch'){
-    var h = '<div class="stat warn" style="margin-bottom:8px"><span class="dot warn"></span>Differs from filing</div><ul class="l">';
+    var h = c.net_profit
+      ? '<div class="stat dim" style="margin-bottom:8px"><span class="dot"></span>Net profit matched; revenue on a different basis</div><ul class="l">'
+      : '<div class="stat warn" style="margin-bottom:8px"><span class="dot warn"></span>Differs from filing</div><ul class="l">';
     h += c.net_profit ? '<li>Net profit ' + big(f.net_profit) + ' matched<br><span class="dim">' + doc(c.net_profit) + '</span></li>' : '<li class="warn">Net profit ' + big(f.net_profit) + ' not printed in ' + esc(String((c.documents || [''])[0]).split('/').pop()) + '. Signal held until checked.</li>';
     h += c.revenue ? '<li>Revenue ' + big(f.revenue) + ' matched<br><span class="dim">' + doc(c.revenue) + '</span></li>' : '<li class="warn">Revenue line (' + big(f.revenue) + ') is defined differently from the filing\'s headline figure; read revenue estimates with care.</li>';
     return h + '</ul>';
   }
-  return '<div class="stat dim" style="margin-bottom:8px"><span class="dot dim"></span>Unchecked</div><div class="dim">No readable full-year filing for ' + esc(c.fy) + ' is on file, so these inputs are not yet matched to the company\'s own document.</div>';
+  return '<div class="stat dim" style="margin-bottom:8px"><span class="dot dim"></span>Unchecked</div><div class="dim">' + (c.unchecked_why ? esc(c.unchecked_why.charAt(0).toUpperCase() + c.unchecked_why.slice(1)) + '.' : 'No readable full-year filing for ' + esc(c.fy) + ' is on file, so these inputs are not yet matched to the company\'s own document.') + '</div>';
 }
 
 function quality(d){

@@ -197,8 +197,13 @@ def main():
                 continue
             # the document's own words decide its period and whether it is a full year
             ty, tk = bg.text_period(pages)
+            # Did the document itself say it was a full year, or did we infer that
+            # from its file name? The difference matters only for a document from
+            # the year AFTER the one being checked: see the guard below.
+            sure = False
             if ty and tk in ("annual", "interim"):
                 year, annual = ty, tk == "annual"
+                sure = True
             elif ty:
                 # The document dated itself but only said "period ended". The
                 # file name is the remaining evidence: an audited year-end
@@ -219,8 +224,17 @@ def main():
                 year = y
                 annual = (kind != "interim results"
                           and not INTERIM_NAME.search(os.path.basename(p or "")))
+            # A document from the year after the one being checked is accepted only
+            # when the document itself says it covers a full year. KCB and NCBA both
+            # filed a nine month report whose text said only "period ended" and whose
+            # name carries none of the words that mark an interim, so it was read as
+            # the FY2025 annual report. The full year profit is not printed in a nine
+            # month report, so both banks were published as DIFFERS: the board told a
+            # paying reader the figure contradicted the filing when no filing for that
+            # year was on disk at all. Not knowing is a different claim from
+            # disagreeing, and only one of them is true here.
             if annual and year in (fy, fy + 1):
-                cands.append((year, kind, p, pages))
+                cands.append((year, kind, p, pages, sure or year == fy))
         rec = {"fy": "FY%d" % fy, "figures": figures, "revenue": None, "net_profit": None,
                "documents": [os.path.relpath(c[2], bg.ROOT).replace("\\", "/") for c in cands]}
         if not cands:
@@ -229,12 +243,31 @@ def main():
             for key, v in figures.items():
                 if not v:
                     continue
-                for y, kind, p, pages in cands:
+                for y, kind, p, pages, _sure in cands:
                     pg = next((int(k) for k, text in pages.items() if found_on(text, v, key)), None)
                     if pg:
                         rec[key] = {"document": os.path.relpath(p, bg.ROOT).replace("\\", "/"), "page": pg}
                         break
-            rec["status"] = "verified" if rec["revenue"] and rec["net_profit"] else "mismatch"
+            if rec["revenue"] and rec["net_profit"]:
+                rec["status"] = "verified"
+            elif not any(c[4] for c in cands):
+                # Every document read was filed in the year AFTER the one being
+                # checked and never said for itself that it covered a full year,
+                # and neither figure turned up in any of them. The likeliest
+                # reading is that this is next year's interim, not this year's
+                # annual report: KCB and NCBA each had only a nine month filing on
+                # disk, whose text said "period ended" and whose name carries none
+                # of the words that mark an interim. Calling that a mismatch told a
+                # paying reader the figure contradicted the filing, when no filing
+                # for that year had been read at all. Not knowing is a different
+                # claim from disagreeing.
+                rec["status"] = "unchecked"
+                rec["unchecked_why"] = (
+                    "the only filing on disk was published the following year and does not "
+                    "say that it covers a full year, so it is most likely an interim: this "
+                    "figure is unconfirmed rather than contradicted")
+            else:
+                rec["status"] = "mismatch"
         tally[rec["status"]] += 1
         results["%s_%s" % (ex, t)] = rec
     with open(OUT, "w", encoding="utf-8") as fh:
