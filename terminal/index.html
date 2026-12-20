@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261220193905';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261220193905';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261220214952';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261220214952';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -879,6 +879,13 @@ html[data-win-anim="on"] .wrow.pulse{animation:winpulse .5s ease-out}
 .wl-px{color:var(--tx);font-family:var(--mono);font-size:11px}
 .wl-px.na{color:var(--tx3);font-size:9.5px;letter-spacing:.02em}
 .wl-ch{font-family:var(--mono);font-size:9.5px}
+/* #wlList already declares a container named wl, and its (max-width:379px)
+   rule reflows the row onto two lines, putting the figures on their own line.
+   The money change therefore needs no width rule of its own: it travels with
+   the price and the percent at every width the window can be dragged to. */
+.wl-chg{font-family:var(--mono);font-size:9.5px}
+.wl-chg.up{color:var(--up,#33e29a)}
+.wl-chg.down{color:var(--down,#ff4d5e)}
 .wl-ch.up{color:var(--up,#33e29a)}
 .wl-ch.down{color:var(--down,#ff4d5e)}
 /* B and S stay out of the way until the row is under the pointer: a rail is
@@ -2974,7 +2981,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261220193905"></script>
+<script src="tickerfix.js?v=20261220214952"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -3215,7 +3222,11 @@ let PANELS = [
   // BUY/SELL pair per row that opens the TRADE ticket on that security. It
   // shares the QUOTE MONITOR's saved lists (mx_qm_lists_<EX>), so a name added
   // in either panel is in both. WL is the command.
-  {id:'wl',      label:'WATCHLIST', url:'features/panels/mx_wl.html'},
+  /* THE WATCHLIST PANEL IS GONE (owner, 2026-12-20): "two watchlist, take the
+     one without logo out". mx_wl.html drew a second, logoless list of the same
+     securities, so the terminal answered one question twice and differently.
+     The rail in this file is the watchlist: it carries the marks, MY LIST and
+     ALL, the add box, and the B and S buttons. WL opens that now. */
   {id:'heatmap', label:'HEATMAP', url:'features/panels/mx_heatmap.html'},
   {id:'screener',label:'SCREENER', url:'features/panels/mx_screener.html'},
   {id:'trade',   label:'TRADE',    url:'features/panels/mx_trade.html'},
@@ -5032,6 +5043,10 @@ window.MTZ = (function(){
             // dismissal could never take effect (and would only be saved)
             active: function(){ return !EMBED; },
             isOpen: function(k){ const w = win(k); return !!(w && w.open); },
+            // Exposed so a typed command can bring a window the reader asked
+            // for to the front. It already existed for clicks and drags; a
+            // command that opens a window behind a panel looks broken.
+            raise: function(k){ try{ raise(k); }catch(e){} },
             // ---- the panel-window layer talks to this manager through these ----
             // Registering the pair is what makes the floating panel windows part
             // of a workspace instead of one shared global set: capture() is read
@@ -7135,6 +7150,22 @@ function renderWatchlist(filter){
     // with a single session). Rendering it as an empty cell reads as a defect;
     // "n/a" states the truth.
     const sign = chg === null || chg === undefined ? 'n/a' : TickerFix.fmtPct(chg);
+    /* THE MOVE IN MONEY, BESIDE THE MOVE IN PERCENT (owner, 2026-12-20). The
+       rail printed the price and the percent; the panel it replaces printed
+       Last, Chg and Chg %, and the owner asked for that third figure here.
+
+       IT IS DERIVED FROM THE TWO PRICES AND NEVER READ FROM A chg FIELD. The
+       feed's chg carried the PERCENT on NSE rows, so trusting it would print
+       the same number twice in adjacent cells. The panel being retired had
+       already found that and derived it this way; the finding travels with the
+       figure rather than being rediscovered. A row with no previous close gets
+       no money change and prints nothing rather than a zero. */
+    const prevC = q.prevClose != null ? q.prevClose : s.prevClose;
+    const absN = (hasPrice && prevC != null && isFinite(Number(prevC)))
+      ? Number(String(price).replace(/,/g, '')) - Number(prevC) : null;
+    const absTxt = absN === null ? '' :
+      (absN > 0 ? '+' : '') + absN.toLocaleString(undefined,
+        {minimumFractionDigits: 2, maximumFractionDigits: 2});
     const sym = stockTicker(s);
     const volTxt = vol != null ? (Number(String(vol).replace(/,/g,'')).toLocaleString() || String(vol)) : '';
     // logo: official domain -> favicon service (or direct image URL); monogram fallback (no broken images)
@@ -7193,6 +7224,7 @@ function renderWatchlist(filter){
            still says so rather than printing a bare dash. -->
       <span class="wl-q">
         <span class="wl-px${hasPrice ? '' : ' na'}">${esc(pr)}</span>
+        ${absTxt ? `<span class="wl-chg ${cls}">${esc(absTxt)}</span>` : ``}
         <span class="wl-ch ${cls}">${esc(sign)}</span>
       </span>
       <!-- B and S hand the security and the side to the TRADE panel and bring
@@ -7772,7 +7804,7 @@ window.__getRecents = function(){
 
 // ===== Command bar =====
 // ===== Command bar:  "TICKER FUNCTION" =====
-const PANEL_ALIAS = {WL:'wl', WLIST:'wl', WATCHES:'wl',
+const PANEL_ALIAS = {
                       FUNDS:'cis', FUND:'cis', MMF:'cis', MONEYMARKET:'cis',
                       UNITTRUST:'cis', UNITTRUSTS:'cis',
                       DES:'info', CP:'info', PROFILE:'info', COMPANYPROFILE:'info', FA:'financials', FIN:'financials', GP:'financials', CN:'news', NEWS:'news', REG:'news',
@@ -8376,7 +8408,11 @@ function showUnknown(msg){
 // Window commands. With the status bar gone these are the way back to a window
 // you closed - the closed state is remembered between sessions, so without them
 // an X would be permanent.
-const WINDOW_CMDS = {WATCH: 'watch', WATCHLIST: 'watch', PANEL: 'center', CENTER: 'center',
+// WL, WLIST and WATCHES used to open the logoless panel. They open the rail
+// now, so every name for the watchlist reaches the one watchlist there is.
+const WINDOW_CMDS = {WATCH: 'watch', WATCHLIST: 'watch', WL: 'watch',
+                     WLIST: 'watch', WATCHES: 'watch',
+                     PANEL: 'center', CENTER: 'center',
                      CP: 'info', PROFILE: 'info', INFO: 'info', CHAT: 'chat', ROOM: 'chat'};
 // ---- POPUP window ----------------------------------------------------------
 // One panel, full size, opened on demand. Panel-switchable from its own picker
@@ -8467,7 +8503,17 @@ function runCommand(raw){
   if(WINDOW_CMDS[v] && !PANEL_RETIRED[v] && window.MTWin){
     const k = WINDOW_CMDS[v];
     // a command for a window you are already looking at means "close it"
-    window.MTWin.set(k, !window.MTWin.isOpen(k));
+    // A WINDOW THAT IS OPEN BUT BURIED IS NOT ONE YOU ARE LOOKING AT. The
+    // rails sit below the floating panels, so WL on an already-open watchlist
+    // used to close the one thing the reader could not see. Open it if it is
+    // shut, raise it if it is open and behind something, and only close it
+    // when it is open and already in front.
+    const isOpen = window.MTWin.isOpen(k);
+    const node = document.getElementById('col' + k.charAt(0).toUpperCase() + k.slice(1));
+    const inFront = node && node.classList.contains('win-front');
+    if(!isOpen){ window.MTWin.set(k, true); if(window.MTWin.raise) window.MTWin.raise(k); }
+    else if(!inFront && window.MTWin.raise){ window.MTWin.raise(k); }
+    else { window.MTWin.set(k, false); }
     return;
   }
   // COMPARE EQTY KCB / CMP A B / CMPR A B / A VS B -> the comparison view.
