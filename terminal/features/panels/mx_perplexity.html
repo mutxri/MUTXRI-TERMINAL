@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261220165246';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261220165246';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261220175635';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261220175635';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -797,7 +797,7 @@
           <button class="kn vw" type="button" data-view="map" aria-pressed="true"
                   title="the flat radial map: the company in the middle, its records on rings around it">RADIAL</button>
           <button class="kn vw" type="button" data-view="helio" aria-pressed="false"
-                  title="every record on one turned field: drag to rotate, wheel to zoom, click to pin">HELIO</button>
+                  title="every record on one turned field: drag to rotate, wheel to zoom, click to pin">3D</button>
           <button class="kn vw" type="button" data-view="sankey" aria-pressed="false"
                   title="the record as flows: what comes in on the left, what goes out on the right">SANKEY</button>
           <button class="kn vw" type="button" data-view="legacy" aria-pressed="false"
@@ -882,7 +882,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261220165246"></script>
+<script src="_fresh.js?v=20261220175635"></script>
 <script>
 (function(){
   'use strict';
@@ -1010,6 +1010,36 @@
     return null;
   }
   function rowTicker(r){ return String((r && (r.ticker || r.sym)) || '').toUpperCase(); }
+
+  /* EVERY SPELLING OF THIS ROW'S TICKER, BECAUSE THE BOARDS DO NOT AGREE.
+     listing_JSE.json carries the Johannesburg code with its market suffix,
+     "AEG.JO", and carries no bare ticker field at all; relationships_JSE.json,
+     offices_JSE.json and land_JSE.json are keyed "AEG". Every lookup here was
+     s[row.ticker] || s[row.sym] || s[rowTicker(row)], which on that board is
+     "AEG.JO" three times, so all three missed and the panel reported no record
+     for a company whose record was sitting in the file. That was 90 of 90 JSE
+     relationship records and 76 of 76 JSE offices reaching nobody: not missing
+     data, a key that never matched. EGX is keyed by ticker while its sym is
+     the ISIN (EGS10001C013.CA), so it already matched and is unaffected.
+     Strip the suffix and try that too. Nothing is invented: it is the same
+     code with the exchange's own suffix taken off. */
+  function secKeys(row){
+    var out = [], seen = {};
+    [row && row.ticker, row && row.sym, row && row.short, rowTicker(row)].forEach(function(v){
+      var k = String(v || '').toUpperCase();
+      if(!k) return;
+      [k, k.replace(/\.[A-Z]{1,3}$/, '')].forEach(function(c){
+        if(c && !seen[c]){ seen[c] = 1; out.push(c); }
+      });
+    });
+    return out;
+  }
+  function pickSec(map, row){
+    if(!map || !row) return null;
+    var k = secKeys(row);
+    for(var i = 0; i < k.length; i++) if(map[k[i]]) return map[k[i]];
+    return null;
+  }
 
   /* ---------- name normalising --------------------------------------- */
   var SUFFIX = {plc:1, ltd:1, limited:1, group:1, holdings:1, holding:1, company:1, co:1,
@@ -1329,6 +1359,7 @@
      Peers are brown and statutes white because those two are the ones a
      reader must never mistake for a commercial relationship: a sector peer is
      not a competitor, and an Act is not a counterparty. */
+  var RELCATS = ['customers','suppliers','competitors','partners','peers','holders'];
   var CATCOL = {
     customers:'#33e29a', suppliers:'#58a6ff', competitors:'#f87171',
     partners:'#e0a340',  peers:'#b5793a',    holders:'#c48bf7',
@@ -2787,7 +2818,7 @@
     var d = DATA.bm;
     if(!d || !d.securities || !row) return null;
     var s = d.securities;
-    return s[row.ticker] || s[row.sym] || s[rowTicker(row)] || null;
+    return pickSec(s, row);
   }
   function moneyFmt(v, unitValue, cur){
     var n = numv(v);
@@ -3324,7 +3355,7 @@
   function renderShare(row){
     var box = document.getElementById('b_law'), meta = document.getElementById('m_law');
     if(!box) return;
-    var ex = String((row && row.exchange) || G.ex || EXS[0] || 'NSE').toUpperCase();
+    var ex = String((row && (row.ex || row.exchange)) || G.ex || 'NSE').toUpperCase();
     var tk = rowTicker(row);
     var sym = String((row && row.sym) || tk).toUpperCase();
     var sh = (DATA.sh && DATA.sh[ex]) || {};
@@ -3383,7 +3414,7 @@
   function renderLand(row){
     var box = document.getElementById('b_law'), meta = document.getElementById('m_law');
     if(!box) return;
-    var ex = String((row && row.exchange) || G.ex || 'NSE').toUpperCase();
+    var ex = String((row && (row.ex || row.exchange)) || G.ex || 'NSE').toUpperCase();
     var tk = rowTicker(row);
     if(meta) meta.textContent = 'land and satellite';
     box.innerHTML = '<div class="lawrow"><div class="lt">reading the land file</div><div class="ls"></div></div>';
@@ -3392,7 +3423,7 @@
                                                                  .catch(function(){ return null; }));
     p.then(function(f){
       if(!box) return;
-      var rec = f && f.securities ? f.securities[tk] : null;
+      var rec = f && f.securities ? pickSec(f.securities, row) : null;
       if(!rec){
         box.innerHTML = '<div class="lawrow"><div class="lt">no land record is held for ' + esc(tk) +
           '</div><div class="ls">' + esc(ex) + '</div></div>';
@@ -3465,7 +3496,7 @@
       fetch('../../static_data/offices_' + ex + '.json').then(function(r){ return r.ok ? r.json() : null; })
         .catch(function(){ return null; })
         .then(function(off){
-          var o = off && off.securities ? off.securities[tk] : null;
+          var o = off && off.securities ? pickSec(off.securities, row) : null;
           if(!o || !o.address) return;
           var row = '<div class="lawrow hd"><div class="lt">MAIN OFFICE</div><div class="ls">' +
                     (o.lat != null ? esc(Number(o.lat).toFixed(4) + ', ' + Number(o.lon).toFixed(4)) : 'no coordinate') +
@@ -4504,46 +4535,171 @@
         wireAlt(wrap);
       })['catch'](function(){});
   }
+  /* GEO, THE SIDECAR. network_geo_<EX>.json is built by build_network_geo.py
+     and holds, per security: the registered office geocoded from the address
+     in its own filing, the markets its filings name, and a country for every
+     counterparty that a source could place. It is a sidecar because
+     relationships_<EX>.json has its own builder that would clobber a field
+     written into it. */
+  var GEO = {}, GEO_ASKED = {};
+  function loadGeo(ex){
+    if(GEO_ASKED[ex]) return;
+    GEO_ASKED[ex] = true;
+    fetch('../../static_data/network_geo_' + ex + '.json')
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){
+        GEO[ex] = (d && d.securities) || {};
+        if(V3.mode !== 'world' || !G.model) return;
+        var wrap = document.querySelector('#b_rel .gwrap');
+        if(!wrap) return;
+        wrap.innerHTML = viewWorld(G.model);
+        wireAlt(wrap);
+      })['catch'](function(){ GEO[ex] = {}; });
+  }
+
   function viewWorld(m){
-    var by = {};
-    altItems(m).forEach(function(r){
-      var c = String(r.it.country || '').toUpperCase();
-      if(c) (by[c] = by[c] || []).push(r);
-    });
+    var row = G.row || null;
+    /* THE ROWS THIS PANEL IS HANDED CARRY `ex`, NEVER `exchange`, and G has
+     no `ex` at all, so `row.exchange || G.ex || 'NSE'` evaluated to the
+     string 'NSE' on every board. LAND and the satellite read their files
+     through the same expression, so a Johannesburg or a Cairo company was
+     served land_NSE.json and offices_NSE.json. Ask the row for what it has. */
+  var ex  = String((row && (row.ex || row.exchange)) || G.ex || 'NSE').toUpperCase();
     if(!WORLD){
       loadWorld();
       return '<div class="av"><p class="none">reading the world outline from ' +
              'static_data/world_countries.json</p></div>';
     }
-    function topCat(list){
-      var t2 = {}, best = '', bn = 0;
-      list.forEach(function(r){ t2[r.c.k] = (t2[r.c.k] || 0) + 1; });
-      Object.keys(t2).forEach(function(k){ if(t2[k] > bn){ bn = t2[k]; best = k; } });
-      return best;
+    if(!GEO[ex]){
+      loadGeo(ex);
+      return '<div class="av"><p class="none">reading where these companies are ' +
+             'from static_data/network_geo_' + ex + '.json</p></div>';
     }
+    var g = pickSec(GEO[ex], row) || {};
+    var home = g.home || null, places = g.places || [];
+
+    /* Shade a country the colour of whichever category most of its
+       counterparties fall into, exactly as before. A country that is only a
+       named market, with no counterparty in it, is shaded fainter: the
+       company sells there, which is not the same as a counterparty being
+       established there, and the two must not look alike. */
+    var by = {};
+    places.forEach(function(p){ by[p.iso] = p; });
     var o = '';
     WORLD.countries.forEach(function(c){
-      var hit = c.iso ? by[c.iso] : null;
-      var tip = hit
-        ? c.n + ' - ' + hit.map(function(r){ return r.it.name || r.it.label || ''; }).join(', ')
-        : c.n;
-      o += '<path d="' + c.d + '" fill="' + t(hit ? catColour(topCat(hit)) : '#17181a') +
-           '" fill-opacity="' + (hit ? '.92' : '1') + '" stroke="#0b0b0c" stroke-width="0.6"' +
-           (hit ? ' class="hit"' : '') + '><title>' + t(tip) + '</title></path>';
+      var p = c.iso ? by[c.iso] : null;
+      var fill = '#17181a', op = '1', cls = '';
+      if(p){
+        var best = '', bn = 0;
+        Object.keys(p.cats || {}).forEach(function(k){
+          if(p.cats[k] > bn){ bn = p.cats[k]; best = k; }
+        });
+        fill = best ? catColour(best) : '#2f78e8';
+        op = p.n ? '.86' : '.3';
+        cls = ' class="hit"';
+      }
+      var tip = c.n;
+      if(p){
+        var bits = [];
+        if(p.n) bits.push(p.n + (p.n === 1 ? ' counterparty' : ' counterparties'));
+        if(p.market) bits.push('a market its filings name');
+        if(p.expanding) bits.push('expanding');
+        tip = c.n + (bits.length ? ' - ' + bits.join(', ') : '');
+        (p.parties || []).slice(0, 10).forEach(function(q){
+          tip += '\n  ' + q.name + '  (' + q.cat + ', ' + q.basis + ')';
+        });
+        if(p.marketEvidence) tip += '\n  market: ' + p.marketEvidence;
+      }
+      var atHome = home && c.iso === home.iso;
+      if(atHome) tip = c.n + ' - head office\n  ' + (home.address || '');
+      /* CUSTOMERS ARE MINT AND SO IS THE COMPANY. A home country whose top
+         category is customers would be filled the same mint as the mark
+         standing on it, and the two would read as one thing. The outline, and
+         the pale ring on the mark below, keep them apart. */
+      o += '<path d="' + c.d + '" fill="' + t(fill) + '" fill-opacity="' + op +
+           '" stroke="' + (atHome ? '#eaeaeb' : '#0b0b0c') + '" stroke-width="' +
+           (atHome ? '0.9' : '0.6') + '"' + cls + '><title>' + t(tip) +
+           '</title></path>';
     });
-    var keys = Object.keys(by).sort(function(a, b){ return by[b].length - by[a].length; });
-    var foot = keys.map(function(k){
-      return '<span class="wc"><i style="background:' + t(catColour(topCat(by[k]))) + '"></i>' +
-             t(k) + ' ' + by[k].length + '</span>';
-    }).join('');
-    /* The count of counterparties with no country used to be printed
-       under the map. It is out with the rest of the panel's prose (owner,
-       2026-12-08); TABLE carries every one of them with the wording the
-       file uses, which is where a reader would go looking. Nothing counts
-       them here any more: the footer is built from the countries that
-       ARE on the map. */
+
+    /* The marks. A country shaded is a country that holds something; a mark
+       says what, and where exactly when a coordinate is held. The head
+       office is the only mint mark on the field, because it is the one place
+       the company itself is, and it is drawn last so nothing covers it. */
+    var mk = '';
+    places.forEach(function(p){
+      if(p.x == null) return;
+      if(home && p.iso === home.iso && !p.n) return;
+      var isMarket = (p.kind === 'market' || p.market) && !p.n;
+      (p.parties || []).forEach(function(q){
+        if(q.lat == null) return;
+        var x = (q.lon + 180) / 360 * WORLD.w, y = (90 - q.lat) / 180 * WORLD.h;
+        mk += '<circle cx="' + x.toFixed(2) + '" cy="' + y.toFixed(2) + '" r="1.7" ' +
+              'fill="' + t(catColour(q.cat)) + '" fill-opacity=".95" stroke="#0b0b0c" ' +
+              'stroke-width=".5"><title>' + t(q.name + '  (' + q.cat + ', ' + q.basis + ')') +
+              '</title></circle>';
+      });
+      if(isMarket){
+        mk += '<g><circle cx="' + p.x + '" cy="' + p.y + '" r="3.4" fill="none" ' +
+              'stroke="#f5c542" stroke-width="1" stroke-dasharray="2 1.6"' +
+              (p.expanding ? '' : ' stroke-opacity=".75"') + '></circle><title>' +
+              t((p.country || p.iso) + ' - ' + (p.expanding ? 'expanding' : 'a market its filings name') +
+                (p.marketEvidence ? '\n  ' + p.marketEvidence : '')) +
+              '</title></g>';
+      }
+    });
+    if(home){
+      var hx = home.x != null ? home.x : (home.lon + 180) / 360 * WORLD.w;
+      var hy = home.y != null ? home.y : (90 - home.lat) / 180 * WORLD.h;
+      mk += '<g><circle cx="' + hx + '" cy="' + hy + '" r="7.5" fill="none" ' +
+            'stroke="#eaeaeb" stroke-width=".7" stroke-opacity=".55"></circle>' +
+            '<circle cx="' + hx + '" cy="' + hy + '" r="3.2" fill="#33e29a" ' +
+            'stroke="#0b0b0c" stroke-width="1.1"></circle><title>' +
+            t('head office' + (home.city ? ', ' + home.city : '') +
+              (home.address ? '\n  ' + home.address : '') +
+              (home.basis ? '\n  ' + home.basis : '') +
+              (home.precision ? '\n  ' + home.precision : '')) +
+            '</title></g>';
+    }
+
+    /* The footer says what is on the field and, just as important, what is
+       not: a counterparty the record could not place is named here rather
+       than being quietly dropped from a picture that would otherwise look
+       complete. */
+    var foot = '';
+    if(home){
+      foot += '<span class="wc"><i style="background:#33e29a"></i>head office' +
+              (home.city ? ' ' + t(home.city) : '') + '</span>';
+    }
+    var seenCat = {};
+    places.forEach(function(p){
+      Object.keys(p.cats || {}).forEach(function(k){
+        seenCat[k] = (seenCat[k] || 0) + p.cats[k];
+      });
+    });
+    Object.keys(seenCat).sort(function(a, b){ return seenCat[b] - seenCat[a]; })
+      .forEach(function(k){
+        foot += '<span class="wc"><i style="background:' + t(catColour(k)) + '"></i>' +
+                t(k) + ' ' + seenCat[k] + '</span>';
+      });
+    var mkts = places.filter(function(p){ return p.kind === 'market' || p.market; });
+    if(mkts.length){
+      foot += '<span class="wc"><i style="background:none;border:1px dashed #f5c542"></i>' +
+              'market ' + mkts.map(function(p){ return t(p.country || p.iso); }).join(', ') +
+              '</span>';
+    }
+    var placed = places.reduce(function(a, p){ return a + (p.n || 0); }, 0);
+    var all = altItems(m).length;
+    if(all > placed){
+      foot += '<span class="wc" style="color:#666"><i style="background:#2c2c30"></i>' +
+              (all - placed) + ' with no source for a country, in TABLE</span>';
+    }
+    if(!home && !places.length){
+      return '<div class="av"><p class="none">no place is held for ' +
+             t(rowTicker(row)) + ' in network_geo_' + t(ex) + '.json</p></div>';
+    }
     return '<div class="av wv"><svg viewBox="0 0 ' + WORLD.w + ' ' + WORLD.h +
-           '" preserveAspectRatio="xMidYMid meet" class="wmap">' + o + '</svg>' +
+           '" preserveAspectRatio="xMidYMid meet" class="wmap">' + o + mk + '</svg>' +
            '<div class="wfoot">' + foot + '</div></div>';
   }
 
@@ -4931,6 +5087,7 @@
     J.ceos = getJSON(sd('ceos.json'));
     J.ceosSrc = probeJSON([sd('ceos_sources.json')]);
     J.bm = probeJSON([sd('business_model_' + ex + '.json')]);
+    J.geo = probeJSON([sd('network_geo_' + ex + '.json')]);
     /* The entity layer: every holder the terminal has on file, with every
        security it appears on. It is what turns a holder from a row in this
        company's register into an object you can ask about. Probed, not
@@ -4939,7 +5096,7 @@
     J.bal = probeJSON(balPaths(row));
     J.spark = probeJSON(histPaths(row));
 
-    Promise.all([J.rel, J.rell, J.sh, J.idx, J.news, J.ca, J.ceos, J.ceosSrc, J.bal, J.spark, J.bm])
+    Promise.all([J.rel, J.rell, J.sh, J.idx, J.news, J.ca, J.ceos, J.ceosSrc, J.bal, J.spark, J.bm, J.geo])
     .then(function(R){
       if(gen !== GEN) return;
       EXS.forEach(function(e2){
@@ -4955,7 +5112,35 @@
       var relRec = null;
       if(relFile && relFile.securities){
         var s = relFile.securities;
-        relRec = s[row.ticker] || s[row.sym] || s[rowTicker(row)] || null;
+        relRec = pickSec(s, row);
+      }
+
+      /* NOTHING WRITTEN UP IS NOT NOTHING KNOWN. 674 of the 883 securities the
+         terminal lists have no curated relationship record, and every one of
+         them opened this panel on an empty field. The exchange still classifies
+         each of them into a sector, and that classification is the same basis
+         build_business_ecosystem.py already uses for competitors.
+         network_geo_<EX>.json carries those sector peers, each marked
+         derived:true with its basis on it, so a reader can tell a derived row
+         from a filed one. Stood in only where the curated record is empty,
+         never over the top of it. */
+      GEO[ex] = ((R[11] && R[11].data && R[11].data.securities) || GEO[ex] || {});
+      var gRec = pickSec(GEO[ex], row);
+      var hasAny = relRec && RELCATS.some(function(k){ return (relRec[k] || []).length; });
+      if(!hasAny && gRec && gRec.places){
+        var derived = [];
+        gRec.places.forEach(function(p){
+          (p.parties || []).forEach(function(q){
+            if(q && q.derived) derived.push({name:q.name, ticker:q.ticker,
+                                             role:q.basis, derived:true,
+                                             source:{file:q.source}});
+          });
+        });
+        if(derived.length){
+          relRec = relRec || {key:rowTicker(row), name:(row && row.name) || '', exchange:ex};
+          relRec.peers = derived;
+          relRec.derivedPeers = true;
+        }
       }
 
       setSourceStates(row);
