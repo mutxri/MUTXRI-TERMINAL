@@ -46,7 +46,7 @@
     var LC = _lib();
     var chart = LC.createChart(el, {
       width: el.clientWidth, height: el.clientHeight || 320,
-      layout: { background: { type: "solid", color: GODEL.bg }, textColor: GODEL.text,
+      layout: {attributionLogo:false, background: { type: "solid", color: GODEL.bg }, textColor: GODEL.text,
                 fontFamily: "'Oxygen Mono', monospace", fontSize: 10 },
       grid: { vertLines: { color: GODEL.grid }, horzLines: { color: GODEL.grid } },
       rightPriceScale: { borderColor: GODEL.border },
