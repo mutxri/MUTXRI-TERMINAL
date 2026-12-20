@@ -7962,10 +7962,12 @@ function panelFor(tok){
 // It reports the PANEL and the exchange, never the security: what a named
 // person is looking at is not something worth being able to answer. Fire and
 // forget - a failure here must never stop a panel opening.
+var _openCounted = {};
 function reportPanelOpen(id){
   try{
     var t = localStorage.getItem('mt_token') || '';
     if(!t || !id) return;
+    _openCounted[String(id).toLowerCase()] = true;
     // MX_API is an OBJECT here, not a string. Calling .replace on it threw, the
     // catch below swallowed the throw, and every panel open was lost in silence.
     // Take the base string, and fall back only if it is missing.
@@ -8245,6 +8247,38 @@ window.currentPanelSet = currentPanelSet;
 try{
   setInterval(function(){ reportOpenPanels(true); }, 45000);
   setTimeout(function(){ reportOpenPanels(true); }, 4000);
+}catch(e){}
+// THE PANELS A READER ARRIVES TO WERE NEVER COUNTED, ONLY THE ONES THEY
+// OPENED AFTERWARDS. reportPanelOpen fires from openPanelTab, the command
+// path and the window toggle, and every one of those is an explicit act.
+// But the workspace is SEEDED on a first visit (WATCHLIST, MARKET, FOCUS,
+// CHAT) and RESTORED from storage on every visit after that, and neither
+// path is an act, so neither reported anything. A reader who signs in,
+// looks at the desk they already have and leaves therefore recorded
+// nothing at all, for ever, however often they came back: ADMIN said "no
+// panel opens yet" against an account with sixteen sign-ins, while the
+// owner, who opens panels by typing their names, was the only account the
+// table could describe anything about (owner, 2026-12-20: "why does it not
+// show what panels others opened only shows mine").
+//
+// So the set on screen once the workspace has settled is counted as
+// opened. Once per page LOAD, not per heartbeat: a panel left up for an
+// hour is one reader looking at it, not eighty. _openCounted keeps a panel
+// the reader opened themselves in those first seconds from counting twice.
+// The mobile stack is covered by the same line, which matters because the
+// window toggle that does the counting on a desk returns early below
+// 821px, so nothing a phone did had ever been reported.
+try{
+  setTimeout(function(){
+    try{
+      if(!(localStorage.getItem('mt_token') || '')) return;
+      (currentPanelSet() || []).forEach(function(id){
+        var k = String(id || '').toLowerCase();
+        if(!k || _openCounted[k]) return;
+        reportPanelOpen(k);
+      });
+    }catch(e){}
+  }, 4500);
 }catch(e){}
 
 function openPanelTab(p){
