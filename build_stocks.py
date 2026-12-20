@@ -3,7 +3,7 @@
 JSE/EGX: live-capable symbol lists (Yahoo). NGX/NSE: EOD from African Financials.
 Run: python build_stocks.py  → writes stocks.json
 """
-import json, re, html, urllib.request, time
+import difflib, json, re, html, urllib.request, time
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0",
       "Accept-Language": "en-US,en;q=0.9"}
@@ -37,6 +37,108 @@ def parse_af_table(page):
 def fetch_twelve(exchange):
     d = json.loads(get(f"https://api.twelvedata.com/stocks?exchange={exchange}"))["data"]
     return d
+
+
+# ---- the NSE's own register of what is listed --------------------------------
+# African Financials is an aggregator, and an aggregator is not the exchange. It
+# was missing the Wall Street Africa Banking ETF, which traded 2.1 million units
+# on 18 December 2026, and the Dangote Refinery GDR, and it carries every
+# Nairobi security as shillings, which is wrong for the two dollar REITs. The
+# NSE publishes its own register with a trading symbol and an ISIN against each
+# name, so that is read here and used to correct the table rather than to
+# replace it: the aggregator still supplies the prices, which the register does
+# not carry.
+NSE_REGISTER = "https://www.nse.co.ke/listed-companies/"
+
+# The register does not print a currency. The exchange's own daily price list
+# does, as a NAV marker against the name: "ALP Industrial REIT NAV USD 1.0431"
+# and "TRIFIC Green USD I-REIT NAV USD 1.00" on the list of 18 December 2026.
+# TRIFIC carries USD in its name and would be caught anyway; ALP would not, and
+# was being published at 1.02 shillings against a net asset value of 1.0431
+# dollars. verify_nse_universe.py re-reads that list and will say so if this
+# ever stops being true.
+NSE_USD = {"ALP", "TRFC"}
+
+# Where the exchange's register and our own curated file disagree on the code
+# for the same security. HF Group is HFCK on the register and HFCB here, and
+# both carry ISIN KE0000000240, so they are one security under two codes.
+# Everything downstream keys on our code and renaming it would orphan the
+# financials, so the alias is recorded and the row is matched, not duplicated.
+NSE_ALIAS = {"HFCK": "HFCB"}
+
+# Listed, but suspended from trading: the exchange's daily price list of
+# 18 December 2026 prints a suspension marker and no volume against each of
+# these. They belong in the universe, because they are listed, but not on the
+# board as though they were trading.
+NSE_SUSPENDED = {"ARM", "MSC", "DCON"}
+
+
+def _nse_key(name):
+    """A name reduced to something two sources can agree on."""
+    t = (name or "").lower().replace("&", " and ").replace(".", " ")
+    # Strip what describes the wrapper, never expand it. Expanding REIT into
+    # "real estate investment trust" made every trust on the board look like
+    # every other one: ALP Industrial scored high enough against Laptrust Imara
+    # to be treated as the same security, which would have moved a shilling
+    # REIT to dollars. What tells two trusts apart is the name in front.
+    t = re.sub(r"\b[id][- ]?reit\b|\breit\b|\betf\b|\bgdr\b|\bsukuk\b", " ", t)
+    t = re.sub(r"real estate investment trust|exchange traded fund|"
+               r"global depository receipts?|feeder|income", " ", t)
+    t = re.sub(r"\b\d+[.,]?\d*\b", " ", t)
+    t = re.sub(r"(?i)\b(plc|ple|pic|ltd|limited|co|company|group|holdings|kenya|k|"
+               r"east africa|ea|ord|nav|usd|kes|the|and|of|aims|issuer|rp)\b", " ", t)
+    return re.sub(r"[^a-z]+", "", t)
+
+
+def nse_register():
+    """[{name, ticker, isin}] from the NSE's own listed-companies page.
+
+    Returns [] rather than raising: a rebuild must not fail because the
+    exchange's website is down, it just falls back to the pinned list below."""
+    try:
+        page = get(NSE_REGISTER, timeout=60)
+    except Exception as e:
+        print("  NSE register unavailable (%s); falling back to the pinned list"
+              % str(e)[:60])
+        return []
+    text = html.unescape(re.sub(r"<[^>]+>", "\n", page))
+    lines = [" ".join(l.split()) for l in text.splitlines()]
+    lines = [l for l in lines if l]
+    out, seen = [], set()
+    for i, ln in enumerate(lines):
+        m = re.match(r"(?i)^trading symbol\s*:?\s*(.*)$", ln)
+        if not m:
+            continue
+        sym = m.group(1).strip()
+        if not sym and i + 1 < len(lines):
+            sym = lines[i + 1].strip()          # the register puts it on the next line as often as not
+        sym = re.split(r"[\s,/]", sym)[0].upper()
+        sym = re.sub(r"\.E\d+$", "", sym)       # SMWF.E0000 is SMWF everywhere else
+        if not re.fullmatch(r"[A-Z0-9-]{2,10}", sym or ""):
+            continue
+        name = ""
+        for j in range(i - 1, max(-1, i - 6), -1):
+            c = lines[j]
+            if re.match(r"(?i)^(isin|trading|listed|sector|symbol)", c) or len(c) < 3:
+                continue
+            name = c
+            break
+        isin = ""
+        for j in range(i + 1, min(len(lines), i + 5)):
+            mi = re.match(r"(?i)^isin\s*code\s*:?\s*([A-Z0-9]{10,14})$", lines[j])
+            if mi:
+                isin = mi.group(1).upper()
+                break
+            if re.match(r"(?i)^isin\s*code\s*:?$", lines[j]) and j + 1 < len(lines):
+                c = lines[j + 1].strip().upper()
+                if re.fullmatch(r"[A-Z0-9]{10,14}", c):
+                    isin = c
+                    break
+        if name and sym not in seen:
+            seen.add(sym)
+            out.append({"name": name, "ticker": sym, "isin": isin})
+    return out
+
 
 def build():
     stocks = {"JSE": [], "EGX": [], "NGX": [], "NSE": []}
@@ -228,6 +330,63 @@ def build():
         if _row["sym"] not in _nse_have:
             stocks["NSE"].append(dict(_row))
     print(f"  NSE after pinned additions: {len(stocks['NSE'])} stocks")
+
+    # ---- reconcile against the exchange's own register -----------------------
+    reg = nse_register()
+    if reg:
+        print(f"  NSE register: {len(reg)} securities, "
+              f"{sum(1 for r in reg if r['isin'])} with an ISIN")
+        pool = [(_nse_key(r.get("name")), r) for r in stocks["NSE"]]
+        added = tagged = fixed = coded = 0
+        for official in reg:
+            k = _nse_key(official["name"])
+            hit, score = None, 0.0
+            for ours_k, row in pool:
+                if not ours_k or not k:
+                    continue
+                r = difflib.SequenceMatcher(None, k, ours_k).ratio()
+                if len(k) >= 6 and (k in ours_k or ours_k in k):
+                    r = max(r, 0.93)
+                # the ticker agreeing is worth more than any name similarity
+                if (row.get("ticker") or "").upper() == official["ticker"]:
+                    r = 1.0
+                if r > score:
+                    hit, score = row, r
+            ccy = "USD" if (official["ticker"] in NSE_USD
+                            or re.search(r"(?i)\bUSD\b", official["name"])) else "KES"
+            if hit is not None and score >= 0.74:
+                # The African Financials table carries a name and no code, so a
+                # rebuild used to leave most Nairobi rows with no ticker at all
+                # and everything downstream keys on the ticker. The register has
+                # the exchange's own trading symbol against each name: take it.
+                if not hit.get("ticker"):
+                    hit["ticker"] = hit["sym"] = hit["short"] = official["ticker"]
+                    coded += 1
+                if official["isin"] and not hit.get("isin"):
+                    hit["isin"] = official["isin"]
+                    tagged += 1
+                if hit.get("currency") != ccy:
+                    print(f"    {official['ticker']}: currency {hit.get('currency')} -> {ccy} "
+                          f"(the exchange's own register)")
+                    hit["currency"] = ccy
+                    fixed += 1
+            else:
+                stocks["NSE"].append({
+                    "sym": official["ticker"], "ticker": official["ticker"],
+                    "short": official["ticker"], "name": official["name"],
+                    "isin": official["isin"], "currency": ccy, "country": "Kenya",
+                    "sector": "", "instrument":
+                        "structured" if re.search(r"(?i)\b(etf|reit|gdr|fund)\b",
+                                                  official["name"]) else "common",
+                    "price": None, "chgPct": None, "volume": None,
+                    "source": "NSE listed-companies register"})
+                added += 1
+                print(f"    + {official['ticker']}: {official['name'][:52]}")
+        print(f"  NSE after the register: {len(stocks['NSE'])} stocks "
+              f"({added} added, {coded} given a ticker, {tagged} given an ISIN, "
+              f"{fixed} currency corrected)")
+    else:
+        print("  NSE register not read; the universe is the aggregator's alone")
 
     meta = {"generated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
             "note": "JSE/EGX = live via Yahoo chart API. NGX/NSE = end-of-day from African Financials."}
