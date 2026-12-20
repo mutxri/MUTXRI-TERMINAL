@@ -52,7 +52,33 @@ MIN_OWN_PE = 3.0                 # below this trailing P/E the earnings are trea
 MAX_OWN_PE = 60.0                # above this the peer-earnings model is not used (earnings too depressed)
 MAX_ROE_FOR_PB = 0.60            # above this the book-value model is not used (equity too thin)
 EXTREME_UPSIDE = 1.0            # +/-100%: past this a fair value is shown but not acted on
-MIN_SPREAD = 0.03               # perpetual growth stays at least 3 points under the discount rate;
+MIN_SPREAD = 0.03
+# A Gordon perpetuity divides by r - g, so the whole answer rests on that gap.
+# audit 2026-12-20: because growth was pinned two points under the government
+# yield, the gap reduced to the solved equity premium plus two, and nothing
+# else. The premium then stopped being a risk premium and became the dial that
+# made the book value and dividend models agree with the market: at 1% the
+# median NSE security read +27.7% and at 3% it read -2.9%. The earnings
+# multiple, which does not depend on the discount rate at all and had Kenyan
+# banks on four to six times earnings, was outvoted by two models swinging on
+# that dial. A perpetuity needs a real gap to be worth anything, so below this
+# one the book value and dividend models decline instead of being stretched.
+MIN_PERP_SPREAD = float(os.environ.get("MX_MIN_PERP_SPREAD", "0.05"))
+# Five points, because growth here is read off a government yield and is itself
+# uncertain by a point or two: at a five point gap a one point error in growth
+# moves the value by a fifth, and at three points it moves it by a third.
+
+# Shares are a claim on real output, so the return demanded of them cannot be
+# below the rate at which money is losing its value. Nigeria is where this
+# bites: an FGN 2033 bond yielding 20.1% against consumer prices rising 23.01%
+# is already a real loss before any equity risk is priced, and the solved
+# premium of 1.79% on top of it put the Nigerian cost of equity at about minus
+# one percent in real terms. No investor holds equity in perpetuity for a
+# guaranteed loss of purchasing power, so the premium is not allowed to solve
+# below whatever keeps the real cost of equity at this much. It is a floor and
+# not a target: on Kenya, South Africa and Egypt the yield already clears
+# inflation by a wide margin and this never binds.
+MIN_REAL_COST_OF_EQUITY = 3.0               # perpetual growth stays at least 3 points under the discount rate;
                                  # 5 points was tested 2026-11-28 and made BUY calls worse in the backtest
 INPUT_CHECKS = {}                # filled by build() from verify_valuation_inputs.py output
 FORECAST_YEARS = 3
@@ -178,6 +204,23 @@ def risk_free():
         if best:
             out[c["iso"]] = {"yield": best[1]["yield"], "name": best[1]["name"],
                              "as_of": best[1].get("as_of"), "source": c.get("source")}
+    return out
+
+
+def inflation():
+    """Latest published consumer price inflation per country.
+
+    static_data/macro.json carries the World Bank series (FP.CPI.TOTL.ZG) for
+    all four countries, which is a published figure rather than an estimate of
+    ours, and it is what the real cost of equity is measured against."""
+    out = {}
+    d = load(os.path.join(SD, "macro.json")) or {}
+    for c in d.get("countries", []):
+        v, iso = c.get("inflation"), c.get("iso2")
+        if isinstance(v, (int, float)) and iso:
+            out[iso] = {"pct": v, "year": c.get("inflation_year"),
+                        "name": d.get("indicator_name"), "source": d.get("source"),
+                        "source_url": d.get("source_url")}
     return out
 
 
@@ -657,6 +700,11 @@ def pb_model(st, r, g_lt):
         # means a sliver of equity, and the justified P/B multiple then explodes
         return None, "return on equity %.0f%% means equity is too small a base for a book-value model" % (roe * 100)
     g = min(g_lt, r - MIN_SPREAD)
+    if r - g < MIN_PERP_SPREAD:
+        return None, ("the discount rate %.1f%% stands only %.2f points above long run growth %.1f%%: a "
+                      "book value multiple of (ROE - g) / (r - g) is division by almost nothing at that gap, "
+                      "so it is not a value this market's own rates can support"
+                      % (r * 100, (r - g) * 100, g * 100))
     if roe <= g:
         return None, "return on equity %.1f%% does not exceed growth" % (roe * 100)
     bvps = eq[yrs[-1]] / st["shares"]
@@ -817,6 +865,12 @@ def ddm_growth(st, r, g_lt, dps):
     r - g, so a few points of unearned growth multiply the answer rather than
     nudging it."""
     roe, payout, y = dividend_funding(st, dps)
+    if r - min(g_lt, r - MIN_SPREAD) < MIN_PERP_SPREAD:
+        return None, None, (
+            "the discount rate %.1f%% stands only %.2f points above long run growth %.1f%%, and a dividend "
+            "discounted across a gap that small is division by almost nothing, so it is not a value this "
+            "market's own rates can support"
+            % (r * 100, (r - min(g_lt, r - MIN_SPREAD)) * 100, min(g_lt, r - MIN_SPREAD) * 100))
     cap = r - MIN_SPREAD
     if payout is None:
         return min(g_lt, cap), None, None
@@ -1029,6 +1083,7 @@ def build(as_of=None, write_out=True, quiet=False):
     on or before that date from its price history, and statements up to the
     fiscal year before it. Used by backtest_valuation.py; nothing is written."""
     rf = risk_free()
+    infl = inflation()
     global INPUT_CHECKS
     INPUT_CHECKS = (load(os.path.join(OUT, "input_checks.json")) or {}).get("checks", {})
     today = datetime.strptime(as_of, "%Y-%m-%d").date() if as_of else None
@@ -1130,7 +1185,17 @@ def build(as_of=None, write_out=True, quiet=False):
     erps = {}
     for ex in EXCHANGES:
         items = [x for x in prepared if x[0] == ex]
-        lo, hi = 1.0, 15.0
+        # How low the premium is allowed to solve. The cost of equity has to
+        # clear inflation by a real margin, so where the government yield does
+        # not already do that on its own the premium has to make up the rest.
+        iso = items[0][1] if items else None
+        floor, floor_why = 1.0, None
+        ic, rc = infl.get(iso), rf.get(iso)
+        if ic and rc:
+            need = ic["pct"] + MIN_REAL_COST_OF_EQUITY - rc["yield"]
+            if need > floor:
+                floor, floor_why = round(need, 2), ic
+        lo, hi = floor, 15.0
         def med_up(e):
             ups = [rec["upside_pct"] for rec in (evaluate(x, e, peers, rf, live=not as_of, use_rim=False, enrich=False) for x in items) if rec.get("upside_pct") is not None]
             return (statistics.median(ups) if len(ups) >= 5 else None), len(ups)
@@ -1139,7 +1204,13 @@ def build(as_of=None, write_out=True, quiet=False):
             erps[ex] = (EQUITY_RISK_PREMIUM, "default: too few rated securities to solve", n)
             continue
         if m_lo < 0:
-            erps[ex] = (lo, "floor %.1f%%: the market prices richer than any premium in range" % lo, n)
+            erps[ex] = (lo, (
+                "floor %.2f%%: a %.2f%% government yield against consumer prices rising %.2f%% in %s "
+                "(%s) leaves the cost of equity below inflation until the premium makes up the "
+                "difference, so it is held at the least that keeps a %.1f%% real return"
+                % (lo, rc["yield"], floor_why["pct"], floor_why["year"], floor_why["source"],
+                   MIN_REAL_COST_OF_EQUITY)) if floor_why else
+                ("floor %.1f%%: the market prices richer than any premium in range" % lo), n)
             continue
         for _ in range(30):
             mid = (lo + hi) / 2
@@ -1148,7 +1219,46 @@ def build(as_of=None, write_out=True, quiet=False):
                 hi = mid
             else:
                 lo = mid
-        erps[ex] = (round((lo + hi) / 2, 2), "implied: median rated %s security valued at its price (%d securities)" % (ex, n), n)
+        solved = round((lo + hi) / 2, 2)
+        basis = "implied: median rated %s security valued at its price (%d securities)" % (ex, n)
+        # Did the solve actually find the premium at which the median security sits
+        # at its price, or did it stop against a bound? A bisection returns a number
+        # either way, and reporting a bound as market evidence is the same false
+        # confidence this audit set out to remove. The median at the answer tells
+        # them apart: at a genuine solve it is zero.
+        med_here, n_here = med_up(solved)
+        if n_here:
+            n = n_here        # the count at the answer, not at the last step of the search
+        if med_here is not None and abs(med_here) > 2.0 and not floor_why:
+            basis = ("held at %.2f%%: below this the discount rate comes within %.0f points of long run "
+                     "growth and a perpetuity is division by almost nothing, so the premium is not taken "
+                     "lower. The median rated %s security is %+.1f%% against its price at this premium, so "
+                     "this is a floor and not the market's own number (%d securities)"
+                     % (solved, MIN_PERP_SPREAD * 100, ex, med_here, n))
+        if floor_why and solved - floor < 0.05:
+            # The solve ran into the floor rather than settling above it: say which
+            # one is doing the work, so the number is not read as market evidence.
+            basis = ("floor %.2f%%: a %.2f%% government yield against consumer prices rising %.2f%% in "
+                     "%s (%s) would otherwise put the cost of equity below inflation; the market itself "
+                     "prices richer still (%d securities)"
+                     % (floor, rc["yield"], floor_why["pct"], floor_why["year"],
+                        floor_why["source"], n))
+        erps[ex] = (solved, basis, n)
+        if os.environ.get("MX_ERP_SWEEP"):
+            # What the board looks like at each premium, so the solved number can be
+            # judged rather than taken on faith: the share of the board that would
+            # read cheap, and how far the median sits from its price.
+            print("  %s sweep (risk free %.2f%%, inflation %.2f%%):"
+                  % (ex, (rc or {}).get("yield") or 0.0, (ic or {}).get("pct") or 0.0), flush=True)
+            for e in (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0):
+                ups = [rec["upside_pct"] for rec in
+                       (evaluate(x, e, peers, rf, live=not as_of, use_rim=False, enrich=False) for x in items)
+                       if rec.get("upside_pct") is not None]
+                if not ups:
+                    continue
+                cheap = 100.0 * sum(1 for u in ups if u > 0) / len(ups)
+                print("    premium %4.1f%%  median upside %+7.1f%%  cheap %5.1f%%  spread r-g %.2f pts"
+                      % (e, statistics.median(ups), cheap, e + 2.0), flush=True)
     if not quiet:
         print("implied equity premium:", {k: v[0] for k, v in erps.items()})
 
