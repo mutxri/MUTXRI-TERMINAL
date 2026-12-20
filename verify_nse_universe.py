@@ -16,7 +16,7 @@ replacement for the filing. What it is good for is telling you where to look.
 
 Run: python verify_nse_universe.py
 """
-import json, os, re, subprocess, sys, tempfile
+import json, sys, os, re, subprocess, tempfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SD = os.path.join(ROOT, "static_data")
@@ -154,9 +154,18 @@ def main():
     rows = board(ocr(url))
     print("instruments the exchange printed: %d" % len(rows))
 
-    ours = (json.load(open(os.path.join(SD, "listing_NSE.json"), encoding="utf-8"))
-            .get("stocks") or [])
-    print("securities in our NSE universe   : %d" % len(ours))
+    # listing_NSE.json is the snapshot the site ships, which comes back from
+    # Mongo and so lags stocks.json until sync_to_mongodb.py has run. Pass
+    # --source=stocks to check the file we have just corrected instead, which
+    # is what tells you whether a fix worked before it is pushed.
+    if "--source=stocks" in sys.argv:
+        src = os.path.join(ROOT, "stocks.json")
+        ours = (json.load(open(src, encoding="utf-8")).get("stocks") or {}).get("NSE") or []
+    else:
+        src = os.path.join(SD, "listing_NSE.json")
+        ours = json.load(open(src, encoding="utf-8")).get("stocks") or []
+    print("our NSE universe                 : %d  (%s)"
+          % (len(ours), os.path.basename(src)))
     ok = [(key(r.get("name")), r) for r in ours if key(r.get("name"))]
 
     missing, wrong_ccy, matched, isins = [], [], set(), {}
