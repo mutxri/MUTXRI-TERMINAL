@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261220181202';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261220181202';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261220182636';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261220182636';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -882,7 +882,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261220181202"></script>
+<script src="_fresh.js?v=20261220182636"></script>
 <script>
 (function(){
   'use strict';
@@ -2483,6 +2483,11 @@
     applyView(svg);
   }
   function zoomBy(f){
+    if(V3.mode === 'world'){
+      var W = (WORLD && WORLD.w) || 1000, H = (WORLD && WORLD.h) || 500;
+      wzoomAt(W / 2, H / 2, f);
+      return;
+    }
     /* one pair of buttons for both views: in the turned view they move the
        same zoom the wheel moves, so the reading on the key is never stale */
     if(V3.on){
@@ -2497,6 +2502,11 @@
     zoomAt(MAP.svg, (r.width || 0) / 2, (r.height || 0) / 2, f);
   }
   function resetView(){
+    if(V3.mode === 'world'){
+      WMAP.k = 1; WMAP.x = 0; WMAP.y = 0;
+      wpaint();
+      return;
+    }
     if(V3.on){
       V3.yaw = -0.62; V3.pitch = 0.42; V3.zoom = 1; V3.spin = 0;
       paintSpin();
@@ -4148,7 +4158,7 @@
       b.setAttribute('aria-pressed',
         b.getAttribute('data-view') === (V3.mode || 'map') ? 'true' : 'false');
     });
-    var graphy = (V3.mode === 'map' || V3.mode === 'helio');
+    var graphy = (V3.mode === 'map' || V3.mode === 'helio' || V3.mode === 'world');
     ['zout', 'zin', 'zrst', 'zk'].forEach(function(id){
       var e = document.getElementById(id);
       if(e) e.style.display = graphy ? '' : 'none';
@@ -4161,7 +4171,7 @@
       lb.setAttribute('aria-pressed', V3.labels === false ? 'false' : 'true');
     }
     var zk = document.getElementById('zk');
-    if(zk) zk.textContent = (V3.on ? V3.zoom : MAP.k).toFixed(1) + 'x';
+    if(zk) zk.textContent = (V3.on ? V3.zoom : (V3.mode === 'world' ? WMAP.k : MAP.k)).toFixed(1) + 'x';
   }
   /* SEVEN WAYS TO READ ONE RECORD.
      The panel had two, the flat ring and the sphere, and both are pictures.
@@ -4509,6 +4519,11 @@
      count is printed under the map rather than being left out of a
      picture that would otherwise look complete. */
   var WORLD = null, WORLD_ASKED = false;
+  /* THE MAP IS A MAP, SO IT PANS AND ZOOMS. Africa is a tenth of the frame
+     on a world outline, and a reader asked where a company is cannot read
+     Nairobi off it at 1x. The transform rides on one group and is written
+     straight onto that element, so dragging never re-renders the paths. */
+  var WMAP = {k:1, x:0, y:0};
   function loadWorld(){
     if(WORLD_ASKED) return;
     WORLD_ASKED = true;
@@ -4533,6 +4548,7 @@
         if(!wrap) return;
         wrap.innerHTML = viewWorld(G.model);
         wireAlt(wrap);
+        wireWorld(wrap);
       })['catch'](function(){});
   }
   /* GEO, THE SIDECAR. network_geo_<EX>.json is built by build_network_geo.py
@@ -4554,9 +4570,72 @@
         if(!wrap) return;
         wrap.innerHTML = viewWorld(G.model);
         wireAlt(wrap);
+        wireWorld(wrap);
       })['catch'](function(){ GEO[ex] = {}; });
   }
 
+  function wgrp(){ var e = document.querySelector('#b_rel svg.wmap .wg'); return e || null; }
+  function wpaint(){
+    var g = wgrp();
+    if(g) g.setAttribute('transform', 'translate(' + WMAP.x + ' ' + WMAP.y +
+                         ') scale(' + WMAP.k + ')');
+    var zk = document.getElementById('zk');
+    if(zk && V3.mode === 'world') zk.textContent = WMAP.k.toFixed(1) + 'x';
+  }
+  function wzoomAt(px, py, f){
+    var k0 = WMAP.k, k = Math.max(1, Math.min(14, k0 * f));
+    if(k === k0) return;
+    /* hold the point under the cursor still: it is the only zoom that feels
+       like a map rather than a slide being scaled */
+    WMAP.x = px - (px - WMAP.x) * (k / k0);
+    WMAP.y = py - (py - WMAP.y) * (k / k0);
+    WMAP.k = k;
+    wclamp(); wpaint();
+  }
+  function wclamp(){
+    /* at 1x the world sits square in the frame and cannot be dragged off it */
+    var W = (WORLD && WORLD.w) || 1000, H = (WORLD && WORLD.h) || 500;
+    var minx = W - W * WMAP.k, miny = H - H * WMAP.k;
+    WMAP.x = Math.min(0, Math.max(minx, WMAP.x));
+    WMAP.y = Math.min(0, Math.max(miny, WMAP.y));
+  }
+  function wireWorld(wrap){
+    var svg = wrap && wrap.querySelector('svg.wmap');
+    if(!svg || svg.__wired) return;
+    svg.__wired = true;
+    svg.style.cursor = 'grab';
+    function local(ev){
+      var r = svg.getBoundingClientRect(), W = (WORLD && WORLD.w) || 1000;
+      var sc = r.width ? (W / r.width) : 1;
+      return [(ev.clientX - r.left) * sc, (ev.clientY - r.top) * sc];
+    }
+    svg.addEventListener('wheel', function(ev){
+      ev.preventDefault();
+      var p = local(ev);
+      wzoomAt(p[0], p[1], ev.deltaY < 0 ? 1.18 : 1 / 1.18);
+    }, {passive:false});
+    var drag = null;
+    svg.addEventListener('pointerdown', function(ev){
+      if(WMAP.k <= 1) return;
+      drag = {p: local(ev), x: WMAP.x, y: WMAP.y};
+      svg.setPointerCapture(ev.pointerId);
+      svg.style.cursor = 'grabbing';
+    });
+    svg.addEventListener('pointermove', function(ev){
+      if(!drag) return;
+      var p = local(ev);
+      WMAP.x = drag.x + (p[0] - drag.p[0]);
+      WMAP.y = drag.y + (p[1] - drag.p[1]);
+      wclamp(); wpaint();
+    });
+    ['pointerup','pointercancel','pointerleave'].forEach(function(t){
+      svg.addEventListener(t, function(){ drag = null; svg.style.cursor = 'grab'; });
+    });
+    svg.addEventListener('dblclick', function(ev){
+      var p = local(ev);
+      wzoomAt(p[0], p[1], 1.8);
+    });
+  }
   function viewWorld(m){
     var row = G.row || null;
     /* THE ROWS THIS PANEL IS HANDED CARRY `ex`, NEVER `exchange`, and G has
@@ -4688,18 +4767,29 @@
               'market ' + mkts.map(function(p){ return t(p.country || p.iso); }).join(', ') +
               '</span>';
     }
+    /* COUNT ONLY WHAT THIS MAP WAS EVER GOING TO DRAW. This read
+       altItems(m).length, which is every row on the record: shareholders and
+       the Acts the company files under included. Those are not counterparties
+       and were never candidates for a country, so SCOM showed "18 with no
+       source for a country" when its real figure was none. A count that
+       overstates the gap is its own kind of wrong. */
+    var MAPPED = {customers:1, suppliers:1, competitors:1, partners:1, peers:1};
     var placed = places.reduce(function(a, p){ return a + (p.n || 0); }, 0);
-    var all = altItems(m).length;
+    var all = altItems(m).filter(function(r){
+      return r && r.c && MAPPED[r.c.k];
+    }).length;
     if(all > placed){
       foot += '<span class="wc" style="color:#666"><i style="background:#2c2c30"></i>' +
-              (all - placed) + ' with no source for a country, in TABLE</span>';
+              (all - placed) + ' not placed, named in TABLE</span>';
     }
     if(!home && !places.length){
       return '<div class="av"><p class="none">no place is held for ' +
              t(rowTicker(row)) + ' in network_geo_' + t(ex) + '.json</p></div>';
     }
     return '<div class="av wv"><svg viewBox="0 0 ' + WORLD.w + ' ' + WORLD.h +
-           '" preserveAspectRatio="xMidYMid meet" class="wmap">' + o + mk + '</svg>' +
+           '" preserveAspectRatio="xMidYMid meet" class="wmap">' +
+         '<g class="wg" transform="translate(' + WMAP.x + ' ' + WMAP.y + ') scale(' + WMAP.k + ')">' +
+         o + mk + '</g></svg>' +
            '<div class="wfoot">' + foot + '</div></div>';
   }
 
@@ -4838,6 +4928,7 @@
                  : viewChord(m, w, hh);
         wrap.innerHTML = html;
         if(V3.mode === 'legacy') wireLegacy(wrap);
+        if(V3.mode === 'world') wireWorld(wrap);
         wireAlt(wrap);
         meta('rel', headerMeta(m) + ' | ' + V3.mode.toUpperCase() +
              ', EVERY RECORD ON FILE IS LISTED');
