@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261221034423';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261221034423';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261221040734';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261221040734';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -1636,21 +1636,60 @@ html{scrollbar-width:none;}
    +3.10%, and SCOM arrived as 34.00 flat against a served 33.95 and -0.44%. A
    price that cannot move is worse than a price that is missing, because nothing
    on the screen says it is old. Every read of static_data is now stamped with
-   the load time and sent no-store, so the page draws what the server is serving.
+   the load time, so the page draws what the server is serving.
+
+   IT IS THE STAMP THAT KEEPS IT FRESH, NOT no-store (owner, 2026-12-21: "I
+   noticed lags when you type in a stock ticker"). This wrapper also sent
+   cache: 'no-store', which does not mean "check with the server", it means
+   "never keep this response at all". The stamp changes once per page load, so
+   a file CANNOT change under a session; no-store bought nothing and charged a
+   full network round trip for every repeat read of the same ten kilobytes.
+   Measured on the live site, one selection of EQTY on the NSE fetched
+   relationships_NSE.json FOUR times - 4,965ms, 3,046ms, 2,925ms and, from a
+   cache that happened to hold it, 11ms - because the reads were in flight
+   together and none of them could be served from the others. market_NSE.json
+   was another 3,141ms for 8KB. The figures were not slow to arrive because
+   they are big. They were slow because the same small file was pulled down
+   the wire again and again while the panel documents competed for the same
+   connection.
+
+   So: the stamp stays, no-store goes, and two reads of one file that overlap
+   share a single request. First read of a file in a session costs the network.
+   Every read after it costs about ten milliseconds.
+
    One wrapper here rather than fifty call sites: no reader of data can forget
-   it. */
+   it, and no call site can opt itself back into the slow path. */
 (function(){
   var MT_STAMP = String(Date.now());
   if(typeof window === 'undefined' || !window.fetch || window.__mtFreshFetch) return;
   var _fetch = window.fetch.bind(window);
+  // the panel frames are stamped with the same value (see panelUrl), so a frame
+  // re-pointed at a new security reuses the document it already has
+  window.__MT_STAMP = MT_STAMP;
+  var inflight = {};
   window.fetch = function(input, init){
     try{
       var u = (typeof input === 'string') ? input : (input && input.url) || '';
       if(u.indexOf('static_data/') > -1 && u.indexOf('?') === -1){
         var stamped = (typeof input === 'string') ? (input + '?v=' + MT_STAMP) : input;
-        init = Object.assign({ cache: 'no-store' }, init || {});
+        // the wrapper owns the policy for static_data and overrides the caller:
+        // a call site asking for no-store is asking for the defect above
+        init = Object.assign({}, init || {}, { cache: 'default' });
         window.__mtFreshFetch = true;
-        return _fetch(stamped, init);
+        var m = String(init.method || 'GET').toUpperCase();
+        if(m !== 'GET' || typeof stamped !== 'string') return _fetch(stamped, init);
+        // ONE REQUEST PER FILE AT A TIME. Three renderers reading the same
+        // relationships file on the same click is three downloads, because none
+        // of them has finished in time to fill the cache for the others. They
+        // now share one, and each gets its own clone of the answer.
+        var p = inflight[stamped];
+        if(!p){
+          p = _fetch(stamped, init);
+          inflight[stamped] = p;
+          var done = function(){ delete inflight[stamped]; };
+          p.then(done, done);
+        }
+        return p.then(function(r){ return r.clone(); });
       }
     }catch(e){}
     return _fetch(input, init);
@@ -3015,7 +3054,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261221034423"></script>
+<script src="tickerfix.js?v=20261221040734"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -3477,8 +3516,18 @@ function panelUrl(p, symArg){
   // gets its instant 404 and draws its dated snapshot; the moment the API proves
   // itself, mxFrameBaseReady() re-points the frame and the live board takes over.
   const fb = (window.MX_API && window.MX_API.frameBase) ? window.MX_API.frameBase() : '';
+  // ONE STAMP PER PAGE LOAD, NOT ONE PER CLICK (owner, 2026-12-21, on the lag
+  // when a ticker is typed). Date.now() here gave every selection a URL the
+  // browser had never seen, so re-pointing a frame at the new security pulled
+  // the whole panel document down the wire again: mx_heatmap.html measured
+  // 2,752ms and 28KB on a single click of EQTY, and mx_qm.html another 1,199ms,
+  // for documents that had not changed. The page load's own stamp still busts
+  // the cache after a deploy, which is the only time a panel file changes,
+  // while a repoint within the session is served from cache and the frame
+  // repaints on the new security instead of rebuilding itself.
+  const vs = (window.__MT_STAMP || Date.now());
   return p.url + (p.url.indexOf('?') >= 0 ? '&' : '?') + 'ex=' + currentEx
-    + (s ? '&sym=' + encodeURIComponent(s) : '') + '&v=' + Date.now()
+    + (s ? '&sym=' + encodeURIComponent(s) : '') + '&v=' + vs
     + (fb ? '&api=' + encodeURIComponent(fb) : '');
 }
 // Called ONCE, by the first successful API call: a stage frame built before the
@@ -7677,7 +7726,7 @@ window.__getRecents = function(){
     if(!r) return;
     box.value = '';
     close();
-    renderWatchlist('');
+    railNow('');
     if(r.kind === 'mkt'){ if(r.ex !== currentEx) switchExchange(r.ex); if(typeof window.__pushRecent === 'function') window.__pushRecent(r.ex); return; }
     if(r.ex !== currentEx) switchExchange(r.ex);
     curSec = r.row.sym || r.tkr;
@@ -7685,8 +7734,38 @@ window.__getRecents = function(){
     if(typeof openStock === 'function') openStock(curSec);
   }
 
+  // ONE RAIL REPAINT PER FRAME, NOT ONE PER KEYSTROKE (owner, 2026-12-21).
+  // Typing rebuilt the whole watchlist on every character: on the JSE that is
+  // 361 rows with their logos, measured at 80ms for the first character and
+  // 59ms to paint the board back when the box is cleared. A fast typist
+  // therefore queued four or five of those rebuilds, each one blocking the
+  // suggestion list that the same keystroke was supposed to draw, which is the
+  // stutter the reader feels. The rail now repaints once per animation frame
+  // with the latest text, so the figures it shows are the same and the typing
+  // is not competing with them. The suggestion list below is NOT deferred: it
+  // is what the reader is looking at while typing.
+  var railWait = 0, railText = '';
+  function railSoon(v){
+    railText = v;
+    if(railWait) return;
+    // a timer, not requestAnimationFrame: rAF does not fire at all while the
+    // tab is in the background, which would leave the rail showing the text
+    // from before the reader switched away
+    railWait = setTimeout(function(){
+      railWait = 0;
+      try{ renderWatchlist(railText); }catch(e){}
+    }, 30);
+  }
+  // clearing the box after a pick is not a keystroke and must not wait a frame,
+  // and a frame already queued for the half-typed text must not land on top of
+  // the board this puts back
+  function railNow(v){
+    if(railWait){ clearTimeout(railWait); railWait = 0; }
+    railText = v;
+    renderWatchlist(v);
+  }
   box.addEventListener('input', function(e){
-    renderWatchlist(e.target.value);      // the watchlist still filters as you type
+    railSoon(e.target.value);             // the watchlist still filters as you type
     draw(e.target.value);
   });
   box.addEventListener('keydown', function(e){
@@ -7706,7 +7785,7 @@ window.__getRecents = function(){
     runCommand(v);                        // "MTN JSE", "SCOM FA", "HEATMAP" ...
     if(typeof window.__pushRecent === 'function') window.__pushRecent(v);
     box.value = '';
-    renderWatchlist('');
+    railNow('');
   });
   box.addEventListener('blur', function(){ setTimeout(close, 120); });
   box.addEventListener('focus', function(){
@@ -12816,7 +12895,11 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
     if(!box || !tk) return;
     const url = 'static_data/relationships_' + ex + '.json';
     const seq = (mkPaintRelByTicker._s = (mkPaintRelByTicker._s || 0) + 1);
-    fetch(url, {cache:'no-store'})
+    // the stamping wrapper near the top of this file keeps every static_data
+    // read fresh for the session and shares one request between the renderers
+    // that want the same file on the same click, so this asks for no cache
+    // policy of its own
+    fetch(url)
       .then(function(r){ return r.ok ? r.json() : null; })
       .then(function(d){
         if(seq !== (mkPaintRelByTicker._s || 0)) return;
@@ -12896,7 +12979,8 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
     // fetch resolved last and painted over the newer one. Each paint takes a sequence
     // number and only the newest one is allowed to write.
     const seq = (mkPaintRelInner._seq = (mkPaintRelInner._seq || 0) + 1);
-    fetch(url, {cache:'no-store'})
+    // same: the wrapper owns the freshness, this owns the ordering
+    fetch(url)
       .then(r => r.ok ? r.json() : null)
       .then(d => {
         if(!box.isConnected) return;
