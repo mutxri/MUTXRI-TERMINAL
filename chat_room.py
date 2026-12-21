@@ -155,6 +155,41 @@ def _clean_image(value):
     return v, None
 
 
+# ---- video attachments (2026-12-21) ----
+# The owner asked to be able to post video as well as photographs. A video is
+# held to the same shape as an image and for the same reason: a data: URI with
+# an allowlisted type and a base64-only payload, so the stored string has no
+# destination in it to fetch and is safe to hand to a <video src>.
+#
+# THE CAP IS THE REAL CONSTRAINT. Every message in a room is stored as one
+# document and handed to every reader by history(), so a clip is carried in
+# full, in memory, to everyone in the room. 6MB of base64 is roughly 4.5MB of
+# actual video - a short clip, which is what this is for. It is not a file host,
+# and a feature-length upload belongs somewhere else entirely.
+_MAX_VIDEO = 6_000_000
+_VID_PREFIXES = ("data:video/mp4;base64,", "data:video/webm;base64,",
+                 "data:video/quicktime;base64,")
+
+
+def _clean_video(value):
+    """Return a safe video data URI, or (None, reason) if it must be rejected."""
+    v = (value or "").strip()
+    if not v:
+        return "", None
+    if len(v) > _MAX_VIDEO:
+        return None, ("video too large (about 4.5MB max - trim the clip or "
+                      "export it smaller)")
+    if not v.startswith(_VID_PREFIXES):
+        return None, "only mp4, webm or mov videos are accepted"
+    payload = v.split("base64,", 1)[1]
+    if not payload:
+        return None, "video payload is empty"
+    for ch in payload:
+        if ch not in _B64_OK:
+            return None, "video payload is not valid base64"
+    return v, None
+
+
 # ---- LINKS AND IMAGES ARE THE OWNER'S ALONE (2026-12-05) ----
 # The owner asked for exactly this: "only me should be able to send images or
 # external links to avoid users from posting links that can hack or destroy the
@@ -257,7 +292,7 @@ def link_in(text):
 
 
 def post(email, name, text, room, ctx, username="", reply_to="", owner=False, image="",
-         extra=None, allow_image=False):
+         extra=None, allow_image=False, video=""):
     text = (text or "").strip()
     if not text:
         return {"ok": False, "error": "message is empty"}
@@ -283,6 +318,12 @@ def post(email, name, text, room, ctx, username="", reply_to="", owner=False, im
         # does. The LINK gate above still covers a DM.
         if (image or "").strip() and not allow_image:
             return {"ok": False, "error": "images are owner-only in the room"}
+        # VIDEO IS THE OWNER'S ALONE, EVERYWHERE. Unlike an image it carries no
+        # direct-message exemption: allow_image does not open this door, because
+        # nothing has asked for video in a DM and a 4.5MB clip from a stranger is
+        # not a thing to accept by accident.
+        if (video or "").strip():
+            return {"ok": False, "error": "videos are owner-only in the room"}
 
     # @everyone is a broadcast, so only the owner may raise it. The check is HERE,
     # in the backend: a rule that lives in the panel is not a permission, because
@@ -341,6 +382,9 @@ def post(email, name, text, room, ctx, username="", reply_to="", owner=False, im
     image, _img_err = _clean_image(image)
     if _img_err:
         return {"ok": False, "error": _img_err}
+    video, _vid_err = _clean_video(video)
+    if _vid_err:
+        return {"ok": False, "error": _vid_err}
 
     if reply is not None:
         msg["reply"] = reply
@@ -348,6 +392,8 @@ def post(email, name, text, room, ctx, username="", reply_to="", owner=False, im
         msg["everyone"] = True
     if image:
         msg["image"] = image
+    if video:
+        msg["video"] = video
     # A NARROW DOOR FOR dm.py, AND ONLY THAT. A direct message has to record who
     # it was addressed to, because its room id is a hash and a conversation where
     # only one person has written could not otherwise be found again. The keys are
