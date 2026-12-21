@@ -1588,8 +1588,19 @@ class Handler(SimpleHTTPRequestHandler):
             # be guessed at. Uptime dates the running code, and the feature list
             # says what this build actually has, without a version number that
             # someone has to remember to bump.
+            # 'sessions_persisting' is false once a session has failed to reach
+            # the store. That failure used to be swallowed, and because Render
+            # runs several workers, a session held in one worker's memory is
+            # refused by every other one - which looks exactly like a rejected
+            # sign-in from the outside. It is reported here so the condition can
+            # be seen without reading the logs.
+            try:
+                _sp = auth_api.sessions_persisting()
+            except Exception:
+                _sp = None
             self.json({"ok": True, "time": time.time(), "db": auth_api.store_mode(),
                        "chat": chat_room.store_mode() if chat_room else "off",
+                       "sessions_persisting": _sp,
                        "pro": pro_plans.stats(),
                        "started": _STARTED,
                        "uptime_s": int(time.time() - _STARTED),
@@ -1939,7 +1950,13 @@ class Handler(SimpleHTTPRequestHandler):
             if rate_limited(real_ip(self), "dm_" + act):
                 self.send_error(429, "too many requests")
                 return
-            data = self.body_json()
+            # A direct message carries an image too, and it hit the same 64KB
+            # wall, reporting it as a signed-out reader.
+            data = self.body_json(self.BODY_LIMIT_ATTACHMENT)
+            if getattr(self, "body_too_large", False):
+                self.json({"ok": False,
+                           "error": "that attachment is too large to send"})
+                return
             who = auth_api.me(data.get("token", ""))
             if not who.get("ok"):
                 self.json({"ok": False, "auth": False,
@@ -1977,7 +1994,14 @@ class Handler(SimpleHTTPRequestHandler):
             if rate_limited(real_ip(self), action):
                 self.send_error(429, "too many messages")
                 return
-            data = self.body_json()
+            # An attachment travels in this body, so the chat route reads a big
+            # one. See BODY_LIMIT_ATTACHMENT for why this is not the default.
+            data = self.body_json(self.BODY_LIMIT_ATTACHMENT)
+            if getattr(self, "body_too_large", False):
+                self.json({"ok": False,
+                           "error": "that attachment is too large to send - trim "
+                                    "the clip or use a smaller picture"})
+                return
             who = auth_api.me(data.get("token", ""))
             if not who.get("ok"):
                 # 'auth: False' is what tells the panel the session was REFUSED, and
@@ -2003,7 +2027,8 @@ class Handler(SimpleHTTPRequestHandler):
                                              who.get("username"),
                                              data.get("reply_to", ""),
                                              bool(who.get("owner")),
-                                             data.get("image", "")))
+                                             data.get("image", ""),
+                                             video=data.get("video", "")))
                 elif action == "chat_history":
                     # POST, not GET: a session token in a query string ends up in
                     # every proxy and access log between here and the browser
@@ -2047,11 +2072,35 @@ class Handler(SimpleHTTPRequestHandler):
             return
         self.send_error(404)
 
-    def body_json(self):
-        """The request body as a dict - never larger than 64KB, never a crash."""
+    # THE 64KB CAP WAS REPORTING ITSELF AS A SIGN-IN FAILURE.
+    # body_json returned {} for a body over the limit. The token travels IN that
+    # body, so an oversized request arrived at the chat route with no token, the
+    # route called it "sign in to post" and set auth:false, and the panel drew
+    # "Your sign-in is not accepted by the room". Attaching a photograph was
+    # therefore indistinguishable from being signed out - and an image is
+    # allowed up to 200KB by chat_room, so every attachment over roughly 48KB of
+    # source did it. The owner hit this with an 83KB picture.
+    #
+    # Two changes: the limit is per route, because a sign-in body has no business
+    # being megabytes while an attachment must be; and an overlong body is now
+    # reported as such instead of being quietly emptied.
+    BODY_LIMIT_DEFAULT = 65536
+    BODY_LIMIT_ATTACHMENT = 9_000_000     # a 6MB video, base64, plus the message
+
+    def body_json(self, limit=None):
+        """The request body as a dict, or {} - never a crash.
+
+        Sets self.body_too_large when the body was refused for its size, so a
+        caller can say so rather than mistaking it for an empty or unauthenticated
+        request."""
+        self.body_too_large = False
+        cap = self.BODY_LIMIT_DEFAULT if limit is None else limit
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            if 0 < length <= 65536:
+            if length > cap:
+                self.body_too_large = True
+                return {}
+            if 0 < length <= cap:
                 body = self.rfile.read(length).decode("utf-8", "ignore")
                 data = json.loads(body) if body.strip() else {}
                 return data if isinstance(data, dict) else {}
