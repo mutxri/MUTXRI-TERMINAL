@@ -4,7 +4,7 @@
   Dividends, book closures, index levels, gainers/losers/movers. Vanilla JS, Godel palette.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261221205909';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261221205909';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261221224553';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261221224553';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - CORP</title>
@@ -90,6 +90,9 @@
   /* the filed customer count, at the head of the CUSTOMERS card */
   .rel-cbase{padding:10px 12px;border-bottom:1px solid var(--line)}
   .rel-cbrow + .rel-cbrow{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+  .rel-segchip{display:inline-block;border:1px solid var(--g-n-700,#4a4a4a);padding:1px 6px;margin:0 4px 4px 0;font-size:11px;color:var(--g-n-100,#eaeaeb)}
+  .rel-cbseg{color:var(--g-n-300,#b5b6b8);font-size:11px;letter-spacing:.4px;text-transform:uppercase;margin-bottom:2px}
+  .rel-cbmet{color:var(--g-n-400,#999);font-size:11px;font-weight:400}
   .rel-cbfig{font-family:var(--mono);font-size:13px;color:var(--up);letter-spacing:.2px;
              line-height:1.4}
   .rel-cbsrc{margin-top:5px}
@@ -133,7 +136,7 @@
   </div>
   <div id="relBody"><div class="empty">loading…</div></div>
 </div>
-<script src="_fresh.js?v=20261221205909"></script>
+<script src="_fresh.js?v=20261221224553"></script>
 <script>
 (function(){
   "use strict";
@@ -311,7 +314,14 @@
     var h = '<div class="rel-cbase">';
     cb.forEach(function(b){
       h += '<div class="rel-cbrow">' +
-        '<div class="rel-cbfig">' + esc(b.figure) + "</div>" +
+        // THE PART OF THE BUSINESS COMES FIRST. A reader looking at a bank
+        // wants to know that 527,249 is its retail customers and 208,590 its
+        // corporate clients; the two numbers mean nothing side by side without
+        // the names of the businesses that earned them.
+        (b.segment ? '<div class="rel-cbseg">' + esc(b.segment) + "</div>" : "") +
+        '<div class="rel-cbfig">' + esc(b.figure) +
+          (b.metric ? ' <span class="rel-cbmet">' + esc(b.metric) + "</span>" : "") +
+        "</div>" +
         (b.quote ? '<div class="rel-q">&ldquo;' + esc(b.quote) + '&rdquo;</div>' : "") +
         '<div class="rel-cbsrc">' + srcHtml(b.source) +
           (b.fiscalYear ? ' <span class="rel-q">FY' + esc(b.fiscalYear) + "</span>" : "") +
@@ -322,9 +332,31 @@
     return h + "</div>";
   }
 
+  // HOW THE COMPANY SAYS IT IS RUN. The segment note is the issuer's own answer
+  // to "what business are you actually in", and until now the terminal threw it
+  // away and showed a sector label instead.
+  function segBlock(rec){
+    var bs = (rec && rec.businessSegments) || [];
+    if(!bs.length) return "";
+    var h = '<div class="rel-cbase"><div class="rel-cbseg">REPORTED BUSINESS SEGMENTS</div>';
+    bs.forEach(function(b){
+      h += '<div class="rel-cbrow">' +
+        '<div class="rel-cbfig">' +
+          (b.segments || []).map(function(x){
+            return '<span class="rel-segchip">' + esc(x) + "</span>";
+          }).join("") +
+        "</div>" +
+        (b.quote ? '<div class="rel-q">&ldquo;' + esc(b.quote) + '&rdquo;</div>' : "") +
+        '<div class="rel-cbsrc">' + srcHtml(b.source) +
+          (b.fiscalYear ? ' <span class="rel-q">FY' + esc(b.fiscalYear) + "</span>" : "") +
+        "</div></div>";
+    });
+    return h + "</div>";
+  }
+
   function catBlock(file, rec, field, title){
     var list = (rec && rec[field]) || [];
-    var cbase = (field === "customers") ? custBaseBlock(rec) : "";
+    var cbase = (field === "customers") ? (segBlock(rec) + custBaseBlock(rec)) : "";
     var disc = null;
     if(rec && rec.disclosures){
       rec.disclosures.forEach(function(d){ if(d && d.category === field) disc = d; });

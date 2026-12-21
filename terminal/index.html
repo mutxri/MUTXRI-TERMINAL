@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261221205909';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261221205909';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261221224553';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261221224553';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -3081,7 +3081,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261221205909"></script>
+<script src="tickerfix.js?v=20261221224553"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -13051,7 +13051,10 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
           // the other profile view, same reason as above
           draw('CUSTOMERS', sec.customers || [],
                (Array.isArray(sec.customerBase) && sec.customerBase.length)
-                 ? (String(sec.customerBase[0].figure || '') +
+                 ? ((sec.customerBase.length > 1
+                     ? sec.customerBase.length + ' segments, from ' +
+                       String(sec.customerBase[0].figure || '')
+                     : String(sec.customerBase[0].figure || '')) +
                     ' \u00b7 the issuer\'s own filed count')
                  : 'not disclosed by the issuer');
           draw('SUPPLIERS', sec.suppliers || [], 'not disclosed by the issuer');
@@ -13144,21 +13147,35 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
             // states a figure, the figure is what the column shows. The panel
             // version of this card was fixed first; the shell draws its own
             // profile and needed the same fix.
-            const _cb = (label === 'CUSTOMERS' && sec && Array.isArray(sec.customerBase)
-                         && sec.customerBase.length) ? sec.customerBase[0] : null;
+            // ONE NUMBER FOR A WHOLE COMPANY HIDES THE BUSINESS. A bank's
+            // retail customers, its corporate clients, its policyholders and its
+            // agents are four different businesses earning in four different
+            // ways, and collapsing them to a single total throws away the only
+            // thing that explains where the money comes from. Every segment the
+            // issuer states gets its own line, with the part of the business it
+            // belongs to and the page that states it.
+            const _cbs = (label === 'CUSTOMERS' && sec && Array.isArray(sec.customerBase))
+                         ? sec.customerBase : [];
             let c = '<div class="mkrc-col"><div class="mkrc-h">' + label +
-                    ' <span class="mkrc-n">' + (all.length || (_cb ? '\u2014' : 0)) +
+                    ' <span class="mkrc-n">' + (all.length || (_cbs.length ? '\u2014' : 0)) +
                     '</span></div>';
-            if(!all.length && _cb){
-              const _sf = (_cb.source && _cb.source.file) ? String(_cb.source.file).split('/').pop() : '';
-              const _sp = (_cb.source && _cb.source.page) ? ' p.' + _cb.source.page : '';
-              c += '<div class="mkrc-r" title="' + esc(String(_cb.quote || '')) +
-                   '"><span class="mkrc-nm" style="color:var(--acc,#33e29a)">' +
-                   esc(String(_cb.figure || '')) + '</span></div>' +
-                   '<div class="mkrc-e">the issuer\'s own filed count' +
-                   (_sf ? ' \u00b7 ' + esc(_sf) + esc(_sp) : '') +
-                   (_cb.fiscalYear ? ' \u00b7 FY' + esc(String(_cb.fiscalYear)) : '') +
-                   '</div>';
+            if(!all.length && _cbs.length){
+              _cbs.forEach(function(_cb){
+                const _sf = (_cb.source && _cb.source.file) ? String(_cb.source.file).split('/').pop() : '';
+                const _sp = (_cb.source && _cb.source.page) ? ' p.' + _cb.source.page : '';
+                const _sg = _cb.segment ? String(_cb.segment) : '';
+                const _mt = _cb.metric ? String(_cb.metric) : '';
+                c += '<div class="mkrc-r" title="' + esc(String(_cb.quote || '')) + '">' +
+                     (_sg ? '<span class="mkrc-nm">' + esc(_sg) + '</span>' : '') +
+                     '<span class="mkrc-nm" style="color:var(--acc,#33e29a)">' +
+                     esc(String(_cb.figure || '')) +
+                     (_mt ? ' <span style="color:var(--g-n-400,#999)">' + esc(_mt) + '</span>' : '') +
+                     '</span></div>';
+                c += '<div class="mkrc-e">' +
+                     (_sf ? esc(_sf) + esc(_sp) : 'the issuer\'s own filed count') +
+                     (_cb.fiscalYear ? ' \u00b7 FY' + esc(String(_cb.fiscalYear)) : '') +
+                     '</div>';
+              });
               h += c + '</div>';
               return;
             }
