@@ -4,7 +4,7 @@
   Dividends, book closures, index levels, gainers/losers/movers. Vanilla JS, Godel palette.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261221183704';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261221183704';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261221192912';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261221192912';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - CORP</title>
@@ -87,6 +87,12 @@
   .rel-bs.infer{color:var(--tx3);border-color:var(--line)}
   .rel-src{font-family:var(--mono);font-size:9.5px;color:var(--tx3);overflow-wrap:anywhere}
   .rel-src a{color:var(--acc2);text-decoration:none}
+  /* the filed customer count, at the head of the CUSTOMERS card */
+  .rel-cbase{padding:10px 12px;border-bottom:1px solid var(--line)}
+  .rel-cbrow + .rel-cbrow{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+  .rel-cbfig{font-family:var(--mono);font-size:13px;color:var(--up);letter-spacing:.2px;
+             line-height:1.4}
+  .rel-cbsrc{margin-top:5px}
   .rel-none{padding:12px;color:var(--tx3);font-family:var(--mono);font-size:10.5px;line-height:1.65}
   .rel-none b{color:#e0a340;font-weight:600}
   .rel-rules{margin-top:14px;padding:10px 12px;border:1px solid var(--line);border-radius:4px;
@@ -127,7 +133,7 @@
   </div>
   <div id="relBody"><div class="empty">loading…</div></div>
 </div>
-<script src="_fresh.js?v=20261221183704"></script>
+<script src="_fresh.js?v=20261221192912"></script>
 <script>
 (function(){
   "use strict";
@@ -251,14 +257,28 @@
     Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:4}) + "%"; }
   function num(v){ return v == null ? "-" : Number(v).toLocaleString(undefined,{maximumFractionDigits:0}); }
 
-  // a source prints as the file it came from and the page inside it, and links to
-  // that file so the printed words can be checked without leaving the terminal
+  // A SOURCE LINK THAT 404s IS NOT A SOURCE. The filings these quotes come from
+  // are 647MB of PDF across 79 annual reports, one of them 45MB, and that does
+  // not ship with a static site: every one of these links used to answer 404,
+  // so a reader could see the citation and never reach the evidence.
+  // build_filing_excerpts.py publishes the ONE cited page of each document as
+  // text - the same text the build checked the quote against - and that is what
+  // a citation opens now. The filing stays the authority; this is the page.
+  function excerptPath(file, page){
+    var stem = String(file).split("/").pop().replace(/\.pdf$/i, "")
+                 .replace(/[^A-Za-z0-9_.-]+/g, "_");
+    return "../../static_data/filing_pages/" + stem + "_p" + page + ".txt";
+  }
   function srcHtml(src){
     if(!src || !src.file) return '<span class="rel-src">-</span>';
-    var path = "../../static_data/" + src.file;
+    var isPdf = /\.pdf$/i.test(String(src.file));
+    var path = (isPdf && src.page) ? excerptPath(src.file, src.page)
+                                   : "../../static_data/" + src.file;
     var txt = esc(src.file) + (src.page ? " p." + esc(src.page) : "");
-    return '<span class="rel-src"><a href="' + esc(path) + (src.page ? "#page=" + esc(src.page) : "") +
-      '" target="_blank" rel="noopener">' + txt + "</a></span>";
+    var frag = (!isPdf && src.page) ? "#page=" + esc(src.page) : "";
+    return '<span class="rel-src"><a href="' + esc(path) + frag +
+      '" target="_blank" rel="noopener" title="Opens the cited page as text">' +
+      txt + "</a></span>";
   }
 
   // resolve the key the file is stored under: exact, then without the .JO suffix
@@ -280,8 +300,31 @@
     return hit;
   }
 
+  // A TELCO'S CUSTOMERS ARE FORTY FOUR MILLION PEOPLE, and a bank's are twenty
+  // million. Those customers have no names to list, so the CUSTOMERS card read
+  // "0" for exactly the companies whose customer count is the most-reported
+  // number they publish. The count is filed, quoted and sourced like any other
+  // row, and it belongs at the top of the card it was missing from.
+  function custBaseBlock(rec){
+    var cb = (rec && rec.customerBase) || [];
+    if(!cb.length) return "";
+    var h = '<div class="rel-cbase">';
+    cb.forEach(function(b){
+      h += '<div class="rel-cbrow">' +
+        '<div class="rel-cbfig">' + esc(b.figure) + "</div>" +
+        (b.quote ? '<div class="rel-q">&ldquo;' + esc(b.quote) + '&rdquo;</div>' : "") +
+        '<div class="rel-cbsrc">' + srcHtml(b.source) +
+          (b.fiscalYear ? ' <span class="rel-q">FY' + esc(b.fiscalYear) + "</span>" : "") +
+        "</div>" +
+        (b.note ? '<div class="rel-q" style="margin-top:4px">' + esc(b.note) + "</div>" : "") +
+      "</div>";
+    });
+    return h + "</div>";
+  }
+
   function catBlock(file, rec, field, title){
     var list = (rec && rec[field]) || [];
+    var cbase = (field === "customers") ? custBaseBlock(rec) : "";
     var disc = null;
     if(rec && rec.disclosures){
       rec.disclosures.forEach(function(d){ if(d && d.category === field) disc = d; });
@@ -300,7 +343,7 @@
       '<span class="n">' + (list.length
         ? list.length + " named &middot; " + nFiled + " from a filing, " +
           (list.length - nFiled) + " from the sector set"
-        : "none named") + "</span></h3>";
+        : (cbase ? "the issuer's own filed count" : "none named")) + "</span></h3>" + cbase;
 
     if(list.length){
       h += '<table class="rel-tbl"><thead><tr><th>Entity</th><th>Relationship as stated</th>' +
@@ -328,6 +371,10 @@
         '<div style="margin-top:5px">' + srcHtml(disc.source) +
         (disc.fiscalYear ? ' <span class="rel-q">FY' + esc(disc.fiscalYear) + "</span>" : "") + "</div>" +
         (disc.note ? '<div style="margin-top:5px">' + esc(disc.note) + "</div>" : "") + "</div>";
+    } else if(cbase){
+      h += '<div class="rel-none">This company serves the public, so its filings report ' +
+        "how many customers it has rather than naming them. The count above is the " +
+        "issuer's own, quoted from the filing it was read from.</div>";
     } else {
       h += '<div class="rel-none">Not disclosed in the sources read. ' +
         "No document held for this security names a " + esc(title.toLowerCase().replace(/s$/,"")) +
