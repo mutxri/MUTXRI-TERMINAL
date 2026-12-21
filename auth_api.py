@@ -267,6 +267,17 @@ def _session_put(token, rec):
         pass   # the in-process cache still serves this instance
 
 
+# "THE STORE SAID NO" AND "THE STORE DID NOT ANSWER" ARE NOT THE SAME ANSWER.
+# _session_get used to return None for both, and _live() answers None by DELETING
+# the session. So one transient database error - a reconnect, a cold start, a
+# worker whose client was briefly unavailable - permanently destroyed a valid
+# session, the owner's included. From the outside that looks like signing in,
+# working for a while, then being told the sign-in is not accepted, with nothing
+# to show that anything went wrong at the database at all. A session is now only
+# deleted when the store positively reports that it is not there.
+_STORE_DOWN = object()
+
+
 def _session_get(token):
     if not token:
         return None
@@ -286,8 +297,10 @@ def _session_get(token):
             if r:
                 _SESSIONS[token] = r
                 return r
-    except Exception:
-        pass
+    except Exception as e:
+        print("[auth] session store unreachable, keeping the session: %s"
+              % str(e)[:160], flush=True)
+        return _STORE_DOWN
     return None
 
 
@@ -332,6 +345,14 @@ def _live(token):
     sign everyone out at once: their next check-in starts the window."""
     s = _session_get(token)
     now = time.time()
+    # The store could not be reached. This session is not known to be bad, so it is
+    # neither honoured nor destroyed. The sentinel is passed up rather than turned
+    # into a plain None, because the caller has to be able to tell a refusal from
+    # an outage: the page now DELETES the stored token when it is told the session
+    # is not accepted, so answering "not accepted" during a database hiccup would
+    # sign every reader out at once.
+    if s is _STORE_DOWN:
+        return _STORE_DOWN
     if not s or s.get("exp", 0) < now:
         _session_del(token)
         return None
@@ -1904,6 +1925,11 @@ def me(token):
     if not token:
         return {"ok": False, "error": "Not logged in"}
     s = _live(token)
+    if s is _STORE_DOWN:
+        # 'retry' marks this as an outage, never a refusal. Callers must not treat
+        # it as a signed-out reader and must not throw the token away.
+        return {"ok": False, "retry": True,
+                "error": "The session store is unavailable. Try again in a moment."}
     if not s:
         return {"ok": False, "error": "Session expired"}
     u = _find_user(s["email"])
