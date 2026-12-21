@@ -263,8 +263,33 @@ def _session_put(token, rec):
                 merged["open_ts"] = prev.get("open_ts", 0)
             d[token] = merged
             _sessions_save(d)
-    except Exception:
-        pass   # the in-process cache still serves this instance
+    except Exception as e:
+        # NOT A HARMLESS FALLBACK. The old comment here read "the in-process cache
+        # still serves this instance", which is only a comfort on one instance -
+        # and the note above says plainly that Render runs several workers. A
+        # session that fails to reach the store lives in ONE worker's memory, so
+        # the very next request, served by any other worker, finds nothing and is
+        # told the sign-in is not accepted. Silently. That is indistinguishable
+        # from a refused session from the outside, and it is why this was so hard
+        # to see. It stays non-fatal, because a working instance is better than
+        # none, but it is never silent again.
+        print("[auth] SESSION WRITE FAILED - this session will not survive a "
+              "restart and will not be seen by other workers: %s"
+              % str(e)[:200], flush=True)
+        _SESSION_WRITE_OK[0] = False
+        return False
+    _SESSION_WRITE_OK[0] = True
+    return True
+
+
+# Whether the last attempt to persist a session reached the store. Read by the
+# health endpoint, so "sessions are not being saved" is visible from outside
+# instead of only in a log nobody is watching.
+_SESSION_WRITE_OK = [True]
+
+
+def sessions_persisting():
+    return bool(_SESSION_WRITE_OK[0])
 
 
 # "THE STORE SAID NO" AND "THE STORE DID NOT ANSWER" ARE NOT THE SAME ANSWER.
@@ -332,7 +357,14 @@ def _issue_token(email):
     token = secrets.token_hex(32)
     now = time.time()
     exp = now + (3650 * 86400 if _is_owner(email) else 30 * 86400)  # owner: ~10y
-    _session_put(token, {"email": email, "exp": exp, "seen": now})
+    ok = _session_put(token, {"email": email, "exp": exp, "seen": now})
+    # A TOKEN THAT WAS NEVER SAVED IS WORSE THAN NO TOKEN. Handing one back lets
+    # the reader believe they are signed in, while any request served by another
+    # worker - or by this one after the next restart - refuses them. Saying so at
+    # the door is the honest failure, and it names the real fault instead of
+    # making a database problem look like a rejected password.
+    if ok is False:
+        return None
     return token
 
 
@@ -1433,6 +1465,9 @@ def oauth_exchange(one_time_code):
     if not rec or rec.get("exp", 0) < time.time():
         return {"ok": False, "error": "Sign-in link expired. Please try again."}
     token = _issue_token(rec["email"])
+    if not token:
+        return {"ok": False, "retry": True,
+                "error": "The session could not be saved. Try again in a moment."}
     u = _find_user(rec["email"])
     return {"ok": True, "token": token, "email": rec["email"], "name": rec.get("name", ""),
             "username": (u or {}).get("username", ""), "owner": _is_owner(rec["email"]),
@@ -1672,6 +1707,9 @@ def signup(email, password, name="", username="", ip="", user_agent=""):
                 "message": "Enter the 6-digit code we sent to %s to finish creating "
                            "your account." % email}
     token = _issue_token(email)
+    if not token:
+        return {"ok": False, "retry": True,
+                "error": "The session could not be saved. Try again in a moment."}
     return {"ok": True, "token": token, "email": email, "name": record["name"],
             "username": record["username"], "owner": _is_owner(email),
             "verified": True, "verify_required": False}
@@ -1721,7 +1759,11 @@ def verify_signup(email, code):
     _update_user(email, {"verified": True, "verified_at": time.time(),
                          "verify_code": None, "verify_hash": None, "verify_salt": None,
                          "verify_expires": None, "verify_tries": 0})
-    return {"ok": True, "verified": True, "email": email, "token": _issue_token(email)}
+    tok = _issue_token(email)
+    if not tok:
+        return {"ok": False, "retry": True,
+                "error": "The session could not be saved. Try again in a moment."}
+    return {"ok": True, "verified": True, "email": email, "token": tok}
 
 
 def resend_code(email):
@@ -1785,6 +1827,9 @@ def login(email, password, ip="", user_agent=""):
         return {"ok": False, "error": "User not found"}
     _record_signin(email, u.get("name", ""), "password", "signin", ip, user_agent)
     token = _issue_token(email)
+    if not token:
+        return {"ok": False, "retry": True,
+                "error": "The session could not be saved. Try again in a moment."}
     return {"ok": True, "token": token, "email": email, "name": u.get("name", ""),
             "username": u.get("username", ""), "owner": _is_owner(email)}
 
