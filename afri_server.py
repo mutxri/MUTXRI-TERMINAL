@@ -1980,7 +1980,16 @@ class Handler(SimpleHTTPRequestHandler):
             data = self.body_json()
             who = auth_api.me(data.get("token", ""))
             if not who.get("ok"):
-                self.json({"ok": False, "error": who.get("error") or "sign in to post", "auth": False})
+                # 'auth: False' is what tells the panel the session was REFUSED, and
+                # the panel answers that by deleting the stored token. An outage at
+                # the session store is not a refusal, so it must not carry that flag
+                # or a database hiccup would sign every reader in the room out.
+                out = {"ok": False, "error": who.get("error") or "sign in to post"}
+                if who.get("retry"):
+                    out["retry"] = True
+                else:
+                    out["auth"] = False
+                self.json(out)
                 return
             try:
                 if action == "chat_send":
