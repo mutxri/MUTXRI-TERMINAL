@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261221155048';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261221155048';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261221162333';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261221162333';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -3044,9 +3044,11 @@ body{font-size:11px}
         </div>
       </div>
       <form class="chat-form" id="chatForm" autocomplete="off">
-        <input id="chatPhoto" type="file" accept="image/png,image/jpeg,image/webp" style="display:none">
+        <input id="chatPhoto" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime" style="display:none">
         <button type="button" id="chatPhotoBtn" title="Attach an image" aria-label="Attach an image"
                 style="background:none;border:1px solid var(--line2);color:var(--tx3);font:inherit;font-size:16px;font-weight:600;cursor:pointer;padding:0 9px;line-height:1.6">+</button>
+        <!-- the title says image because that is what it was; the owner may now
+             also attach a clip, and the label follows in wirePhoto() -->
         <input id="chatInput" placeholder="Message the room..." aria-label="Chat message" spellcheck="false" maxlength="500">
         <button type="submit" id="chatSend">SEND</button>
       </form>
@@ -3079,7 +3081,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261221155048"></script>
+<script src="tickerfix.js?v=20261221162333"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -11545,6 +11547,21 @@ function fmtMoney(v){
       im.style.cssText = 'display:block;max-width:100%;border-radius:3px;margin-top:6px;border:1px solid var(--line)';
       host.appendChild(im);
     }
+    // A CLIP IS DRAWN THE SAME WAY, AND ONLY FROM A data: URI. The prefix test
+    // is the whole safety story for both: a value that is not an inline payload
+    // of an allowed type is not rendered at all, so nothing here can be turned
+    // into a fetch of somebody else's address. The server checks it again.
+    if(m && m.video && String(m.video).indexOf('data:video/') === 0){
+      var vhost = (el.querySelector && el.querySelector('.rm-t')) || el;
+      var vd = document.createElement('video');
+      vd.src = m.video;
+      vd.controls = true;
+      vd.preload = 'metadata';
+      vd.playsInline = true;
+      vd.setAttribute('playsinline', '');
+      vd.style.cssText = 'display:block;max-width:100%;border-radius:3px;margin-top:6px;border:1px solid var(--line)';
+      vhost.appendChild(vd);
+    }
   }
   function addReplyQuote(el, m){
     if(!el || !m || !m.reply) return el;
@@ -11578,6 +11595,7 @@ function fmtMoney(v){
 
   // ---------------- IMAGE ATTACHMENTS (2026-09-30) ----------------
   var imageData = "";
+  var videoData = "";      // owner-only clip, see _clean_video on the server
   function showImageChip(dataUrl, dims){
     var chip = $('roomImage');
     if(!chip){
@@ -11592,17 +11610,57 @@ function fmtMoney(v){
     chip.getElementsByTagName('img')[0].src = dataUrl;
     chip.style.display = 'block';
   }
+  function showVideoChip(name, kb){
+    var chip = $('roomImage');
+    if(!chip){
+      chip = document.createElement('div');
+      chip.id = 'roomImage';
+      chip.style.cssText = 'display:none;padding:5px 8px;border-left:2px solid var(--acc);margin:0 0 5px 0';
+      if(input && input.parentNode) input.parentNode.insertBefore(chip, input);
+    }
+    chip.innerHTML = '<span style="font-size:11px;color:var(--tx2)">CLIP ' + esc(name) + '</span>'
+      + ' <span style="font-size:10px;color:var(--tx3)">' + esc(kb) + '</span>'
+      + ' <button type="button" class="rm-cancel" style="background:none;border:0;color:var(--acc);font:inherit;cursor:pointer">remove</button>';
+    chip.style.display = 'block';
+  }
   function clearImage(){
     imageData = '';
+    videoData = '';
     var chip = $('roomImage');
     if(chip){ chip.style.display = 'none'; chip.innerHTML = ''; }
     var pf = $('chatPhoto');
     if(pf) pf.value = '';
   }
+  // A CLIP IS NOT RE-ENCODED. There is no canvas trick for video in a browser
+  // worth having: transcoding here would cost minutes and quality for no gain,
+  // so the file is sent as it is and the size cap is what holds the line. The
+  // cap is checked before the read, because reading a 200MB file into a data URL
+  // to then reject it is how a tab runs out of memory.
+  var VIDEO_MAX_BYTES = 4400000;         // ~6MB once base64 has added its third
+  function pickVideo(file){
+    if(!/^video\/(mp4|webm|quicktime)$/i.test(file.type || '')){
+      setNote('Only mp4, webm or mov clips can be attached.', true);
+      return;
+    }
+    if(file.size > VIDEO_MAX_BYTES){
+      setNote('That clip is ' + Math.round(file.size / 1048576 * 10) / 10
+              + 'MB. The room takes up to 4.4MB, so trim it or export it smaller.', true);
+      return;
+    }
+    var fr = new FileReader();
+    fr.onload = function(){
+      videoData = String(fr.result || '');
+      imageData = '';
+      showVideoChip(file.name || 'clip', Math.round(file.size / 1024) + 'KB');
+    };
+    fr.onerror = function(){ setNote('That clip could not be read.', true); };
+    fr.readAsDataURL(file);
+  }
   function pickImage(file){
     if(!file) return;
+    if(/^video\//i.test(file.type || '')) return pickVideo(file);
     if(!/^image\/(png|jpe?g|webp)$/i.test(file.type || '')){
-      setNote('Only png, jpeg or webp images can be attached.', true);
+      setNote('Only png, jpeg or webp images, or mp4, webm or mov clips, can be attached.', true);
       return;
     }
     var fr = new FileReader();
@@ -11617,6 +11675,7 @@ function fmtMoney(v){
         // JPEG q0.75 keeps a phone photo near 100-150KB, which is what the server
         // cap is sized for. The server re-validates the value regardless.
         imageData = c.toDataURL('image/jpeg', 0.75);
+        videoData = '';
         showImageChip(imageData, w + 'x' + h + ' - ' + Math.round(imageData.length / 1024) + 'KB');
       };
       img.onerror = function(){ setNote('That file could not be read as an image.', true); };
@@ -11653,7 +11712,7 @@ function fmtMoney(v){
     input.value = '';
     setNote('');
     try{
-      const d = await api('/api/chat/send', {text: text, ctx: ctx, room: activeRoom, reply_to: replyTo, image: imageData});
+      const d = await api('/api/chat/send', {text: text, ctx: ctx, room: activeRoom, reply_to: replyTo, image: imageData, video: videoData});
       if(tmpEl) tmpEl.remove();
       if(d && d.ok && d.message){
         if(!drew){ roomLog.innerHTML = ''; drew = true; }
@@ -11957,6 +12016,15 @@ function fmtMoney(v){
     var show = (mode !== 'room') || amOwner();
     b.style.display = show ? '' : 'none';
     if(!show) clearImage();
+    // A CLIP IS THE ROOM OWNER'S ALONE, so the picker only offers one where the
+    // server would accept it. A direct message stays images-only: offering a
+    // file the backend will refuse is a worse experience than not offering it.
+    var vid = (mode === 'room') && amOwner();
+    var pf = $('chatPhoto');
+    if(pf) pf.accept = vid ? 'image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime'
+                           : 'image/png,image/jpeg,image/webp';
+    b.title = vid ? 'Attach an image or a clip' : 'Attach an image';
+    b.setAttribute('aria-label', b.title);
   }
 
   // ---------------- ASK (local, offline) ----------------
