@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261223020100';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223020100';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261223024127';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223024127';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -882,7 +882,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261223020100"></script>
+<script src="_fresh.js?v=20261223024127"></script>
 <script>
 (function(){
   'use strict';
@@ -2874,8 +2874,15 @@
   function bmRec(row){
     var d = DATA.bm;
     if(!d || !d.securities || !row) return null;
-    var s = d.securities;
-    return pickSec(s, row);
+    return pickSec(d.securities, row);
+  }
+  /* STILL READING IS NOT NOTHING HELD. Until the record has arrived the
+     panel must not tell the reader there is none. */
+  function bmWaiting(box, meta){
+    if(DATA.bmSt !== 'unread') return false;
+    box.innerHTML = '<div class="lawempty">Loading.</div>';
+    if(meta) meta.textContent = '';
+    return true;
   }
   function moneyFmt(v, unitValue, cur){
     var n = numv(v);
@@ -2909,6 +2916,7 @@
       return;
     }
     var rec = bmRec(row);
+    if(!rec && bmWaiting(box, meta)) return;
     if(!rec){
       /* NO FILE NAMES ON SCREEN. This printed the name of the data file at
          the reader, which tells them nothing about the company and names a
@@ -3015,7 +3023,7 @@
           '</span><span class="vl">' + moneyFmt(s.value, uv, cur) + '</span></div>' +
           (s.what ? '<div class="wh">' + esc(s.what) + '</div>' : '') +
           (s.note ? '<div class="pr">' + esc(s.note) +
-                    (s.page ? ', PAGE ' + esc(String(s.page)) : '') + '</div>' : '') + '</div>');
+                    '</div>' : '') + '</div>');
       });
     }
 
@@ -3104,9 +3112,9 @@
       return;
     }
     var rec = bmRec(row);
+    if(!rec && bmWaiting(box, meta)) return;
     if(!rec){
-      box.innerHTML = '<div class="lawempty">business_model_' + esc(String(row.ex || '')) +
-        '.json holds no entry for this security.</div>';
+      box.innerHTML = '<div class="lawempty">Nothing is held on this group, so nothing is claimed.</div>';
       if(meta) meta.textContent = 'NOT ON FILE';
       return;
     }
@@ -3215,7 +3223,7 @@
           if(e.what || e.note){
             html.push('<div class="gswhat" style="padding-left:' + (pad + 4) + 'px">' +
               (e.what ? esc(e.what) : '') +
-              (e.note ? '<br>' + esc(e.note) + (e.page ? ', PAGE ' + esc(String(e.page)) : '') : '') +
+              (e.note ? '<br>' + esc(e.note) : '') +
               '</div>');
           }
           walk(e.name, depth + 1);
@@ -3317,7 +3325,7 @@
     var kinds = document.getElementById('rail_kinds');
     var links = document.getElementById('rail_links');
     if(!kinds || !links) return;
-    var rec = (DATA.bm && DATA.bm.securities && DATA.bm.securities[rowTicker(row)]) || null;
+    var rec = bmRec(row);
     var g = (rec && rec.group) || {};
     var own = (g.owners && g.owners.length) ? g.owners
             : ((rec && rec.ownersAbove && rec.ownersAbove.owners) || []);
@@ -5281,6 +5289,7 @@
     J.ca = getJSON(sd(caFileFor(ex)));
     J.ceos = getJSON(sd('ceos.json'));
     J.ceosSrc = probeJSON([sd('ceos_sources.json')]);
+    DATA.bm = null; DATA.bmSt = 'unread';
     J.bm = probeJSON([sd('business_model_' + ex + '.json')]);
     J.geo = probeJSON([sd('network_geo_' + ex + '.json')]);
     /* The entity layer: every holder the terminal has on file, with every
