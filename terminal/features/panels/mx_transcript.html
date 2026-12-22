@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- build: transcript wording pass 2026-11-06c -->
 <html lang="en">
-<head><script>(function(){var V='20261222175621';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222175621';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261222180632';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222180632';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MUTXRI TERMINAL - TRANSCRIPT</title>
@@ -194,19 +194,29 @@ html{color-scheme:dark;scrollbar-width:none;}
   </div>
 </div>
 
-<script src="_fresh.js?v=20261222175621"></script>
+<script src="_fresh.js?v=20261222180632"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
   var EX = (Q.get("ex") || "NSE").toUpperCase();
   var PRESET = (Q.get("sym") || "").toUpperCase();
-  var FILE_LABEL = "static_data/transcripts_" + EX + ".json";  // shown to the reader
-  var FILE = "../../" + FILE_LABEL;                            // actually requested
+  /* WHERE THE DATA COMES FROM IS NOT NEWS. The path used to be held in a
+     variable named for being printed, and it was printed - on the loading
+     line and in both empty states. A reader is told what is held, never
+     which file it was read out of. */
+  var BASE_UP = "../../";
+  var FILE = BASE_UP + "static_data/transcripts_" + EX + ".json";
+  /* Recordings the terminal serves itself, indexed apart from the events so a
+     player can be offered for any event that has one, whatever its kind.
+     Referenced before this existed, which threw on every recording row. */
+  var CALL_AUDIO = {};
 
   var $ = function(id){ return document.getElementById(id); };
   var STATE = "loading";      // loading | ok | absent | failed
   var DATA = {}, EVENTS = [], CURRENT = null;
   var FILTER = "", TFILTER = "", KFILTER = "ALL";
+  /* Once the reader has picked a row, nothing picks for them again. */
+  var TOUCHED = false;
 
   var GROUPS = [
     {k:"ANNUAL_REPORT", label:"ANNUAL REPORTS AND FINANCIAL STATEMENTS"},
@@ -260,6 +270,21 @@ html{color-scheme:dark;scrollbar-width:none;}
     if(/^(https?:)?\/\//.test(a) || a.indexOf("../") === 0 || a.charAt(0) === "/") return a;
     return "../../" + a;
   }
+  /* ONE RECORDING, ONE KEY. The event carries the publisher's watch address in
+     several shapes and the audio index is keyed by the bare id, so the key is
+     read out of whichever shape the event happens to hold. */
+  function recKey(e){
+    var str = String((e && (e.videoId || e.video)) || "");
+    if(!str) return "";
+    var m = str.match(/[?&]v=([\w-]{6,})/) || str.match(/youtu\.be\/([\w-]{6,})/) ||
+            str.match(/\/embed\/([\w-]{6,})/);
+    return m ? m[1] : (/^[\w-]{6,}$/.test(str) ? str : "");
+  }
+  function heldRecording(e){
+    var k = recKey(e);
+    return (k && CALL_AUDIO[k]) || null;
+  }
+
   function emptyBlock(kind, head, body){
     return '<div class="empty ' + (kind === "fail" ? "fail" : "") + '">' +
              '<div class="h">' + esc(head) + '</div><div class="b">' + body + '</div></div>';
@@ -283,13 +308,13 @@ html{color-scheme:dark;scrollbar-width:none;}
     $("cnt").textContent = "0 EVENTS";
 
     if(STATE === "failed"){
-      $("turns").innerHTML = emptyBlock("fail", "THE TRANSCRIPT FILE COULD NOT BE READ",
-        "Requested <b>" + esc(FILE_LABEL) + "</b> and the request failed. That is a read failure, not an empty archive, so nothing is claimed about what is held.");
+      $("turns").innerHTML = emptyBlock("fail", "THE ARCHIVE COULD NOT BE READ",
+        "The read failed. That is a read failure, not an empty archive, so nothing is claimed about what is held.");
       return;
     }
     if(STATE === "absent"){
-      $("turns").innerHTML = emptyBlock("ok", "NO TRANSCRIPT FILE FOR " + esc(EX),
-        "<b>" + esc(FILE_LABEL) + "</b> is not on the build. No AGM recordings, quarterly CFO briefings or transcripts are held for this exchange.");
+      $("turns").innerHTML = emptyBlock("ok", "NOTHING HELD FOR " + esc(EX),
+        "No AGM recordings, quarterly CFO briefings or transcripts are held for this exchange.");
       return;
     }
     var n = DATA.listedSecurities;
@@ -323,7 +348,7 @@ html{color-scheme:dark;scrollbar-width:none;}
                    (reportedFigure(e) ? '<span class="rev">REV ' + esc(reportedFigure(e)) + '</span>' : '') +
                    (e.date ? '<span>' + esc(e.date) + '</span>' : '') +
                    (dur ? '<span>' + esc(dur) + '</span>' : '') +
-                   (e.audio ? '<span class="has">AUDIO</span>' : '') +
+                   (e.audio || heldRecording(e) ? '<span class="has">AUDIO</span>' : '') +
                    (e.turns && e.turns.length ? '<span class="has">TEXT</span>' : '') +
                  '</div></div>';
       }).join("");
@@ -349,6 +374,7 @@ html{color-scheme:dark;scrollbar-width:none;}
   }
 
   function select(id){
+    TOUCHED = true;
     CURRENT = EVENTS.filter(function(e){ return e.id === id; })[0] || null;
     TFILTER = ""; $("tq").value = "";
     renderList(); renderHead(); renderTurns();
@@ -380,18 +406,17 @@ html{color-scheme:dark;scrollbar-width:none;}
           esc(compactMoney(e.reported.revenue, e.reported.currency)) + '</b></div>'
         : '');
 
-    /* A RECORDING THE COMPANY PUBLISHES IS STILL A RECORDING.
-       It is not re-hosted here: the row points at the issuer's own video, on
-       the issuer's own channel, linked from its own investor relations page.
-       Where the company's index page labels a video with a year its own title
-       does not bear out, the period is left unstated and the row says why. */
+    /* THE RECORDING PLAYS HERE, FROM THE TERMINAL'S OWN FILES.
+       The recording is downloaded and served from this build, so a reader
+       never leaves for the publisher's site. It is offered for any event the
+       terminal holds a recording of, not only a results call, and the file
+       name that used to sit beside the player is gone: a reader listens to
+       the recording, they do not read its file name. */
+    var rec = heldRecording(e);
     $("player").innerHTML = e.audio
-      ? '<audio id="aud" controls preload="metadata" src="' + esc(audioSrc(e.audio)) + '"></audio><span class="hits">' + esc(String(e.audio).split("/").pop()) + '</span>'
-      : e.video
-      ? '<span class="na">PLAYS BELOW, IN THE PANEL</span>' +
-        '<span class="hits">' + esc(e.videoChannel || "") +
-        (e.periodVerified ? '' : ' \u00b7 period not stated by the recording') +
-        '</span>'
+      ? '<audio id="aud" controls preload="metadata" src="' + esc(audioSrc(e.audio)) + '"></audio>'
+      : rec
+      ? '<audio id="aud" controls preload="metadata" src="' + esc(BASE_UP + rec.file) + '"></audio>'
       : '<span class="na">' +
         (e.kind === "AGM" ? "NO RECORDING OF THIS MEETING ON FILE"
          : e.kind === "ANNUAL_REPORT" ? "A DOCUMENT, NOT A RECORDING"
@@ -433,10 +458,9 @@ html{color-scheme:dark;scrollbar-width:none;}
           esc(String(e.pages)) + (e.pages === 1 ? ' page' : ' pages') + '</b></div>' : '') +
         '<div class="kvv"><span>PUBLISHED BY</span><b>' +
           esc(e.publishedBy || "the issuer") + '</b></div>' +
-        '</div>' +
-        (e.sourceUrl
-          ? '<div class="recnote"><a class="recl" href="' + esc(e.sourceUrl) +
-            '" target="_blank" rel="noopener">OPEN THE DOCUMENT</a></div>' : '');
+        '</div>';
+        /* NO WAY OUT OF THE TERMINAL. The link opened the publisher's site in a
+           new tab, which is the one thing a reader must not be sent to do. */
       $("hits").textContent = ""; return;
     }
     if(!turns.length && e.kind === "AGM" && e.notice){
@@ -452,30 +476,21 @@ html{color-scheme:dark;scrollbar-width:none;}
     }
     if(!turns.length && e.kind === "RESULTS_CALL" && e.video){
       /* THE RECORDING IS OURS NOW, AS AUDIO.
-         This panel embedded the publisher's player, which meant a reader
-         inside the terminal was in fact on someone else's site, with their
-         cookies, their recommendations and their advertising, and could be
-         carried off it by one click. The audio is downloaded instead, cut to
-         speech quality, and served from the terminal's own files. The
-         fallback is kept honest: where the audio has not been brought across,
-         the panel says so rather than quietly reaching back out. */
-      var vid = e.videoId || (String(e.video).match(/[?&]v=([\w-]{6,})/) || [])[1] ||
-                (String(e.video).match(/youtu\.be\/([\w-]{6,})/) || [])[1] || "";
-      var rec = (CALL_AUDIO && CALL_AUDIO[vid]) || null;
+         The card used to build its own second player out of CALL_AUDIO and
+         BASE_UP, neither of which the panel declared, so selecting any
+         recording row threw and the panel stopped dead with no player at all.
+         The one player lives in the player slot above; this card only says
+         what the recording is and whether the terminal holds it. */
+      var held = heldRecording(e);
       $("turns").innerHTML =
-        (rec
-          ? '<div class="awrap"><audio class="aud" controls preload="none" src="' +
-            esc(BASE_UP + rec.file) + '"></audio>' +
-            '<div class="ameta">The recording, held in the terminal</div></div>'
-          : '') +
         '<div class="empty">' +
-        '<div class="h">' + (rec ? "THE RECORDING, NO TRANSCRIPT" : "A RECORDING IS PUBLISHED, NOT YET HELD HERE") + '</div>' +
+        '<div class="h">' + (held ? "THE RECORDING, NO TRANSCRIPT" : "A RECORDING IS PUBLISHED, NOT YET HELD HERE") + '</div>' +
         '<div class="kvv"><span>PUBLISHED BY</span><b>' +
           esc(e.videoChannel || "the issuer") + '</b></div>' +
-        (rec ? '<div class="kvv"><span>PLAYS FROM</span><b>this terminal</b></div>' : '') +
+        (held ? '<div class="kvv"><span>PLAYS FROM</span><b>this terminal</b></div>' : '') +
         '</div>' +
         (e.recNote ? '<div class="recnote">' + esc(e.recNote) + '</div>' : '');
-      $("hits").textContent = rec ? "PLAYS IN THE PANEL" : ""; return;
+      $("hits").textContent = ""; return;
     }
     if(!turns.length && e.kind === "ANNUAL_REPORT"){
       /* THE REPORT, NOT ITS FILE NAME. This card used to say ABSA_2003.pdf
@@ -549,7 +564,7 @@ html{color-scheme:dark;scrollbar-width:none;}
           '</div>';
       }else{
         $("turns").innerHTML = '<div class="empty"><div class="h">' +
-          (e.audio ? "NO TRANSCRIPT" : "NO RECORDING OR TRANSCRIPT") + '</div></div>';
+          (e.audio || heldRecording(e) ? "NO TRANSCRIPT" : "NO RECORDING OR TRANSCRIPT") + '</div></div>';
       }
       $("hits").textContent = ""; return;
     }
@@ -581,47 +596,73 @@ html{color-scheme:dark;scrollbar-width:none;}
     });
   }
 
+  /* OPEN ON SOMETHING THERE IS SOMETHING TO SHOW.
+     Safaricom has a full call transcript, twelve results recordings held in
+     the terminal and five published annual general meeting documents, and the
+     panel was opening on a filed revenue row that has none of them, so it
+     greeted the reader with NO RECORDING / NO TRANSCRIPT and looked exactly
+     as it had before any of that was added. Lifted out of the fetch because
+     the score depends on which recordings are held, which is known only once
+     the audio index has landed. */
+  function chooseOpening(){
+    var want = PRESET || Q.get("ticker");
+    var mine = want
+      ? EVENTS.filter(function(e){ return (e.ticker||"").toUpperCase() === String(want).toUpperCase(); })
+      : EVENTS.slice();
+    /* A RECORDING THE TERMINAL HOLDS IS THE BEST THING ON THE SHELF, because
+       it is the only row where the reader hears the company itself. Scored
+       above a transcript alone, and an event with both above either. */
+    function worth(e){
+      var n = 0;
+      if(e && e.turns && e.turns.length) n += 5;
+      if(e && (e.audio || heldRecording(e))) n += 6;
+      else if(e && e.video) n += 4;
+      if(n) return n;
+      if(e && e.docKind) return 3;
+      if(e && ((e.figures && e.figures.length) || (e.says && e.says.length))) return 2;
+      if(e && e.notice) return 2;
+      return 1;
+    }
+    function when(e){
+      return String((e && (e.date || e.period)) || "").replace(/\D/g, "");
+    }
+    var hit = null;
+    mine.forEach(function(e){
+      if(!hit){ hit = e; return; }
+      var a = worth(e), b = worth(hit);
+      if(a > b || (a === b && when(e) > when(hit))) hit = e;
+    });
+    CURRENT = hit || EVENTS[0];
+    renderList(); renderHead(); renderTurns();
+  }
+
   function start(){
+    /* THE PANEL IS THERE BEFORE THE DATA IS. The header, the kind buttons and
+       the search box paint at once and the list fills when the archive lands;
+       the reader is told nothing about a read in progress, and certainly not
+       which file is being read. */
     $("ex").textContent = EX;
-    $("cnt").textContent = "LOADING";
-    $("turns").innerHTML = emptyBlock("ok", "READING " + esc(FILE_LABEL), "");
+    $("cnt").textContent = "";
+    $("turns").innerHTML = "";
+
+    /* The audio index is fetched alongside, and whatever is already on screen
+       is painted again when it lands, so a player appears without a click. */
+    fetch(BASE_UP + "static_data/call_audio.json?cb=" + Date.now(), {cache:"no-store"})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){
+        CALL_AUDIO = (d && d.recordings) || {};
+        if(EVENTS.length && !TOUCHED) chooseOpening();
+        else if(CURRENT){ renderList(); renderHead(); renderTurns(); }
+      })
+      .catch(function(){ CALL_AUDIO = {}; });
+
     fetch(FILE + "?cb=" + Date.now(), {cache:"no-store"})
       .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function(d){
         DATA = d || {}; STATE = "ok";
         EVENTS = DATA.events || [];
         if(!EVENTS.length){ renderEmpty(); renderList(); return; }
-        var want = PRESET || Q.get("ticker");
-        /* OPEN ON SOMETHING THERE IS SOMETHING TO SHOW.
-           Safaricom has a full call transcript, two results recordings and
-           five published annual general meeting documents, and the panel was
-           opening on a filed revenue row that has none of them, so it greeted
-           the reader with NO RECORDING / NO TRANSCRIPT and looked exactly as
-           it had before any of that was added. The panel now opens on the
-           richest thing it holds for that company: what somebody said, then a
-           recording, then a published document, and only then a filed row. */
-        var mine = want
-          ? EVENTS.filter(function(e){ return (e.ticker||"").toUpperCase() === String(want).toUpperCase(); })
-          : EVENTS.slice();
-        function worth(e){
-          if(e && e.turns && e.turns.length) return 5;
-          if(e && (e.video || e.audio)) return 4;
-          if(e && e.docKind) return 3;
-          if(e && ((e.figures && e.figures.length) || (e.says && e.says.length))) return 2;
-          if(e && e.notice) return 2;
-          return 1;
-        }
-        function when(e){
-          return String((e && (e.date || e.period)) || "").replace(/\D/g, "");
-        }
-        var hit = null;
-        mine.forEach(function(e){
-          if(!hit){ hit = e; return; }
-          var a = worth(e), b = worth(hit);
-          if(a > b || (a === b && when(e) > when(hit))) hit = e;
-        });
-        CURRENT = hit || EVENTS[0];
-        renderList(); renderHead(); renderTurns();
+        chooseOpening();
       })
       .catch(function(err){
         var msg = String((err && err.message) || err);
