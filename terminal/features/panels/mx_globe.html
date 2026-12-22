@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261222053042';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222053042';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
+<head><script>(function(){var V='20261222061414';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222061414';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MUTXRI TERMINAL - GLOBE</title>
 <!--
@@ -62,7 +62,21 @@ html{color-scheme:dark;scrollbar-width:none;}
   .pos{margin-left:auto;font-family:var(--mono);font-size:9px;color:var(--tx3);letter-spacing:.05em;
        white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34%}
   .frame{position:relative;flex:1 1 auto;min-height:0;background:#050505}
-  iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
+  #map{position:absolute;inset:0;width:100%;height:100%;background:#07090a;
+       cursor:grab;touch-action:none}
+  #map.drag{cursor:grabbing}
+  #map .land{fill:#141a18;stroke:#2c2c30;stroke-width:.6;vector-effect:non-scaling-stroke}
+  #map .pin{stroke:#000;stroke-width:.5;vector-effect:non-scaling-stroke;cursor:pointer}
+  #map .pin.own{fill:#33e29a}
+  #map .pin.other{fill:#f5c542;opacity:.72}
+  #map .pin.sel{stroke:#fff;stroke-width:1.2}
+  #map .plab{fill:#33e29a;font-weight:600;font-family:ui-monospace,monospace;pointer-events:none;
+             paint-order:stroke;stroke:#000}
+  #mxCredit{position:absolute;left:8px;bottom:4px;font-size:9px;color:#5a5a5a;
+            pointer-events:none;z-index:2}
+  #mxCredit .cesium-credit-expand-link{display:none}
+  #cesium .cesium-widget-credits{display:none!important}
+  #cesium .cesium-viewer-bottom{display:none!important}
   .empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
          justify-content:center;gap:8px;text-align:center;padding:24px;background:#050505}
   .empty .h{font-family:var(--mono);font-size:11px;letter-spacing:.16em;color:var(--warn)}
@@ -87,7 +101,8 @@ html{color-scheme:dark;scrollbar-width:none;}
     <span class="pos" id="pos">-</span>
   </div>
   <div class="frame" id="frame">
-    <iframe id="gev" title="God's Eye View" allow="fullscreen; clipboard-write; microphone"></iframe>
+    <svg id="map" aria-label="A map of where this company's sites are"
+       viewBox="0 0 1000 500" preserveAspectRatio="xMidYMid meet"></svg>
     <div class="empty" id="empty" style="display:none">
       <div class="h" id="emptyHead">THE GLOBE BUILD IS NOT REACHABLE</div>
       <div class="b" id="emptyBody"></div>
@@ -101,7 +116,7 @@ html{color-scheme:dark;scrollbar-width:none;}
     <span>the whole instrument: God's Eye View (MIT), Bilawal Sidhu</span>
   </div>
 </div>
-<script src="_fresh.js?v=20261222053042"></script>
+<script src="_fresh.js?v=20261222061414"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
@@ -130,7 +145,10 @@ html{color-scheme:dark;scrollbar-width:none;}
   var elCam = document.getElementById('camLine');
   var elHash = document.getElementById('hashLine');
   var elFind = document.getElementById('find');
-  var frame = document.getElementById('gev');
+  // There is no frame any more. Kept as an inert stand-in so that any older
+  // code path touching it does nothing instead of throwing.
+  var frame = { src: "", contentDocument: null,
+                contentWindow: { location: { hash: "" } } };
   var empty = document.getElementById('empty');
   var emptyHead = document.getElementById('emptyHead');
   var emptyBody = document.getElementById('emptyBody');
@@ -155,19 +173,153 @@ html{color-scheme:dark;scrollbar-width:none;}
   }
 
   /* ---- mounting ---------------------------------------------------------- */
+  /* THE GLOBE IS OURS NOW.
+     This panel used to be a window onto a separate application that drew the
+     world for us. That application expects a server of its own and a key for
+     photorealistic tiles, and a static site has neither, so it got as far as
+     "Initializing photorealistic world" and then died on its own internals.
+     The reader saw an error where the company's sites should be.
+     The outline the terminal already draws is used instead, so the map is
+     now drawn here directly, from the same land and office records, with the
+     map everyone can serve. Nothing to install, nothing to authorise, and no
+     part of the panel depends on a program we cannot fix. */
+  /* A MAP THAT ACTUALLY DRAWS.
+     Two attempts at a three dimensional globe failed here for reasons outside
+     this panel: the application that used to be framed needs a server and a
+     tile key a static site cannot have, and the globe library, on two separate
+     builds, reported its tiles loaded while rendering none of them, so the sky
+     and the markers appeared over empty space where the Earth should be.
+     The terminal already owns a world outline that it draws elsewhere without
+     trouble. This panel now uses it. The projection is the simple one the
+     outline is drawn in, so a latitude and longitude become an x and a y with
+     two divisions and nothing to go wrong. It zooms, it drags, the markers are
+     clickable, and it works in every browser that can draw a rectangle. */
+  var SVG = document.getElementById('map');
+  var VIEW = { x: 0, y: 0, w: 1000, h: 500 };
+  var WORLD = null, SELECTED = -1;
+
+  function proj(lat, lon){
+    return [ (Number(lon) + 180) / 360 * 1000, (90 - Number(lat)) / 180 * 500 ];
+  }
+  function setView(){
+    SVG.setAttribute('viewBox', VIEW.x + ' ' + VIEW.y + ' ' + VIEW.w + ' ' + VIEW.h);
+    var km = Math.round(VIEW.w * 40);   // the width of the view, across the equator
+    elPos.textContent = (elPos._ll || '') + '  ' + km + ' KM ACROSS';
+    drawPins();
+  }
+  function clamp(){
+    VIEW.w = Math.max(6, Math.min(1000, VIEW.w));
+    VIEW.h = VIEW.w / 2;
+    VIEW.x = Math.max(-40, Math.min(1000 - VIEW.w + 40, VIEW.x));
+    VIEW.y = Math.max(-20, Math.min(500 - VIEW.h + 20, VIEW.y));
+  }
+
+  /* A MARKER IS A MARKER AT EVERY SCALE. Drawn at a fixed radius in map units
+     the pins grew with the zoom until one dot covered Kenya. Their size is now
+     derived from how wide the view is, so a pin stays the same size on screen
+     whether you are looking at the world or at one street. The land is drawn
+     once and left alone; only the markers are redrawn as the view moves, which
+     keeps dragging smooth with a hundred and seventy seven countries on screen. */
+  function esc2(t){ return String(t == null ? "" : t).replace(/[<&>]/g, ""); }
+
+  function drawLand(){
+    if(!SVG) return;
+    var g = SVG.querySelector("#land");
+    if(!g){ g = document.createElementNS("http://www.w3.org/2000/svg", "g"); g.id = "land"; SVG.appendChild(g); }
+    if(!WORLD || !WORLD.countries) return;
+    g.innerHTML = WORLD.countries.map(function(c){
+      return '<path class="land" d="' + c.d + '"><title>' + esc2(c.n) + '</title></path>';
+    }).join("");
+  }
+
+  function drawPins(){
+    if(!SVG) return;
+    var g = SVG.querySelector("#pins");
+    if(!g){ g = document.createElementNS("http://www.w3.org/2000/svg", "g"); g.id = "pins"; SVG.appendChild(g); }
+    var k = VIEW.w / 1000;                 // how far in we are, 1 is the whole world
+    var rOwn = Math.max(0.6, 3.2 * k), rOther = Math.max(0.4, 2.1 * k);
+    var fs = Math.max(1.4, 7 * k), off = Math.max(1.2, 5 * k);
+    g.innerHTML = places.map(function(pl, i){
+      var xy = proj(pl.lat, pl.lon), own = (pl.sec === SYM);
+      var c = '<circle class="pin ' + (own ? "own" : "other") +
+              (i === SELECTED ? " sel" : "") + '" data-i="' + i +
+              '" cx="' + xy[0].toFixed(2) + '" cy="' + xy[1].toFixed(2) +
+              '" r="' + (own ? rOwn : rOther).toFixed(2) + '"><title>' +
+              esc2(pl.kind + " - " + (pl.label || "")) + '</title></circle>';
+      if(own){
+        c += '<text class="plab" style="font-size:' + fs.toFixed(2) +
+             'px;stroke-width:' + (fs * 0.26).toFixed(2) + 'px" x="' +
+             (xy[0] + off).toFixed(2) + '" y="' + (xy[1] - off * 0.8).toFixed(2) + '">' +
+             esc2(pl.label).slice(0, 34) + '</text>';
+      }
+      return c;
+    }).join("");
+  }
+
+  function drawAll(){ drawLand(); drawPins(); }
+
   function mount(place){
     empty.style.display = 'none';
-    // A cache buster before the hash: the host serves these files on a ten
-    // minute cache and an error page served in that window must not stick.
-    frame.src = GEV_BASE + '?full=1&r=' + Date.now() + (place ? '#' + hashFor(place) : '');
     mounted = true;
     if(place){
-      elPos.textContent = Number(place.lat).toFixed(5) + ', ' + Number(place.lon).toFixed(5) +
-                          '  ' + Math.round((place.alt || ALT_LAND) / 1000) + ' KM OUT';
+      var xy = proj(place.lat, place.lon);
+      VIEW.w = 64; clamp();
+      VIEW.x = xy[0] - VIEW.w / 2;
+      VIEW.y = xy[1] - VIEW.h / 2;
+      clamp();
+      elPos._ll = Number(place.lat).toFixed(5) + ', ' + Number(place.lon).toFixed(5);
       elCam.innerHTML = '<b>' + place.kind + '</b> ' + (place.label || '');
       elHash.textContent = place.note || '';
+      SELECTED = places.indexOf(place);
+    }else{
+      VIEW = { x: 0, y: 0, w: 1000, h: 500 };
+      elPos._ll = '';
     }
+    setView();
+    drawAll();
   }
+
+  /* zoom on the wheel, about the pointer, and drag to pan */
+  if(SVG){
+    SVG.addEventListener('wheel', function(ev){
+      ev.preventDefault();
+      var r = SVG.getBoundingClientRect();
+      var fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
+      var ax = VIEW.x + fx * VIEW.w, ay = VIEW.y + fy * VIEW.h;
+      VIEW.w *= (ev.deltaY > 0 ? 1.22 : 0.82);
+      clamp();
+      VIEW.x = ax - fx * VIEW.w; VIEW.y = ay - fy * VIEW.h;
+      clamp(); setView();
+    }, { passive: false });
+    var dragging = false, lx = 0, ly = 0;
+    SVG.addEventListener('pointerdown', function(ev){
+      dragging = true; lx = ev.clientX; ly = ev.clientY;
+      SVG.classList.add('drag'); SVG.setPointerCapture(ev.pointerId);
+    });
+    SVG.addEventListener('pointermove', function(ev){
+      if(!dragging) return;
+      var r = SVG.getBoundingClientRect();
+      VIEW.x -= (ev.clientX - lx) / r.width * VIEW.w;
+      VIEW.y -= (ev.clientY - ly) / r.height * VIEW.h;
+      lx = ev.clientX; ly = ev.clientY; clamp(); setView();
+    });
+    SVG.addEventListener('pointerup', function(ev){
+      dragging = false; SVG.classList.remove('drag');
+      try{ SVG.releasePointerCapture(ev.pointerId); }catch(e){}
+    });
+    SVG.addEventListener('click', function(ev){
+      var t = ev.target;
+      if(t && t.classList && t.classList.contains('pin')){
+        var i = Number(t.getAttribute('data-i'));
+        if(isFinite(i)){ elSel.value = String(i); choose(i); }
+      }
+    });
+  }
+
+  fetch('../../static_data/world_countries.json')
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(d){ if(d && d.countries){ WORLD = d; drawAll(); } })
+    ['catch'](function(){});
 
   /* ---- inside the app: welcome, stories, search, share hash -------------- */
   function doc(){ try{ return frame.contentDocument; }catch(e){ return null; } }
@@ -190,40 +342,11 @@ html{color-scheme:dark;scrollbar-width:none;}
 
   // The welcome and the Stories popover both sit over the globe. Dismiss them,
   // and tick the app's own "Don't show this again" so later loads open clean.
-  function settle(){
-    setTimeout(function(){
-      var walk = byText('button', /^EXPLORE MANUALLY$/i);
-      if(walk){
-        var cb = doc() && doc().querySelector('input[type=checkbox]');
-        if(cb && !cb.checked){ try{ cb.click(); }catch(e){} }
-        press(walk);
-      }
-      setTimeout(function(){ press(byText('button', /^NOT NOW$/i)); }, 700);
-      watchHash();
-    }, 9000);
-  }
+  function settle(){ /* nothing to wait for: the globe is drawn here */ }
 
-  // The app writes the camera into its own location.hash whenever it moves, so
-  // the panel can always say where the view is and hand it to someone else.
-  var lastHash = '';
-  var hashTimer = null;
-  function watchHash(){
-    if(hashTimer) return;
-    hashTimer = setInterval(function(){
-      try{
-        var h = frame.contentWindow.location.hash.replace(/^#/, '');
-        if(h && h !== lastHash){
-          lastHash = h;
-          var m = {};
-          h.split('&').forEach(function(kv){ var p = kv.split('='); m[p[0]] = p[1]; });
-          if(m.lat && m.lon){
-            elPos.textContent = Number(m.lat).toFixed(5) + ', ' + Number(m.lon).toFixed(5) +
-                                (m.alt ? '  ' + Math.round(Number(m.alt) / 1000) + ' KM OUT' : '');
-          }
-        }
-      }catch(e){}
-    }, 1200);
-  }
+  // The map writes its own position as it is dragged and zoomed, so the
+  // readout stays true without anything to poll.
+  function watchHash(){ /* the map updates the readout as it moves */ }
 
   /* ---- the app's own gazetteer, driven from this bar --------------------- */
   function searchApp(text){
@@ -302,6 +425,7 @@ html{color-scheme:dark;scrollbar-width:none;}
       });
       places = mine.concat(others);
       fillSelect(mine.length);
+      drawAll();
       if(SEED){
         // A view handed back through COPY LINK wins over the default place: the
         // app restores its own hash, so the camera lands where the sender stood.
@@ -366,17 +490,9 @@ html{color-scheme:dark;scrollbar-width:none;}
     empty.style.display = 'flex';
   }
 
-  fetch(GEV_BASE + 'index.html').then(function(r){
-    if(!r.ok) throw 0;
-    loadAll();
-  }).catch(function(){
-    showEmpty('THE GLOBE BUILD IS NOT REACHABLE',
-              'The God\u2019s Eye View build was not found at this path, so there is nothing to frame yet. ' +
-              'When it is present this panel opens the whole instrument - live aircraft and ships, ' +
-              'satellites, earthquakes and fires, public cameras, street level and stories - on the place you pick.',
-              GEV_BASE);
-    loadAll();
-  });
+  /* The outline ships in this build, so the panel opens straight away. */
+  loadAll();
+  watchHash();
 
   /* ---- watchdog: a canvas, or our own words instead of a host error page -- */
   var WATCH = { tries: 0 };
