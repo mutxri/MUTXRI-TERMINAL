@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- build: transcript wording pass 2026-11-06c -->
 <html lang="en">
-<head><script>(function(){var V='20261222221246';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222221246';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261222225428';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222225428';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MUTXRI TERMINAL - TRANSCRIPT</title>
@@ -81,7 +81,19 @@ html{color-scheme:dark;scrollbar-width:none;}
   .ehead .meta b{color:var(--tx2);font-weight:400}
 
   .player{flex:none;padding:8px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;background:var(--panel)}
-  .player audio{height:30px;flex:1;min-width:0;filter:invert(.92) hue-rotate(120deg) saturate(1.2)}
+  /* ONE TRANSPORT, NOT TWO. The browser's own control bar and the waveform
+     said the same thing twice: a grey progress line above a picture of the
+     talk, two scrubbers for one recording. The native bar is kept in the DOM
+     because it is the audio element, and hidden; the waveform IS the
+     scrubber, with a play button beside it. */
+  .player audio{display:none}
+  .pbtn{flex:none;width:30px;height:30px;border:1px solid var(--line);
+        background:transparent;color:var(--up,#33e29a);font-size:12px;
+        line-height:1;border-radius:2px;cursor:pointer;padding:0;
+        display:flex;align-items:center;justify-content:center}
+  .pbtn:hover{background:#222225}
+  .ptime{flex:none;color:var(--tx3,#999);font-size:10.5px;
+         font-variant-numeric:tabular-nums;white-space:nowrap}
   .player .na{font-size:10.5px;letter-spacing:.1em;color:var(--amber)}
   /* THE SHAPE OF THE CALL, SO A READER CAN SEE WHERE THE TALKING IS.
      A scrub bar is a line; a waveform shows the long quiet stretch before a
@@ -90,8 +102,7 @@ html{color-scheme:dark;scrollbar-width:none;}
      static_data/call_waveforms.json, computed by build_call_waveforms.py, so
      nothing is decoded in the page and the picture is there on the first
      frame. Clicking seeks. */
-  .player{flex-wrap:wrap}
-  .wave{flex:1 1 100%;height:46px;width:100%;cursor:pointer;display:block;
+  .wave{flex:1 1 auto;height:40px;min-width:0;cursor:pointer;display:block;
         background:var(--bg2,#121212);border:1px solid var(--line);border-radius:2px}
   .wave[hidden]{display:none}
 
@@ -213,7 +224,7 @@ html{color-scheme:dark;scrollbar-width:none;}
   </div>
 </div>
 
-<script src="_fresh.js?v=20261222221246"></script>
+<script src="_fresh.js?v=20261222225428"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
@@ -311,21 +322,48 @@ html{color-scheme:dark;scrollbar-width:none;}
   /* Draw the peaks, fill them up to where the recording has played, and let a
      click land the reader at that point. Redrawn on timeupdate only, which is
      about four times a second, so this costs nothing while it plays. */
-  function mountWave(cv, key, aud){
+  var GLYPH_PLAY = "\u25b6", GLYPH_PAUSE = "\u2016";
+
+  /* THE WAVEFORM IS THE TRANSPORT. One play button, one picture of the talk.
+     The bars fill mint behind the playhead as it runs, clicking anywhere in
+     the picture seeks there, and the clock beside it counts the recording,
+     not a second scrubber. */
+  function mountWave(cv, key, aud, btn, tm){
+    if (!aud) return;
     var pk = WAVES[key];
-    if (!pk || !pk.v || !pk.v.length || !aud) { cv.hidden = true; return; }
-    var v = pk.v;
+    var v = (pk && pk.v && pk.v.length) ? pk.v : null;
+    /* A recording whose envelope was never computed still has to be playable.
+       The canvas goes; the button and the clock stay. */
+    if (!v) { cv.hidden = true; }
+
+    function dur(){ return aud.duration || (pk && pk.dur) || 0; }
+
+    function clockTxt(t){
+      t = Math.max(0, Math.floor(t || 0));
+      var h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = t % 60;
+      return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (x < 10 ? "0" : "") + x;
+    }
+    function tick(){
+      if (tm) {
+        var d = dur();
+        tm.textContent = clockTxt(aud.currentTime) + (d ? " / " + clockTxt(d) : "");
+      }
+    }
+
     function paint(){
+      tick();
+      if (!v) return;
       var dpr = window.devicePixelRatio || 1;
-      var w = cv.clientWidth || 600, h = cv.clientHeight || 46;
+      var w = cv.clientWidth || 600, h = cv.clientHeight || 40;
+      if (!w) return;
       if (cv.width !== Math.round(w * dpr)) {
         cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
       }
       var g = cv.getContext("2d");
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
-      var dur = aud.duration || pk.dur || 0;
-      var played = dur ? (aud.currentTime || 0) / dur : 0;
+      var d = dur();
+      var played = d ? (aud.currentTime || 0) / d : 0;
       // A BAR NARROWER THAN A PIXEL IS NOISE, NOT A WAVEFORM. 480 levels drawn
       // across a 716px panel gave bars 0.9px wide with a gap between them, and
       // the picture read as grey static. The levels are averaged down to
@@ -346,15 +384,37 @@ html{color-scheme:dark;scrollbar-width:none;}
         g.fillRect(i * bw, mid - bh / 2, Math.max(1.5, bw - 1), bh);
       }
     }
+
+    /* timeupdate fires about four times a second, which makes the playhead
+       step rather than move. While it is playing the picture is repainted on
+       the frame clock instead, and the loop stops the moment it pauses. */
+    var raf = 0;
+    function loop(){ paint(); raf = aud.paused ? 0 : requestAnimationFrame(loop); }
+    function start(){ if (!raf) raf = requestAnimationFrame(loop); }
+    function stop(){ if (raf) { cancelAnimationFrame(raf); raf = 0; } paint(); }
+
+    function setBtn(){
+      if (!btn) return;
+      btn.textContent = aud.paused ? GLYPH_PLAY : GLYPH_PAUSE;
+      btn.setAttribute("aria-label", aud.paused ? "Play" : "Pause");
+    }
+
+    if (btn) btn.addEventListener("click", function(){
+      if (aud.paused) { aud.play().catch(function(){}); } else { aud.pause(); }
+    });
+    aud.addEventListener("play",  function(){ setBtn(); start(); });
+    aud.addEventListener("pause", function(){ setBtn(); stop(); });
+    aud.addEventListener("ended", function(){ setBtn(); stop(); });
+
     cv.addEventListener("click", function(ev){
-      var r = cv.getBoundingClientRect();
-      var dur = aud.duration || pk.dur || 0;
-      if (dur) { aud.currentTime = Math.max(0, Math.min(dur,
-                   ((ev.clientX - r.left) / r.width) * dur)); paint(); }
+      var r = cv.getBoundingClientRect(), d = dur();
+      if (d) { aud.currentTime = Math.max(0, Math.min(d,
+                 ((ev.clientX - r.left) / r.width) * d)); paint(); }
     });
     aud.addEventListener("timeupdate", paint);
     aud.addEventListener("loadedmetadata", paint);
     window.addEventListener("resize", paint);
+    setBtn();
     paint();
   }
 
@@ -489,19 +549,19 @@ html{color-scheme:dark;scrollbar-width:none;}
        the recording, they do not read its file name. */
     var rec = heldRecording(e);
     var wkey = recKey(e);
-    $("player").innerHTML = e.audio
-      ? '<audio id="aud" controls preload="metadata" src="' + esc(audioSrc(e.audio)) + '"></audio>'
-      : rec
-      ? '<audio id="aud" controls preload="metadata" src="' + esc(BASE_UP + rec.file) + '"></audio>'
-      : '<span class="na">' +
+    var src = e.audio ? audioSrc(e.audio) : rec ? (BASE_UP + rec.file) : "";
+    if (src) {
+      $("player").innerHTML =
+        '<button type="button" class="pbtn" id="pbtn" aria-label="Play">' + GLYPH_PLAY + '</button>' +
+        '<canvas class="wave" id="wavecv"></canvas>' +
+        '<span class="ptime" id="ptime">0:00</span>' +
+        '<audio id="aud" preload="metadata" src="' + esc(src) + '"></audio>';
+      mountWave($("wavecv"), wkey, $("aud"), $("pbtn"), $("ptime"));
+    } else {
+      $("player").innerHTML = '<span class="na">' +
         (e.kind === "AGM" ? "NO RECORDING OF THIS MEETING ON FILE"
          : e.kind === "ANNUAL_REPORT" ? "A DOCUMENT, NOT A RECORDING"
          : "NO RECORDING") + '</span>';
-    if (e.audio || rec) {
-      var cv = document.createElement("canvas");
-      cv.className = "wave";
-      $("player").appendChild(cv);
-      mountWave(cv, wkey, document.getElementById("aud"));
     }
     $("tsearchWrap").hidden = !(e.turns && e.turns.length);
   }
@@ -570,8 +630,12 @@ html{color-scheme:dark;scrollbar-width:none;}
         '<div class="kvv"><span>PUBLISHED BY</span><b>' +
           esc(e.videoChannel || "the issuer") + '</b></div>' +
         (held ? '<div class="kvv"><span>PLAYS FROM</span><b>this terminal</b></div>' : '') +
-        '</div>' +
-        (e.recNote ? '<div class="recnote">' + esc(e.recNote) + '</div>' : '');
+        '</div>';
+        /* NO COMMENTARY ON THE RECORD. The card used to print our own note
+           about how the publisher's page labels the recording and why the
+           period is left unstated. That is reasoning about a source, not
+           anything that happened in the meeting, and it names the source
+           while it is at it. The period is either known and shown, or absent. */
       $("hits").textContent = ""; return;
     }
     if(!turns.length && e.kind === "ANNUAL_REPORT"){
