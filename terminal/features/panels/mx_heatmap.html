@@ -7,7 +7,7 @@
      Never renders invented rows.
      LIVE DATA appears only when wired to the bundled Python server (see README). -->
 <html lang="en">
-<head><script>(function(){var V='20261222165342';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222165342';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261222175621';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222175621';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - Heatmap</title>
@@ -186,21 +186,22 @@
   <div class="hm-head">
     <div class="t"><b>HEATMAP</b> &middot; <span id="exLabel">JSE</span></div>
     <div class="hm-right">
-      <div class="hm-view" id="hmView">
-        <button class="hm-vb on" data-v="all" onclick="hmSetView('all')">ALL</button>
-      </div>
       <!-- SIZING THE MAP BY MARKET CAP HIDES MOST OF THE MARKET.
            On this board one security is worth more than whole sectors put
            together, so a cap-weighted treemap gives it half the canvas and
            squeezes agriculture, publishing and the investment companies into
            slivers too thin to carry a ticker. The point of a heatmap is to see
            the whole market at once, which is why EVEN is the default and the
-           cap-weighted view is the one you opt into. -->
+           cap-weighted view is the one you opt into.
+           ALL used to sit beside these two. It did nothing: the sector view it
+           switched between was removed and hmView has read "all" ever since.
+           Worse, its handler toggled every .hm-vb on the bar, so pressing it
+           cleared the highlight off EVEN and BY CAP and the map stopped saying
+           which sizing was in force. One control, two states, no dead button. -->
       <div class="hm-view" id="hmSize">
         <button class="hm-vb on" data-s="even" onclick="hmSetSize('even')">EVEN</button>
         <button class="hm-vb" data-s="cap" onclick="hmSetSize('cap')">BY CAP</button>
       </div>
-      <span class="hm-status"><span class="dot" id="dot"></span><span id="statusTxt">-</span></span>
     </div>
   </div>
   <div id="canvas"></div>
@@ -276,19 +277,19 @@
     <div class="sp-list" id="spList"></div>
   </div>
 </div>
-<script src="_fresh.js?v=20261222165342"></script>
+<script src="_fresh.js?v=20261222175621"></script>
 <script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
 <!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
-<script src="../../static_data/mx_chart_tools.js?v=20261222165342"></script>
+<script src="../../static_data/mx_chart_tools.js?v=20261222175621"></script>
 <script>
 // The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
 // checkout has not copied it there yet, so fall back to the tracked source that
 // sits beside this panel. Without either copy the panel still runs: it hides the
 // promise of tools it cannot deliver and says so on the indicator line.
-if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261222165342"><\/script>'); }
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261222175621"><\/script>'); }
 </script>
-<script src="../../static_data/nse_heatmap_charts.js?v=20261222165342"></script>
-<script src="../../static_data/nse_ir_adapter.js?v=20261222165342"></script>
+<script src="../../static_data/nse_heatmap_charts.js?v=20261222175621"></script>
+<script src="../../static_data/nse_ir_adapter.js?v=20261222175621"></script>
 <script>
 (function(){
   "use strict";
@@ -437,7 +438,14 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
           var lab=document.createElement("div");lab.className="sector-label";node.appendChild(lab);canvas.appendChild(node);}
         node.style.left=d.x+"px";node.style.top=d.y+"px";node.style.width=d.w+"px";node.style.height=d.h+"px";
         node.firstChild.textContent=d.sector+(hmView==="sectors"?" ("+d.count+")":"");
-        node.firstChild.style.display=(d.h>28&&d.w>50)?"block":"none";
+        // A LABEL THAT DOES NOT FIT IS NOT PRINTED. At 9px mono a character is
+        // about 5.6px, and the bar carries 6px of padding each side. Printing
+        // regardless gave "OIL & ..." and "AGRICU..." across the narrow blocks
+        // of the cap-weighted map: an ellipsis is not a sector name, and a row
+        // of them is the clutter this panel is meant to avoid. The block is
+        // still there, still coloured, and still opens on click.
+        var _fits=d.w >= (String(d.sector).length*5.6 + 14);
+        node.firstChild.style.display=(d.h>28&&_fits)?"block":"none";
         node.style.cursor=(hmView==="sectors")?"pointer":"default";
         node.style.alignItems=(hmView==="sectors")?"center":"stretch";
         node.style.justifyContent=(hmView==="sectors")?"center":"stretch";
@@ -466,8 +474,13 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
         var fs=Math.max(8,Math.min(15,Math.round(Math.min(d.w,d.h)/4)));
         var ct=node.querySelector(".ct"),cc=node.querySelector(".cc");
         ct.style.color=tc;cc.style.color=tc;ct.style.fontSize=fs+"px";cc.style.fontSize=Math.max(7,fs-3)+"px";
-        var showText=d.w>34&&d.h>22;
-        ct.style.display=showText?"block":"none";cc.style.display=showText?"block":"none";
+        // THE TICKER AND THE MOVE ARE SHOWN SEPARATELY. One threshold for both
+        // meant a tile just over it printed a ticker and a percent squeezed
+        // into 22px, which came out as two clipped half-lines. A tile wide
+        // enough for the ticker gets the ticker; the move needs the height for
+        // a second line, and below that the colour already carries it.
+        var _tFits=d.w>36&&d.h>=18, _pFits=_tFits&&d.h>=30;
+        ct.style.display=_tFits?"block":"none";cc.style.display=_pFits?"block":"none";
         ct.textContent=c.ticker;
         cc.textContent=(c.chgPct==null?"-":(c.chgPct>=0?"+":"")+c.chgPct.toFixed(2)+"%");
         var pk="pk_"+key, prev=prevByKey[pk];
@@ -487,32 +500,16 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
   // printed next to the as-of stamp, and it is read from the rows rather than
   // assumed, so a fallback to traded value says so instead of passing itself
   // off as market cap.
-  function basisText(){
-    return " \u00b7 sized by " + SIZE_BASIS;
-  }
-  function setStatus(mode,note){
-    if(mode==="live"){ $("dot").className="dot live"; $("statusTxt").textContent="LIVE"+basisText(); return; }
-    if(mode==="snapshot"){ $("dot").className="dot"; $("statusTxt").textContent="SNAPSHOT"+(note?" "+note:"")+basisText(); return; }
-    $("dot").className="dot"; $("statusTxt").textContent="data unavailable";
-  }
-  // A fetch that SUCCEEDED is not a live feed. Every path here can be served the
-  // dated static_data/heatmap_<EX>.json (the deployed build reads exactly that
-  // file), and that file carries its own as-of stamp - "NSE 14/10/2026 17:04
-  // GMT+3 (closed)" for NSE, "2026-10-13" for EGX, "2026-10-14" for JSE and NGX -
-  // so the status comes from the payload itself, never from the fact that rows
-  // arrived. A payload that stamps itself is a SNAPSHOT and prints that stamp,
-  // date and open or closed state together; ONLY a payload with no as-of stamp at
-  // all - a running board - may say LIVE. SNAPSHOT keeps the plain dot: a green
-  // pulsing live dot over a dated file is a false claim about the data.
-  function asOfText(d){
-    var s = (d && (d.asOf || d.as_of || d.generated)) || "";
-    return String(s).replace(/\s+/g," ").trim();
-  }
-  function setStatusFromPayload(d){
-    var t = asOfText(d);
-    if(t){ setStatus("snapshot", t); return; }
-    setStatus("live");
-  }
+  // NO WORDS ON THE MAP. The bar used to carry a dot and a line of status:
+  // "SNAPSHOT NSE 22/12/2026 15:37 GMT+3 (closed) . sized by one tile each, so
+  // every sector is visible". That is a sentence sitting on top of a picture,
+  // and the picture is the panel. The as-of stamp and the sizing basis are
+  // still read from the payload and still decide what is drawn; they are simply
+  // not printed over it. setStatus is kept as a no-op so the call sites below,
+  // which run on every load and every failed fetch, need no guarding.
+  function setStatus(){}
+  function setStatusFromPayload(){}
+
 
   // ---- sector drill-down: click a sector label or a cell to see the
   //      securities in that industry ----
