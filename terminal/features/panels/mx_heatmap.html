@@ -7,7 +7,7 @@
      Never renders invented rows.
      LIVE DATA appears only when wired to the bundled Python server (see README). -->
 <html lang="en">
-<head><script>(function(){var V='20261222035158';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222035158';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261222042035';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222042035';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - Heatmap</title>
@@ -189,6 +189,17 @@
       <div class="hm-view" id="hmView">
         <button class="hm-vb on" data-v="all" onclick="hmSetView('all')">ALL</button>
       </div>
+      <!-- SIZING THE MAP BY MARKET CAP HIDES MOST OF THE MARKET.
+           On this board one security is worth more than whole sectors put
+           together, so a cap-weighted treemap gives it half the canvas and
+           squeezes agriculture, publishing and the investment companies into
+           slivers too thin to carry a ticker. The point of a heatmap is to see
+           the whole market at once, which is why EVEN is the default and the
+           cap-weighted view is the one you opt into. -->
+      <div class="hm-view" id="hmSize">
+        <button class="hm-vb on" data-s="even" onclick="hmSetSize('even')">EVEN</button>
+        <button class="hm-vb" data-s="cap" onclick="hmSetSize('cap')">BY CAP</button>
+      </div>
       <span class="hm-status"><span class="dot" id="dot"></span><span id="statusTxt">-</span></span>
     </div>
   </div>
@@ -265,19 +276,19 @@
     <div class="sp-list" id="spList"></div>
   </div>
 </div>
-<script src="_fresh.js?v=20261222035158"></script>
+<script src="_fresh.js?v=20261222042035"></script>
 <script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
 <!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
-<script src="../../static_data/mx_chart_tools.js?v=20261222035158"></script>
+<script src="../../static_data/mx_chart_tools.js?v=20261222042035"></script>
 <script>
 // The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
 // checkout has not copied it there yet, so fall back to the tracked source that
 // sits beside this panel. Without either copy the panel still runs: it hides the
 // promise of tools it cannot deliver and says so on the indicator line.
-if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261222035158"><\/script>'); }
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261222042035"><\/script>'); }
 </script>
-<script src="../../static_data/nse_heatmap_charts.js?v=20261222035158"></script>
-<script src="../../static_data/nse_ir_adapter.js?v=20261222035158"></script>
+<script src="../../static_data/nse_heatmap_charts.js?v=20261222042035"></script>
+<script src="../../static_data/nse_ir_adapter.js?v=20261222042035"></script>
 <script>
 (function(){
   "use strict";
@@ -603,7 +614,35 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
   // So the scale follows the basis the rows actually carry, decided once per
   // load from the rows themselves rather than assumed, because the live
   // /api/heatmap route may still send turnover weights.
+  // EVEN gives every security the same tile, so every sector on the board is
+  // visible and legible. It is the layout this panel had before it was made
+  // cap weighted, and it is the default again.
+  var LAST_ROWS = null;
+  var SIZE_MODE = (function(){
+    try{ return localStorage.getItem("mxHeatSize") || "even"; }catch(e){ return "even"; }
+  })();
+  function hmSetSize(m){
+    SIZE_MODE = (m === "cap") ? "cap" : "even";
+    try{ localStorage.setItem("mxHeatSize", SIZE_MODE); }catch(e){}
+    var bs = document.querySelectorAll('#hmSize .hm-vb');
+    for(var i=0;i<bs.length;i++){
+      bs[i].classList.toggle("on", bs[i].getAttribute("data-s") === SIZE_MODE);
+    }
+    if(LAST_ROWS && LAST_ROWS.length){ draw(normalize(LAST_ROWS)); }
+  }
+  window.hmSetSize = hmSetSize;
+
   function normalize(rows){
+    if(SIZE_MODE === "even"){
+      SIZE_BASIS = "one tile each, so every sector is visible";
+      return rows.map(function(x){
+        return {ticker:x.short||x.ticker||(x.sym||"").split(".")[0],name:x.name,
+          sym:x.sym||x.ticker||null,
+          chgPct:(x.chgPct==null?null:Number(x.chgPct)),weight:1,
+          marketCap:(Number(x.marketCap)||null), sized:"even",
+          sector:x.sector||"Other",eod:!!x.eod||!!EOD_MARKETS[activeEx]};
+      });
+    }
     var byCap = rows.filter(function(x){ return x.weightBasis === "marketCap"; }).length;
     var useCap = byCap > rows.length / 2;
     SIZE_BASIS = useCap ? "market cap" : "traded value";
@@ -656,6 +695,7 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
       .then(function(d){
         var rows=d.stocks||[];
         if(!rows.length) throw 0;
+        LAST_ROWS = rows;
         draw(normalize(rows));
         setStatusFromPayload(d);
       })

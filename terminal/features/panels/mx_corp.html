@@ -4,7 +4,7 @@
   Dividends, book closures, index levels, gainers/losers/movers. Vanilla JS, Godel palette.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261222035158';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222035158';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261222042035';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222042035';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - CORP</title>
@@ -136,7 +136,7 @@
   </div>
   <div id="relBody"><div class="empty">loading…</div></div>
 </div>
-<script src="_fresh.js?v=20261222035158"></script>
+<script src="_fresh.js?v=20261222042035"></script>
 <script>
 (function(){
   "use strict";
@@ -357,6 +357,13 @@
   function catBlock(file, rec, field, title){
     var list = (rec && rec[field]) || [];
     var cbase = (field === "customers") ? (segBlock(rec) + custBaseBlock(rec)) : "";
+    /* THE BOARD SITS WITH THE OWNERS, NOT WITH THE TRADING PARTNERS.
+       Directors are not a counterparty of the company: they govern it. The
+       block rides with the peers column because that is where the panel keeps
+       what is true of the company itself rather than of who it deals with. */
+    if(field === "peers"){
+      cbase = boardBlock((rec && (rec.key || rec.ticker)) || SYM) + cbase;
+    }
     var disc = null;
     if(rec && rec.disclosures){
       rec.disclosures.forEach(function(d){ if(d && d.category === field) disc = d; });
@@ -498,14 +505,43 @@
         .catch(function(){ return null; }),
       fetch("../../static_data/shareholders_" + EX + ".json", { cache:"no-store" })
         .then(function(r){ if(!r.ok) throw new Error("no shareholders file"); return r.json(); })
+        .catch(function(){ return null; }),
+      /* WHO GOVERNS IT, NOT ONLY WHO RUNS IT. The panel knew the chief
+         executive and not the board he answers to. The board file is optional:
+         where a company's report has not yielded a clean list, the block
+         simply does not appear, rather than showing a half read one. */
+      fetch("../../static_data/boards_" + EX + ".json", { cache:"no-store" })
+        .then(function(r){ if(!r.ok) throw new Error("no board file"); return r.json(); })
         .catch(function(){ return null; })
     ]).then(function(res){
       if(!res[0] && !res[1]){ fail("No relationship or shareholder file for " + (LABEL[EX] || EX) + "."); return; }
+      BOARDS = (res[2] && res[2].securities) || {};
       render(res[0], res[1]);
     }).catch(function(e){
       fail("Could not read the relationship file for " + (LABEL[EX] || EX) + ": " + e.message);
     });
   }
+
+  var BOARDS = {};
+  /* The board, in the issuer's own words, with the page it was read from. */
+  function boardBlock(tk){
+    var b = BOARDS[String(tk || "").toUpperCase()];
+    if(!b || !b.directors || !b.directors.length) return "";
+    var rows = b.directors.map(function(d){
+      return '<div class="rel-cbrow">' +
+        '<div class="rel-cbfig">' + esc(d.name) + "</div>" +
+        (d.role ? '<div class="rel-cbseg">' + esc(d.role) + "</div>" : "") +
+        "</div>";
+    }).join("");
+    var src = (b.source && b.source.file)
+      ? String(b.source.file).split("/").pop() +
+        (b.source.page ? " p." + b.source.page : "") : "";
+    return '<div class="mkrc-col"><div class="mkrc-h">BOARD OF DIRECTORS ' +
+      '<span class="mkrc-n">' + b.directors.length + "</span></div>" + rows +
+      '<div class="mkrc-e">' + esc(src) +
+      (b.fiscalYear ? " \u00b7 FY" + esc(b.fiscalYear) : "") + "</div></div>";
+  }
+  window.boardBlock = boardBlock;
 
   window.showRelationships = function(symbol){ if(symbol) SYM = String(symbol).toUpperCase(); load(); };
   window.showEcosystem = window.showRelationships;
