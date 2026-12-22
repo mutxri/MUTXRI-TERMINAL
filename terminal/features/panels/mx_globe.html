@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261222061414';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222061414';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
+<head><script>(function(){var V='20261222064143';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222064143';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MUTXRI TERMINAL - GLOBE</title>
 <!--
-  GLOBE - the God's Eye View instrument, whole, inside the terminal.
+  GLOBE - where a company actually operates, on a map of the world.
 
   THE APP IS NOT TRIMMED. An earlier version framed the build in its own embed
   mode (?embed=1), which the app documents as "only the globe": no HUD, no search,
@@ -113,10 +113,9 @@ html{color-scheme:dark;scrollbar-width:none;}
     <span id="camLine"></span>
     <span id="hashLine"></span>
     <span id="capLine"></span>
-    <span>the whole instrument: God's Eye View (MIT), Bilawal Sidhu</span>
   </div>
 </div>
-<script src="_fresh.js?v=20261222061414"></script>
+<script src="_fresh.js?v=20261222064143"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
@@ -198,6 +197,19 @@ html{color-scheme:dark;scrollbar-width:none;}
   var VIEW = { x: 0, y: 0, w: 1000, h: 500 };
   var WORLD = null, SELECTED = -1;
 
+  /* A TICKER AND THE SAME TICKER ARE THE SAME COMPANY.
+     Johannesburg tickers reach this panel with the exchange suffix on them,
+     NPN.JO, while the places file writes the bare NPN. Compared as strings
+     they never matched, so on every JSE security not one site was marked as
+     the company's own: seventy six pins, all of them the same colour, and no
+     label saying which was Naspers. The suffix is dropped on both sides
+     before they are compared. */
+  function sameSec(a, b){
+    function bare(x){ return String(x || "").toUpperCase().split(".")[0]; }
+    var x = bare(a);
+    return !!x && x === bare(b);
+  }
+
   function proj(lat, lon){
     return [ (Number(lon) + 180) / 360 * 1000, (90 - Number(lat)) / 180 * 500 ];
   }
@@ -240,7 +252,7 @@ html{color-scheme:dark;scrollbar-width:none;}
     var rOwn = Math.max(0.6, 3.2 * k), rOther = Math.max(0.4, 2.1 * k);
     var fs = Math.max(1.4, 7 * k), off = Math.max(1.2, 5 * k);
     g.innerHTML = places.map(function(pl, i){
-      var xy = proj(pl.lat, pl.lon), own = (pl.sec === SYM);
+      var xy = proj(pl.lat, pl.lon), own = sameSec(pl.sec, SYM);
       var c = '<circle class="pin ' + (own ? "own" : "other") +
               (i === SELECTED ? " sel" : "") + '" data-i="' + i +
               '" cx="' + xy[0].toFixed(2) + '" cy="' + xy[1].toFixed(2) +
@@ -515,38 +527,16 @@ html{color-scheme:dark;scrollbar-width:none;}
     }, 24000);
   }
 
-  /* ---- what this instance can actually do -------------------------------- */
-  // A layer that cannot load must not look like a layer that found nothing. This
-  // asks the server what keys it holds and how many camera pins it can serve, and
-  // prints the answer, so an empty map is explained rather than mysterious.
+  /* NOTHING LEFT TO PROBE.
+     This used to ask a server of its own which imagery keys it held and how
+     many camera pins it could serve, and when it got no answer, which on a
+     static site it never did, it printed a line saying live ships, camera
+     packs, weather and place search could not load. The panel offers none of
+     those now: it draws the world and the company's sites itself. The line
+     was reporting the absence of features nobody was shown. */
   function capability(){
     var elCap = document.getElementById('capLine');
-    Promise.all([
-      fetch(GEV_API + 'api/setup/status', { cache: 'no-store' })
-        .then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }),
-      fetch(GEV_API + 'api/cctv/sources', { cache: 'no-store' })
-        .then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; })
-    ]).then(function(res){
-      var st = res[0], cams = res[1], bits = [];
-      if(!st && !cams){
-        elCap.innerHTML = '<b>no data server</b> at this address: imagery and terrain work, ' +
-                          'but live ships, camera packs, weather and place search cannot load';
-        return;
-      }
-      if(cams && cams.trimmedPacks){
-        var packs = cams.trimmedPacks.map(function(t){ return t.pack + ' (' + t.served + ')'; });
-        var total = cams.trimmedPacks.reduce(function(a, t){ return a + (t.served || 0); }, 0);
-        bits.push('<b>cameras</b> ' + total.toLocaleString() + ' pins: ' + packs.slice(0, 5).join(', '));
-      }
-      if(st && st.keys){
-        var ais = st.keys.filter(function(k){
-          return (k.envVars || []).some(function(v){ return /AISSTREAM/i.test(v); });
-        })[0];
-        bits.push('<b>live ships</b> ' + (!ais ? 'not offered by this build'
-                  : (ais.set ? 'key set' : 'AISSTREAM_API_KEY not set, so the feed stays empty')));
-      }
-      elCap.innerHTML = bits.join('  ·  ') || 'server reachable, no layer status reported';
-    });
+    if(elCap) elCap.textContent = '';
   }
 
   /* ---- controls ---------------------------------------------------------- */

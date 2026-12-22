@@ -49,7 +49,7 @@
   The Inflation and GDP sections above are unchanged.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261222061414';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222061414';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261222064143';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222064143';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - Macro</title>
@@ -536,7 +536,7 @@
   </div><!-- /mc-scroll -->
 </div>
 
-<script src="_fresh.js?v=20261222061414"></script>
+<script src="_fresh.js?v=20261222064143"></script>
 <script>
 /* ==================================================================
    ONE SOURCE LINE PER BLOCK. This sits outside both halves of the panel
@@ -752,8 +752,43 @@ function shortList(arr, max, tail){
         return '<td' + (typeof v === "number" ? ' data-v="' + v + '"' : '') + ' style="color:' + ccolor(c) + '">' + pct(v) + '</td>';
       }).join("") + '</tr>';
     }).join("");
-    return '<div class="mc-tablewrap"><table class="mc mtx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
+    /* SIXTY FIVE YEARS OF INFLATION IS NOT A THING ANYONE READS TOP TO BOTTOM.
+       Every published year was laid out in one column and the reader had to
+       scroll past the whole of the twentieth century to reach the rest of the
+       panel. The last twelve years are what a reader comes for; the rest is
+       one click away and nothing is thrown out. */
+    var SHOW = 12;
+    var shown = list.slice(0, SHOW), rest = list.slice(SHOW);
+    function rowsFor(ys){
+      return ys.map(function(y){
+        return '<tr><td class="l y">' + esc(y) + '</td>' + rows.map(function(c){
+          var v = null;
+          (c.history || []).forEach(function(h){ if (h.year === y) v = h.value; });
+          return '<td' + (typeof v === "number" ? ' data-v="' + v + '"' : '') +
+                 ' style="color:' + ccolor(c) + '">' + pct(v) + '</td>';
+        }).join("") + '</tr>';
+      }).join("");
+    }
+    var more = rest.length ? '<tbody id="mcInflRest" hidden>' + rowsFor(rest) + '</tbody>' : '';
+    var btn = rest.length
+      ? '<div class="mc-more"><button type="button" id="mcInflMore">SHOW ALL ' +
+        list.length + ' YEARS, BACK TO ' + list[list.length - 1] + '</button></div>'
+      : '';
+    return '<div class="mc-tablewrap"><table class="mc mtx"><thead>' + head +
+           '</thead><tbody>' + rowsFor(shown) + '</tbody>' + more + '</table></div>' + btn;
   }
+
+  /* the button lives outside the table, so it is wired once for the document */
+  document.addEventListener("click", function(ev){
+    var b = ev.target;
+    if(!b || b.id !== "mcInflMore") return;
+    var rest = document.getElementById("mcInflRest");
+    if(!rest) return;
+    if(!b.getAttribute("data-full")) b.setAttribute("data-full", b.textContent);
+    var opening = rest.hidden;
+    rest.hidden = !opening;
+    b.textContent = opening ? "SHOW THE LAST TWELVE YEARS ONLY" : b.getAttribute("data-full");
+  });
 
   // ---- GDP -----------------------------------------------------------------
   function gdpCard(c){
@@ -2647,6 +2682,96 @@ function shortList(arr, max, tail){
     new MutationObserver(function(){ schedule(); }).observe(scroll, { childList: true, subtree: true });
   }
   schedule();
+})();
+</script>
+
+<script>
+/* TWENTY EIGHT SCREENS OF SCROLLING IS NOT A PANEL, IT IS A DOCUMENT.
+   Inflation, GDP, rates, currency, the fiscal position, tax, and jobs and
+   income were laid end to end down one column: twenty thousand pixels, so a
+   reader who wanted the tax headings scrolled past four countries' policy
+   rate histories to reach them. They are seven separate questions and a
+   reader arrives with one of them.
+
+   They now sit behind seven names, one on screen at a time. Nothing is
+   removed and nothing is rebuilt: the sections are the same elements the
+   panel already drew, and this only decides which one is shown. The inflation
+   block at the top was never wrapped in a section of its own, so it is
+   gathered into one here before the switch is built.
+
+   The sections arrive as their files land, so this waits for the count to
+   stop growing rather than running once and catching half of them. */
+(function(){
+  var scroll = document.querySelector('.mc-scroll');
+  if(!scroll) return;
+  var NAV_ID = 'mcSecNav', seen = -1, still = 0;
+
+  function label(sec){
+    var h = sec.querySelector('.mc-sec-h, .mc-block-h');
+    var t = (h ? h.textContent : '').split('\u00b7')[0].trim();
+    /* "Unemployment, income and retail" does not fit on a tab and came out as
+       "UNEMPLOYMENT, INCOME A". The section is about work and what it pays,
+       so the tab says that in words that fit. */
+    t = t.replace(/^Unemployment/i, 'Jobs');
+    return (t || 'Section').toUpperCase().slice(0, 24);
+  }
+
+  function gatherLead(){
+    var first = scroll.querySelector(':scope > .mc-sec');
+    if(!first || first === scroll.firstElementChild) return;
+    var wrap = document.createElement('div');
+    wrap.className = 'mc-sec';
+    var head = document.createElement('div');
+    head.className = 'mc-sec-h';
+    head.innerHTML = '<b>Inflation</b> \u00b7 consumer prices by country';
+    wrap.appendChild(head);
+    while(scroll.firstElementChild && scroll.firstElementChild !== first){
+      wrap.appendChild(scroll.firstElementChild);
+    }
+    scroll.insertBefore(wrap, first);
+  }
+
+  function build(){
+    var secs = scroll.querySelectorAll(':scope > .mc-sec');
+    if(secs.length < 2) return false;
+    var old = document.getElementById(NAV_ID);
+    if(old) old.remove();
+    var nav = document.createElement('div');
+    nav.className = 'mcnav';
+    nav.id = NAV_ID;
+    var i;
+    for(i = 0; i < secs.length; i++){
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label(secs[i]);
+      b.setAttribute('data-s', String(i));
+      if(i === 0) b.className = 'on';
+      nav.appendChild(b);
+    }
+    scroll.insertBefore(nav, scroll.firstChild);
+    function show(n){
+      var j, bs = nav.querySelectorAll('button');
+      for(j = 0; j < secs.length; j++) secs[j].style.display = (j === n ? '' : 'none');
+      for(j = 0; j < bs.length; j++) bs[j].className = (j === n ? 'on' : '');
+      scroll.scrollTop = 0;
+    }
+    nav.addEventListener('click', function(e){
+      var t = e.target.closest ? e.target.closest('button[data-s]') : null;
+      if(t) show(Number(t.getAttribute('data-s')));
+    });
+    show(0);
+    return true;
+  }
+
+  var tick = setInterval(function(){
+    var n = scroll.querySelectorAll(':scope > .mc-sec').length;
+    if(n === seen){ still++; } else { seen = n; still = 0; }
+    if(n >= 1 && still >= 3){ clearInterval(tick); gatherLead(); build(); }
+  }, 400);
+  setTimeout(function(){
+    clearInterval(tick);
+    if(!document.getElementById(NAV_ID)){ gatherLead(); build(); }
+  }, 20000);
 })();
 </script>
 
