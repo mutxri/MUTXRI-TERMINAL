@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- build: transcript wording pass 2026-11-06c -->
 <html lang="en">
-<head><script>(function(){var V='20261222180632';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222180632';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261222221246';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222221246';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MUTXRI TERMINAL - TRANSCRIPT</title>
@@ -83,6 +83,17 @@ html{color-scheme:dark;scrollbar-width:none;}
   .player{flex:none;padding:8px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;background:var(--panel)}
   .player audio{height:30px;flex:1;min-width:0;filter:invert(.92) hue-rotate(120deg) saturate(1.2)}
   .player .na{font-size:10.5px;letter-spacing:.1em;color:var(--amber)}
+  /* THE SHAPE OF THE CALL, SO A READER CAN SEE WHERE THE TALKING IS.
+     A scrub bar is a line; a waveform shows the long quiet stretch before a
+     meeting starts and where the answers run on, so a reader can land on the
+     part they want instead of hunting. The bars come from
+     static_data/call_waveforms.json, computed by build_call_waveforms.py, so
+     nothing is decoded in the page and the picture is there on the first
+     frame. Clicking seeks. */
+  .player{flex-wrap:wrap}
+  .wave{flex:1 1 100%;height:46px;width:100%;cursor:pointer;display:block;
+        background:var(--bg2,#121212);border:1px solid var(--line);border-radius:2px}
+  .wave[hidden]{display:none}
 
   .tsearch{flex:none;padding:7px 14px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
   /* a display rule beats the hidden attribute, so the search box stayed visible on
@@ -169,6 +180,14 @@ html{color-scheme:dark;scrollbar-width:none;}
 
   <div class="bar" id="bar">
     <button type="button" data-k="ALL" class="on">ALL</button>
+    <!-- A RECORDING YOU CANNOT FIND IS A RECORDING YOU DO NOT HAVE.
+         Every call the terminal holds belongs to one company, and the rows sit
+         among eleven hundred filings with nothing to sort them by. The player
+         worked and was still unreachable: you had to already know which row to
+         click. This chip is the way in. It filters on whether the audio is
+         HELD, not on the kind of event, because the same recording turns up
+         against an AGM row and an annual-report row. -->
+    <button type="button" data-k="__AUDIO">RECORDINGS</button>
     <button type="button" data-k="ANNUAL_REPORT">ANNUAL REPORT</button>
     <button type="button" data-k="AGM">AGM</button>
     <button type="button" data-k="INTERIM_RESULTS">INTERIM RESULTS</button>
@@ -194,7 +213,7 @@ html{color-scheme:dark;scrollbar-width:none;}
   </div>
 </div>
 
-<script src="_fresh.js?v=20261222180632"></script>
+<script src="_fresh.js?v=20261222221246"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
@@ -210,6 +229,10 @@ html{color-scheme:dark;scrollbar-width:none;}
      player can be offered for any event that has one, whatever its kind.
      Referenced before this existed, which threw on every recording row. */
   var CALL_AUDIO = {};
+  /* The peak levels the waveform is drawn from, keyed the same way as the
+     recordings. 23KB for all twelve calls, so it is fetched unconditionally
+     and the picture is ready before the reader clicks anything. */
+  var WAVES = {};
 
   var $ = function(id){ return document.getElementById(id); };
   var STATE = "loading";      // loading | ok | absent | failed
@@ -285,6 +308,56 @@ html{color-scheme:dark;scrollbar-width:none;}
     return (k && CALL_AUDIO[k]) || null;
   }
 
+  /* Draw the peaks, fill them up to where the recording has played, and let a
+     click land the reader at that point. Redrawn on timeupdate only, which is
+     about four times a second, so this costs nothing while it plays. */
+  function mountWave(cv, key, aud){
+    var pk = WAVES[key];
+    if (!pk || !pk.v || !pk.v.length || !aud) { cv.hidden = true; return; }
+    var v = pk.v;
+    function paint(){
+      var dpr = window.devicePixelRatio || 1;
+      var w = cv.clientWidth || 600, h = cv.clientHeight || 46;
+      if (cv.width !== Math.round(w * dpr)) {
+        cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+      }
+      var g = cv.getContext("2d");
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, w, h);
+      var dur = aud.duration || pk.dur || 0;
+      var played = dur ? (aud.currentTime || 0) / dur : 0;
+      // A BAR NARROWER THAN A PIXEL IS NOISE, NOT A WAVEFORM. 480 levels drawn
+      // across a 716px panel gave bars 0.9px wide with a gap between them, and
+      // the picture read as grey static. The levels are averaged down to
+      // whatever number fits at a 3px pitch, so the bars stay solid at any
+      // width the reader drags the window to.
+      var PITCH = 3;
+      var n = Math.max(24, Math.min(v.length, Math.floor(w / PITCH)));
+      var bw = w / n, mid = h / 2, per = v.length / n;
+      for (var i = 0; i < n; i++) {
+        var a0 = Math.floor(i * per), a1 = Math.max(a0 + 1, Math.floor((i + 1) * per));
+        var sum = 0;
+        for (var k = a0; k < a1 && k < v.length; k++) sum += v[k];
+        var lvl = sum / (a1 - a0);
+        // a bar is never shorter than a pixel, so silence still reads as a
+        // line rather than a gap in the picture
+        var bh = Math.max(1, (lvl / 100) * (h - 8));
+        g.fillStyle = (i / n) <= played ? "#33e29a" : "#56565c";
+        g.fillRect(i * bw, mid - bh / 2, Math.max(1.5, bw - 1), bh);
+      }
+    }
+    cv.addEventListener("click", function(ev){
+      var r = cv.getBoundingClientRect();
+      var dur = aud.duration || pk.dur || 0;
+      if (dur) { aud.currentTime = Math.max(0, Math.min(dur,
+                   ((ev.clientX - r.left) / r.width) * dur)); paint(); }
+    });
+    aud.addEventListener("timeupdate", paint);
+    aud.addEventListener("loadedmetadata", paint);
+    window.addEventListener("resize", paint);
+    paint();
+  }
+
   function emptyBlock(kind, head, body){
     return '<div class="empty ' + (kind === "fail" ? "fail" : "") + '">' +
              '<div class="h">' + esc(head) + '</div><div class="b">' + body + '</div></div>';
@@ -293,7 +366,9 @@ html{color-scheme:dark;scrollbar-width:none;}
   function visible(){
     var q = FILTER.trim().toUpperCase();
     return EVENTS.filter(function(e){
-      if(KFILTER !== "ALL" && (e.kind || "") !== KFILTER) return false;
+      if(KFILTER === "__AUDIO"){
+        if(!(e.audio || heldRecording(e))) return false;
+      } else if(KFILTER !== "ALL" && (e.kind || "") !== KFILTER) return false;
       if(!q) return true;
       return (e.ticker||"").toUpperCase().indexOf(q) >= 0 ||
              (e.name||"").toUpperCase().indexOf(q) >= 0 ||
@@ -413,6 +488,7 @@ html{color-scheme:dark;scrollbar-width:none;}
        name that used to sit beside the player is gone: a reader listens to
        the recording, they do not read its file name. */
     var rec = heldRecording(e);
+    var wkey = recKey(e);
     $("player").innerHTML = e.audio
       ? '<audio id="aud" controls preload="metadata" src="' + esc(audioSrc(e.audio)) + '"></audio>'
       : rec
@@ -421,6 +497,12 @@ html{color-scheme:dark;scrollbar-width:none;}
         (e.kind === "AGM" ? "NO RECORDING OF THIS MEETING ON FILE"
          : e.kind === "ANNUAL_REPORT" ? "A DOCUMENT, NOT A RECORDING"
          : "NO RECORDING") + '</span>';
+    if (e.audio || rec) {
+      var cv = document.createElement("canvas");
+      cv.className = "wave";
+      $("player").appendChild(cv);
+      mountWave(cv, wkey, document.getElementById("aud"));
+    }
     $("tsearchWrap").hidden = !(e.turns && e.turns.length);
   }
 
@@ -655,6 +737,17 @@ html{color-scheme:dark;scrollbar-width:none;}
         else if(CURRENT){ renderList(); renderHead(); renderTurns(); }
       })
       .catch(function(){ CALL_AUDIO = {}; });
+
+    /* A missing or unreadable peaks file hides the waveform and changes
+       nothing else: the player still plays. */
+    fetch(BASE_UP + "static_data/call_waveforms.json?cb=" + Date.now(),
+          {cache:"no-store"})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){
+        WAVES = (d && d.peaks) || {};
+        if(CURRENT) renderHead();
+      })
+      .catch(function(){ WAVES = {}; });
 
     fetch(FILE + "?cb=" + Date.now(), {cache:"no-store"})
       .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
