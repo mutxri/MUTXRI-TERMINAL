@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261222233113';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261222233113';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261223002358';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223002358';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -882,7 +882,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261222233113"></script>
+<script src="_fresh.js?v=20261223002358"></script>
 <script>
 (function(){
   'use strict';
@@ -2910,8 +2910,11 @@
     }
     var rec = bmRec(row);
     if(!rec){
-      box.innerHTML = '<div class="lawempty">business_model_' + esc(String(row.ex || '')) +
-        '.json holds no entry for this security, so nothing is claimed about how it earns.</div>';
+      /* NO FILE NAMES ON SCREEN. This printed the name of the data file at
+         the reader, which tells them nothing about the company and names a
+         source they never asked about. */
+      box.innerHTML = '<div class="lawempty">Nothing is held on how this ' +
+        'security earns, so nothing is claimed.</div>';
       if(meta) meta.textContent = 'NOT ON FILE';
       return;
     }
@@ -2927,19 +2930,17 @@
     var html = [];
 
     var tierLabel = {note:'FROM THE REVENUE NOTE', statement:'FROM THE INCOME STATEMENT',
-                     single:'ONE FIGURE, NO SPLIT', none:'NOTHING ON FILE'}[rv.tier] || 'NOTHING ON FILE';
+                     single:'ONE FIGURE, NO SPLIT', oneSegment:'ONE SEGMENT, BY THE ACCOUNTS',
+                     none:'NOTHING ON FILE'}[rv.tier] || 'NOTHING ON FILE';
     html.push('<div class="bmhead">');
     if(rv.headline) html.push('<div class="t">' + esc(rv.headline) + '</div>');
     html.push('<div class="s">' + tierChip(rv.tier, tierLabel) +
       (rv.period ? esc(String(rv.period)) + '  ' : '') +
       (rv.total != null ? 'TOTAL ' + moneyFmt(rv.total, uv, cur) : '') + '</div>');
     if(rv.note) html.push('<div class="s">' + esc(rv.note) + '</div>');
-    if(rv.source && rv.source.doc){
-      html.push('<div class="s">READ FROM ' + esc(rv.source.doc) +
-        (rv.source.read ? ', ' + esc(rv.source.read) : '') + '</div>');
-    } else if(rv.file){
-      html.push('<div class="s">' + esc(rv.file) + '</div>');
-    }
+    /* READ FROM <the file the figures came out of> named the document on
+       screen under every record. What the document says is the panel's
+       business; which document it was is not the reader's. */
     html.push('</div>');
 
     if(rec.described && rec.described.text){
@@ -2953,6 +2954,32 @@
         tierChip('sector', 'SECTOR STRUCTURE') + 'HOW A BUSINESS OF THIS KIND EARNS</span></div>' +
         '<div class="wh">' + esc(rec.model.text) + '</div>' +
         '<div class="pr">' + esc(rec.model.basis) + '</div></div>');
+    }
+
+    /* THE ACCOUNTS SAYING THERE IS NOTHING TO SPLIT IS AN ANSWER.
+       Eaagads, Limuru, Sasini and Home Afrika all state in their audited
+       accounts that they run as one segment. The panel used to show nothing
+       at all for them, which reads as though the terminal had not looked. */
+    if(rv.says){
+      html.push('<div class="bmrow"><div class="l1"><span class="nm">' +
+        tierChip('note', 'ONE SEGMENT') + 'WHAT THE ACCOUNTS SAY</span></div>' +
+        '<div class="wh">' + esc(rv.says) + '</div>' +
+        '<div class="pr">the company\u2019s own audited accounts</div></div>');
+    }
+
+    /* A SPLIT BY PLACE ANSWERS WHERE, NOT HOW, SO IT IS LABELLED AS WHERE. */
+    var places = rv.places || [];
+    if(places.length){
+      var ptot = 0;
+      places.forEach(function(q){ var v = numv(q.value); if(v != null && v > 0) ptot += v; });
+      html.push('<div class="bmrow"><div class="l1"><span class="nm">' +
+        tierChip('note', 'BY PLACE') + 'WHERE THE YEAR WAS EARNED</span></div></div>');
+      places.forEach(function(q){
+        var v = numv(q.value), sh = (v != null && ptot) ? (v / ptot * 100) : null;
+        html.push('<div class="bmrow"><div class="l1"><span class="nm">' + esc(q.name) +
+          '</span><span class="vv">' + moneyFmt(v, uv, cur) +
+          (sh != null ? '  <b>' + sh.toFixed(1) + '%</b>' : '') + '</span></div></div>');
+      });
     }
 
     lines.forEach(function(l){
