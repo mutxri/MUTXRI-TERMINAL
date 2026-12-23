@@ -9,12 +9,13 @@
   static_data/broker_fees.json, which carries the published client charges for each
   market with its source named. NSE is on file (Faida Investment Bank: brokerage
   1.76% at or below KES 100,000 and 1.5% above it, plus NSE 0.12%, CMA 0.12%, CDSC
-  0.08%, CDSC guarantee 0.01%, CMA guarantee 0.01% - a 2.10% / 1.84% round trip).
+  0.08% rising to 0.12% on 1 January 2027, CDSC guarantee 0.01%, CMA investor
+  compensation 0.01% - 2.10% / 1.84% a side, then 2.14% / 1.88%).
   A market with no schedule on file charges nothing and says so, because an invented
   levy is worse than a zero the reader can see. Every rate is a field either way.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261223143819';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223143819';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261223150729';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223150729';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - CALC</title>
@@ -625,6 +626,17 @@
 
   fetch('../../static_data/broker_fees.json', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(d){
     FEES = d;
+    // A charge with a gazetted change carries it as "next": the new rate takes
+    // over by itself on its date, Nairobi time, and until then is named beside it.
+    var today = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+    Object.keys((d && d.markets) || {}).forEach(function(k){
+      (d.markets[k].levies || []).forEach(function(l){
+        if(!l.next) return;
+        if(today >= l.next.from){ l.pct = l.next.pct; }
+        else l.name += ' (' + l.next.pct.toFixed(2) + '% from ' + new Date(l.next.from + 'T00:00:00Z')
+          .toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'}) + ')';
+      });
+    });
     RESTORED = recall();
     if(!RESTORED && deskSym) SEL = deskSym;
     // The shell opens every panel at ?ex=<board>&sym=<security>. The calculator

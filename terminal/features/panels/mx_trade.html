@@ -51,7 +51,7 @@
   licence and a real execution venue, nothing here may look like a live order.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261223143819';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223143819';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261223150729';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223150729';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - TRADE (PAPER)</title>
@@ -490,7 +490,7 @@
   </section>
 </div>
 
-<script src="_fresh.js?v=20261223143819"></script>
+<script src="_fresh.js?v=20261223150729"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
@@ -761,24 +761,31 @@
     NSE: {
       label: "NSE Kenya",
       currency: "KES",
-      tiers: [ {upTo: 100000, commission: 0.0176}, {upTo: Infinity, commission: 0.0151} ],
+      tiers: [ {upTo: 100000, commission: 0.0176}, {upTo: Infinity, commission: 0.0150} ],
       levies: [
         {label: "NSE transaction levy",  rate: 0.0012},
         {label: "CMA transaction levy",  rate: 0.0012},
-        {label: "CDSC transaction levy", rate: 0.0008},
-        {label: "CDSC guarantee fund",   rate: 0.0001}
+        // 0.08% until 31 December 2026, 0.12% from 1 January 2027. A fill is
+        // charged the rate of its own session, so an older one keeps the old rate.
+        {label: "CDSC transaction levy", rate: 0.0008, next: {from: "2027-01-01", rate: 0.0012}},
+        {label: "CDSC guarantee fund",   rate: 0.0001},
+        {label: "CMA investor compensation fund", rate: 0.0001}
       ],
-      allIn: "2.1% under KES 100,000, 1.84% above",
-      basis: "CMA maximum all-in. Levy rates per licensed broker schedules, October 2026. Commission is negotiable and some firms set a flat minimum."
+      basis: "Commission is negotiable and some firms set a flat minimum."
     }
   };
-  function feesFor(ex, val){
+  function rateOn(l, day){
+    day = /^\d{4}-\d\d-\d\d/.test(String(day || "")) ? String(day).slice(0, 10)
+        : new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+    return l.next && day >= l.next.from ? l.next.rate : l.rate;
+  }
+  function feesFor(ex, val, day){
     var f = FEEBOOK[ex];
     if(!f || !(val > 0)) return null;
     var cr = f.tiers[f.tiers.length - 1].commission;
     for(var i = 0; i < f.tiers.length; i++){ if(val <= f.tiers[i].upTo){ cr = f.tiers[i].commission; break; } }
     var com = val * cr;
-    var lev = f.levies.map(function(l){ return {label: l.label, rate: l.rate, amt: val * l.rate}; });
+    var lev = f.levies.map(function(l){ var r = rateOn(l, day); return {label: l.label, rate: r, amt: val * r}; });
     var levTot = lev.reduce(function(a, x){ return a + x.amt; }, 0);
     return {schedule: f, commissionRate: cr, commission: com, levies: lev, levyTotal: levTot,
             total: com + levTot, rate: (com + levTot) / val};
@@ -786,9 +793,14 @@
   function feeLine(ex){
     var f = FEEBOOK[ex];
     if(!f) return "Fees are not modelled for " + ex + " yet. Orders here are priced at the raw fill with no cost added.";
+    var lv = f.levies.reduce(function(a, l){ return a + rateOn(l); }, 0);
+    var nx = f.levies.filter(function(l){ return l.next && rateOn(l) !== l.next.rate; }).map(function(l){
+      return " " + l.label + " rises from " + fmt(l.rate * 100) + "% to " + fmt(l.next.rate * 100) + "% on " +
+        new Date(l.next.from + "T00:00:00Z").toLocaleDateString("en-GB", {day: "numeric", month: "long", year: "numeric", timeZone: "UTC"}) + "."; }).join("");
     return f.label + " fees: commission " + fmt(f.tiers[0].commission * 100) + "% up to " + money(f.tiers[0].upTo) +
            ", " + fmt(f.tiers[1].commission * 100) + "% above, plus levies totalling " +
-           fmt(f.levies.reduce(function(a, l){ return a + l.rate; }, 0) * 100) + "%. Maximum all-in " + f.allIn + ". " + f.basis;
+           fmt(lv * 100) + "%. All-in " + fmt((f.tiers[0].commission + lv) * 100) + "% up to " + money(f.tiers[0].upTo) +
+           ", " + fmt((f.tiers[1].commission + lv) * 100) + "% above." + nx + " " + f.basis;
   }
 
   // ================= THE EMAILED RECORD OF A FILL =========================
@@ -1108,7 +1120,7 @@
     var q = pos.qty, avg = pos.avg, n = o.qty;
     // Costs are worked out once, before the side branch, so BUY, SELL and SHORT
     // all pay the same schedule. A side that skipped this would debit NaN.
-    var fee = feesFor(EX, val), feeTot = fee ? fee.total : 0;
+    var fee = feesFor(EX, val, date), feeTot = fee ? fee.total : 0;
     o.fees = fee ? fee.total : null; o.feeDetail = fee || null; o.feeCurrency = cur || "";
     if(o.side === "BUY"){
       var need = val + feeTot;
