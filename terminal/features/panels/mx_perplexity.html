@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261223135729';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223135729';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261223141523';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223141523';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -882,7 +882,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261223135729"></script>
+<script src="_fresh.js?v=20261223141523"></script>
 <script>
 (function(){
   'use strict';
@@ -1237,11 +1237,18 @@
   }
   function loadLaws(){
     var p = sd('gov_laws_KE.json');
-    return getJSON(p).then(function(d){
+    /* EACH EXCHANGE ANSWERS TO ITS OWN COUNTRY'S LAW. This read Kenya's file
+       alone and matched it to every board by sector, so Nampak in Johannesburg
+       was drawn under a Kenyan Finance Act. */
+    var FILES = [['NSE', p], ['NGX', sd('gov_laws_NG.json')], ['JSE', sd('gov_laws_SA.json')], ['EGX', sd('gov_laws_EG.json')]];
+    return Promise.all(FILES.map(function(f){ return getJSON(f[1]); })).then(function(ds){
       var sel = document.getElementById('pol');
       LAW.st = readState(p);
-      LAW.ex = String((d && d.exchange) || 'NSE').toUpperCase();
-      LAW.list = (d && d.laws) || [];
+      LAW.ex = 'NSE';
+      LAW.list = [];
+      ds.forEach(function(d, i){
+        ((d && d.laws) || []).forEach(function(l){ l.exchange = FILES[i][0]; LAW.list.push(l); });
+      });
       LAW.byId = {};
       LAW.list.forEach(function(l){ if(l && l.id) LAW.byId[l.id] = l; });
       if(!sel) return;
@@ -1661,7 +1668,7 @@
     return w[0].slice(0, 6);
   }
   function lawCode(id, year){
-    var s = String(id || '').toUpperCase().replace(/^KE-/, '');
+    var s = String(id || '').toUpperCase().replace(/^(?:KE|NG|ZA|SA|EG)-/, '');
     var parts = s.split('-').filter(Boolean);
     var words = parts.filter(function(p){ return !/^\d{4}$/.test(p); });
     var yr = String(year || parts[parts.length - 1] || '').slice(-4);
@@ -1679,13 +1686,9 @@
     var tk = rowTicker(row), sec = String(row.sector || '').toUpperCase();
     var ex = String(row.ex || '').toUpperCase();
     var hits = (LAW.list || []).filter(function(l){
+      if(String(l.exchange || 'NSE').toUpperCase() !== ex) return false;
       var lt = (l.tickers || []).map(function(x){ return String(x).toUpperCase(); });
-      var ls = (l.sectors || []).map(function(x){ return String(x).toUpperCase(); });
-      var lex = String(l.exchange || LAW.ex || 'NSE').toUpperCase();
-      if(lt.indexOf(tk) >= 0) return true;
-      if(sec && ls.indexOf(sec) >= 0) return true;
-      if(lt.indexOf('ALL') >= 0 && lex === ex) return true;
-      return false;
+      return lt.indexOf(tk) >= 0 || lt.indexOf('ALL') >= 0;
     });
     hits.sort(function(a, b){ return (Number(b.year) || 0) - (Number(a.year) || 0); });
     return hits;
@@ -1740,14 +1743,12 @@
             var met = nd(String(b.metric || 'customers'));
             var fig = nd(String(b.figure || ''));
             if(!fig) return;
-            var sf = (b.source && b.source.file) ? String(b.source.file).split('/').pop() : '';
             c.items.push({
               key:'cbase:' + bi, cat:'customers', cluster:'customers', hop:1,
               label:(seg || met), name:(seg ? seg + ' \u00b7 ' : '') + fig + ' ' + met,
               code:'', ex:'', link:'customer base', segment:seg, metric:met, figure:fig,
               reason:nd(String(b.quote || '')),
-              src:sf + ((b.source && b.source.page) ? ' p.' + b.source.page : '') +
-                  (b.fiscalYear ? ', FY' + nd(String(b.fiscalYear)) : ''),
+              src:b.fiscalYear ? 'FY' + nd(String(b.fiscalYear)) : '',
               colour:catColour('customers'), co:false, listed:false, filed:true,
               sector:'', mk:'customers', x:null, country:'', countryBasis:''
             });
@@ -1769,13 +1770,12 @@
           }
         }
         if(disc && !c.items.length){
-          var dsrc = (disc.source && (disc.source.page ? ' p' + disc.source.page : '')) || '';
           c.emptyMsg = nd(String(disc.quote || '')) +
                        ' (' + nd(String(disc.statedBy || 'issuer')) + ', FY' +
-                       nd(String(disc.fiscalYear || '')) + dsrc + ')';
+                       nd(String(disc.fiscalYear || '')) + ')';
           c.discState = 'no_entity_named';
         } else {
-          c.emptyMsg = 'no ' + catDef(tp.k).one + ' for ' + nm + ' in ' + file;
+          c.emptyMsg = 'no ' + catDef(tp.k).one + ' for ' + nm;
         }
       }
       cats.push(c);
@@ -1802,7 +1802,7 @@
       hold.emptyMsg = srec
         ? 'the holder record for ' + tk + ' names no substantial holder' +
           (srec.asOf ? ' (as at ' + nd(srec.asOf) + ')' : '')
-        : 'no holder record for ' + tk + ' in shareholders_' + ex + '.json';
+        : 'no holder record for ' + tk + '';
       hs.forEach(function(h){
         var id = identOf(h.name);
         hold.items.push({
@@ -1827,14 +1827,13 @@
                 total:0, items:[], drawn:0, capped:0, emptyMsg:''};
     if(LAW.st === 'failed'){
       laws.state = 'fail';
-      laws.err = LAW.err || 'gov_laws_KE.json not loaded';
+      laws.err = LAW.err || 'the laws did not load';
     } else {
       var hits = lawHits(row);
       var sec = String(row.sector || '').toUpperCase();
       laws.total = hits.length;
-      laws.ofTotal = (LAW.list || []).length;
-      laws.emptyMsg = 'no Act in gov_laws_KE.json names ' + tk +
-        (sec ? ' or the ' + sec + ' sector' : '');
+      laws.ofTotal = (LAW.list || []).filter(function(l){ return l.exchange === ex; }).length;
+      laws.emptyMsg = 'no Act on file names ' + tk;
       hits.forEach(function(l){
         var st = String(l.status || '').toLowerCase();
         laws.items.push({
@@ -2342,8 +2341,7 @@
         out += '<g class="' + cls + '" data-k="' + t(it.key) + '" data-cl="' + t(it.cat) +
           '" data-st="' + t(it.st || '') + '" data-hop="' + it.hop + '" data-ring="' +
           it.ring + '"><title>' + t(it.name + (it.code ? ' ' + it.code +
-          (it.ex ? ' ' + it.ex : '') : '') + ' | ' + it.link + ' | HOP ' + it.hop +
-          (it.src ? ' | ' + it.src : '')) + '</title>';
+          (it.ex ? ' ' + it.ex : '') : '') + ' | ' + it.link + ' | HOP ' + it.hop) + '</title>';
         if(it.st === 'direct' || it.st === 'hop1' || it.st === 'hop2'){
           out += '<circle class="hl ' + it.st + '" cx="' + f1(it.x) + '" cy="' + f1(it.y) +
             '" r="' + f1(it.r + 3.6) + '"/>';
@@ -2736,9 +2734,9 @@
       }
     }
     h += '<div class="srow"><span class="sk">NOTE</span><span class="sv clip" title="' +
-      t(n.reason || '') + '">' + t(n.reason || 'none recorded') + '</span></div>';
-    h += '<div class="srow"><span class="sk">SOURCE</span><span class="sv dm" title="' +
-      t(n.src || '') + '">' + t(n.src || DASH) + '</span></div>';
+      t(noCite(n.reason)) + '">' + t(noCite(n.reason) || DASH) + '</span></div>';
+    h += '<div class="srow"><span class="sk">BASIS</span><span class="sv dm">' +
+      (n.src ? 'on record' : 'derived') + '</span></div>';
     box.innerHTML = h;
     meta('sel', String(n.cluster || '').toUpperCase() + (n.hop ? ' | HOP ' + n.hop : ''));
   }
@@ -2788,8 +2786,7 @@
         '</span><span class="rtk">' + t(tag) + '</span></div>' +
         '<div class="r2"><span class="rl2">' + t(it.link) + '</span>' +
         '<span class="rh">HOP ' + it.hop + '</span>' +
-        '<span class="rsrc" title="' + t(it.src || '') + '">' +
-        t(it.src || 'no source on file') + '</span></div></div>';
+        '<span class="rsrc">' + (it.src ? '' : 'derived') + '</span></div></div>';
     });
     if(onMap < c.items.length){
       h += '<div class="cnote">' + onMap + ' OF ' + c.items.length +
@@ -3475,9 +3472,6 @@
       h += '<div class="lawrow"><div class="lt">' + esc(nd(x.name || '')) +
            '</div><div class="ls">' + (right || 'holding on file') + '</div></div>';
     });
-    var src = (srec.source && (srec.source.note || srec.source.via)) || '';
-    if(src) h += '<div class="lawrow"><div class="lt" style="color:var(--tx3)">SOURCE</div>' +
-                 '<div class="ls" style="color:var(--tx3)">' + esc(nd(src).slice(0, 90)) + '</div></div>';
     box.innerHTML = h;
   }
 
@@ -3565,14 +3559,6 @@
                '<div class="ls">' + (sb.held == null ? '' : sb.held + '%') + '</div></div>';
         });
       }
-      if(rec.notes && rec.notes.length){
-        rec.notes.forEach(function(n2){
-          h += '<div class="lawrow"><div class="lt" style="color:var(--tx3);font-size:9px">' + esc(nd(n2)) + '</div><div class="ls"></div></div>';
-        });
-      }
-      var s2 = rec.source || {};
-      h += '<div class="lawrow"><div class="lt" style="color:var(--tx3)">SOURCE</div><div class="ls" style="color:var(--tx3)">' +
-           esc(nd((s2.basis || '').slice(0, 110))) + (rec.asOf ? ' &middot; ' + esc(rec.asOf) : '') + '</div></div>';
       h += '<div class="lawrow"><div class="lt" style="color:var(--tx3)">IMAGERY</div><div class="ls" style="color:var(--tx3)">' +
            esc(sat.attribution || '') + '</div></div>';
       // MAIN OFFICE, from the same address the GLOBE panel opens on
@@ -3590,7 +3576,7 @@
                     '<div class="lawrow"><div class="lt">' + esc(nd(o.address)) +
                     '<div style="color:var(--tx3);font-size:9px">' + esc(o.precision || '') +
                     (o.city ? ' &middot; ' + esc(o.city) : '') + '</div></div>' +
-                    '<div class="ls" style="color:var(--tx3)">' + esc((o.basis || '').slice(0, 40)) + '</div></div>';
+                    '<div class="ls"></div></div>';
           box.innerHTML = h + row;
         });
     });
@@ -3600,7 +3586,7 @@
     var box = document.getElementById('b_law'), meta = document.getElementById('m_law');
     if(!box) return;
     if(LAW.st === 'failed'){
-      box.innerHTML = '<div class="lawempty">gov_laws_KE.json could not be read, so no Act is claimed against this security.</div>';
+      box.innerHTML = '<div class="lawempty">The laws did not load.</div>';
       if(meta) meta.textContent = 'ACT FILE NOT READ';
       return;
     }
@@ -3610,7 +3596,7 @@
       return;
     }
     var hits = lawHits(row);
-    if(meta) meta.textContent = hits.length + ' OF ' + (LAW.list || []).length + ' ACTS';
+    if(meta) meta.textContent = hits.length + ' ACTS';
     if(!hits.length){
       box.innerHTML = '<div class="lawempty">No Act on file names this security or its sector.</div>';
       return;
@@ -4146,7 +4132,7 @@
   function card3(cx, x, y, W, H, n){
     if(!n) return;
     var l1 = String(n.tk ? (n.tk + '  ' + (n.name || '')) : (n.name || '')).slice(0, 42);
-    var l2 = String((n.link || '') + (n.src ? '  ' + n.src : '  derived')).slice(0, 46);
+    var l2 = String((n.link || '') + (n.src ? '' : '  derived')).slice(0, 46);
     cx.font = "9.5px " + V3_UI;
     var w = Math.max(cx.measureText(l1).width, 0);
     cx.font = "8.4px " + V3_UI;
@@ -4312,11 +4298,24 @@
     });
     return out;
   }
+  /* what the record says, without the file, page or address it came from */
+  function noCite(x){
+    var s = String(x || '').replace(/https?:\/\/\S+|www\.\S+|\S+\.(?:pdf|json|html?)\b/gi, '')
+      .replace(/\(?\b(?:pp?\.|pages?)\s?\d+(?:\s?(?:-|to|and)\s?\d+)?\)?/gi, '')
+      .replace(/;\s*identified by .*$/i, '')
+      .replace(/^logo (?:published|shown) .*$/i, '')
+      .replace(/^(?:named|listed|shown) (?:on|in|by|among) [^,;]*?\bas (?:an? |its |the )?/i, '')
+      .replace(/^(?:named|listed) (?:on|in|by|among) .*$/i, '')
+      .replace(/^(?:also )?named as (?:an? |the )?/i, '').replace(/^named (?=\w)/i, '')
+      .replace(/,?\s*(?:whose logo appears|(?:first )?(?:named|listed|shown|published))\s+(?:in|on|under|by|among)\s(?!Nairobi).*$/i, '')
+      .replace(/,?\s*(?:in|on|under|from) (?:the |its )?(?:issuer's |company's |bank's )?(?:own )?[^,;]*\b(?:website|site|page|notice|newsroom|homepage|note|partner strip|corporate information|property listing|company profile)\b.*$/i, '')
+      .replace(/\s+by a third-party source\b/i, '').replace(/\s+of the issuer\b(?!')/gi, '').replace(/\bthe issuer's\b/gi, "the company's").replace(/\bthe issuer\b/gi, 'the company')
+      .replace(/\s{2,}/g, ' ').replace(/\s+([,.;)])/g, '$1').trim();
+    return s;
+  }
   function altSrc(it){
     /* what the record rests on, in the record's own words where it has any */
-    if(it.src) return it.src;
-    if(it.reason) return it.reason;
-    return '';
+    return noCite(it.reason);
   }
   function dot(k){
     return '<i style="background:' + t(catColour(k)) + '"></i>';
@@ -4559,9 +4558,16 @@
   function viewTable(m){
     var rows = altItems(m);
     if(!rows.length) return '<div class="av"><p class="none">no record on file</p></div>';
+    /* the same country the MAP draws, so the two views cannot disagree */
+    var row = G.row || null, land = {};
+    var gx = String((row && (row.ex || row.exchange)) || G.ex || 'NSE').toUpperCase();
+    if(!GEO[gx]) loadGeo(gx);
+    ((pickSec(GEO[gx] || {}, row) || {}).places || []).forEach(function(p){
+      (p.parties || []).forEach(function(q){ land[q.name] = p.country || p.iso; });
+    });
     var o = '<div class="av"><table><thead><tr>' +
             '<th>TYPE</th><th>NAME</th><th>CODE</th><th>BOARD</th>' +
-            '<th>COUNTRY</th><th>ON WHAT BASIS</th></tr></thead><tbody>';
+            '<th>COUNTRY</th><th>LINK</th></tr></thead><tbody>';
     rows.forEach(function(r){
       var k = r.c.k, it = r.it;
       o += '<tr data-k="' + t(it.key || '') + '">' +
@@ -4570,7 +4576,7 @@
         '<td class="nm">' + t(it.name || it.label || '') + '</td>' +
         '<td class="dim">' + t(it.code || '') + '</td>' +
         '<td class="dim">' + t(it.ex || '') + '</td>' +
-        '<td class="dim">' + t(it.country || '') + '</td>' +
+        '<td class="dim">' + t(land[it.name] || it.country || '') + '</td>' +
         '<td class="dim">' + t(altSrc(it)) + '</td>' +
       '</tr>';
     });
@@ -4723,13 +4729,11 @@
   var ex  = String((row && (row.ex || row.exchange)) || G.ex || 'NSE').toUpperCase();
     if(!WORLD){
       loadWorld();
-      return '<div class="av"><p class="none">reading the world outline from ' +
-             'static_data/world_countries.json</p></div>';
+      return '<div class="av"><p class="none">loading the map</p></div>';
     }
     if(!GEO[ex]){
       loadGeo(ex);
-      return '<div class="av"><p class="none">reading where these companies are ' +
-             'from static_data/network_geo_' + ex + '.json</p></div>';
+      return '<div class="av"><p class="none">loading locations</p></div>';
     }
     var g = pickSec(GEO[ex], row) || {};
     var home = g.home || null, places = g.places || [];
@@ -4769,18 +4773,16 @@
       if(p){
         var bits = [];
         if(p.n) bits.push(p.n + (p.n === 1 ? ' counterparty' : ' counterparties'));
-        if(p.market) bits.push('a market its filings name');
+        if(p.market) bits.push('a market it serves');
         if(p.expanding) bits.push('expanding');
         tip = c.n + (bits.length ? ' - ' + bits.join(', ') : '');
         (p.parties || []).slice(0, 10).forEach(function(q){
-          tip += '\n  ' + q.name + '  (' + q.cat + ', ' + q.basis + ')';
+          tip += '\n  ' + q.name + '  (' + q.cat + ')';
         });
-        if(p.marketEvidence) tip += '\n  market: ' + p.marketEvidence;
         if(p.ops){
           tip = c.n + ' - ' + (p.opsEntity || 'an operation of this company') +
                 (p.opsOwned ? ' (' + p.opsOwned + ')' : '') +
-                '\n  ' + p.opsRole + ': ' + (p.opsBasis || '') +
-                (p.opsSource ? '\n  ' + p.opsSource : '') +
+                (p.opsRole ? '\n  ' + p.opsRole : '') +
                 (p.n ? '\n  ' + p.n + ' counterparties also here' : '');
         }
       }
@@ -4800,9 +4802,20 @@
        says what, and where exactly when a coordinate is held. The head
        office is the only mint mark on the field, because it is the one place
        the company itself is, and it is drawn last so nothing covers it. */
-    var mk = '';
+    var mk = '', drawn = {};
+    WORLD.countries.forEach(function(c){ if(c.iso) drawn[c.iso] = 1; });
     places.forEach(function(p){
       if(p.x == null) return;
+      /* Mauritius, Singapore and the like have no outline to shade */
+      if((p.n || p.ops) && !drawn[p.iso] && !(home && p.iso === home.iso)){
+        var top = Object.keys(p.cats || {}).sort(function(a, b){ return p.cats[b] - p.cats[a]; })[0];
+        mk += '<circle class="hit" cx="' + p.x + '" cy="' + p.y + '" r="2.6" fill="' +
+              t(p.ops ? '#33e29a' : top ? catColour(top) : '#2f78e8') + '" fill-opacity=".9" stroke="#0b0b0c" ' +
+              'stroke-width=".6"><title>' + t((p.country || p.iso) +
+              (p.ops ? ' - ' + (p.opsEntity || 'an operation of this company') : '') +
+              (p.parties || []).slice(0, 10).map(function(q){ return '\n  ' + q.name + '  (' + q.cat + ')'; }).join('')) +
+              '</title></circle>';
+      }
       if(home && p.iso === home.iso && !p.n) return;
       var isMarket = (p.kind === 'market' || p.market) && !p.n;
       (p.parties || []).forEach(function(q){
@@ -4810,15 +4823,14 @@
         var x = (q.lon + 180) / 360 * WORLD.w, y = (90 - q.lat) / 180 * WORLD.h;
         mk += '<circle cx="' + x.toFixed(2) + '" cy="' + y.toFixed(2) + '" r="1.7" ' +
               'fill="' + t(catColour(q.cat)) + '" fill-opacity=".95" stroke="#0b0b0c" ' +
-              'stroke-width=".5"><title>' + t(q.name + '  (' + q.cat + ', ' + q.basis + ')') +
+              'stroke-width=".5"><title>' + t(q.name + '  (' + q.cat + ')') +
               '</title></circle>';
       });
       if(isMarket){
         mk += '<g><circle cx="' + p.x + '" cy="' + p.y + '" r="3.4" fill="none" ' +
               'stroke="#f5c542" stroke-width="1" stroke-dasharray="2 1.6"' +
               (p.expanding ? '' : ' stroke-opacity=".75"') + '></circle><title>' +
-              t((p.country || p.iso) + ' - ' + (p.expanding ? 'expanding' : 'a market its filings name') +
-                (p.marketEvidence ? '\n  ' + p.marketEvidence : '')) +
+              t((p.country || p.iso) + ' - ' + (p.expanding ? 'expanding' : 'a market it serves')) +
               '</title></g>';
       }
     });
@@ -4830,9 +4842,7 @@
             '<circle cx="' + hx + '" cy="' + hy + '" r="3.2" fill="#33e29a" ' +
             'stroke="#0b0b0c" stroke-width="1.1"></circle><title>' +
             t('head office' + (home.city ? ', ' + home.city : '') +
-              (home.address ? '\n  ' + home.address : '') +
-              (home.basis ? '\n  ' + home.basis : '') +
-              (home.precision ? '\n  ' + home.precision : '')) +
+              (home.address ? '\n  ' + home.address : '')) +
             '</title></g>';
     }
 
@@ -4856,8 +4866,8 @@
                 (subs ? ', ' + subs + ' owned' : '') + '</span>';
       }
       (g.segments || []).forEach(function(sg){
-        foot += '<span class="wc" title="' + t((sg.basis || '') + (sg.source ? '\n' + sg.source : '')) +
-                '"><i style="background:#33e29a;opacity:' + (sg.status === 'announced' ? '.3' : '.6') +
+        if(sg.status === 'note') return;
+        foot += '<span class="wc"><i style="background:#33e29a;opacity:' + (sg.status === 'announced' ? '.3' : '.6') +
                 '"></i>' + t(sg.name) + (sg.since ? ' since ' + t(sg.since) : '') +
                 (sg.status === 'announced' ? ' (announced)' : '') + '</span>';
       });
@@ -4895,8 +4905,8 @@
               (all - placed) + ' not placed, named in TABLE</span>';
     }
     if(!home && !places.length){
-      return '<div class="av"><p class="none">no place is held for ' +
-             t(rowTicker(row)) + ' in network_geo_' + t(ex) + '.json</p></div>';
+      return '<div class="av"><p class="none">no locations for ' +
+             t(rowTicker(row)) + ' yet</p></div>';
     }
     return '<div class="av wv"><svg viewBox="0 0 ' + WORLD.w + ' ' + WORLD.h +
            '" preserveAspectRatio="xMidYMid meet" class="wmap">' +
@@ -5336,8 +5346,7 @@
         gRec.places.forEach(function(p){
           (p.parties || []).forEach(function(q){
             if(q && q.derived) derived.push({name:q.name, ticker:q.ticker,
-                                             role:q.basis, derived:true,
-                                             source:{file:q.source}});
+                                             role:'same sector', derived:true});
           });
         });
         if(derived.length){
