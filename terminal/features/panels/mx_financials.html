@@ -8,7 +8,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261223141523';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223141523';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261223143819';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223143819';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Financials</title>
@@ -151,7 +151,7 @@
   </div>
 </div>
 
-<script src="_fresh.js?v=20261223141523"></script>
+<script src="_fresh.js?v=20261223143819"></script>
 <script>
 (function(){
   "use strict";
@@ -447,6 +447,9 @@
     var vals={}, _rv=(rec&&rec.values)||null;
     if(_rv) Object.keys(_rv).forEach(function(k){ vals[k]=_rv[k]; });
     var derivedSet={}, derivedFrom={}, dcell={}, dform={};
+    // a row that is only PART of what its heading says carries its own name
+    // (Sanlam prints insurance revenue and no group total)
+    var shown={}, shownKey={};
     // per-CELL derived markers: a row can carry filed values for some
     // periods and a computed value for others, so mark the cell, not the
     // row, and never label a filed figure as computed.
@@ -458,14 +461,14 @@
       var lmap = {};
       (rec.rows||[]).forEach(function(rw){
         var l = normL(rw.label);
-        if(!(l in lmap)){ lmap[l] = rw.values || []; if(rw.derived){ derivedSet[l]=true; derivedFrom[l]=rw.derived_from||rw.derivedFrom||rw.formula||"computed"; }
+        if(!(l in lmap)){ lmap[l] = rw.values || []; if(rw.shownAs) shown[l]=String(rw.shownAs); if(rw.derived){ derivedSet[l]=true; derivedFrom[l]=rw.derived_from||rw.derivedFrom||rw.formula||"computed"; }
           if(rw.derivedCells && rw.derivedCells.length){ dcell[l]=rw.derivedCells; dform[l]=rw.derivedCellFormula||rw.derivedFrom||"computed from filed values"; } }
       });
       sch.forEach(function(p){
         var key = p[0], aliases = KEY_ALIASES[key] || [normL(p[1])];
         for(var i=0;i<aliases.length;i++){
           var a = normL(aliases[i]);
-          if(a in lmap){ vals[key] = lmap[a]; if(derivedSet[a]){ derivedSet[key]=true; derivedFrom[key]=derivedFrom[a]; }
+          if(a in lmap){ vals[key] = lmap[a]; if(shown[a]) shownKey[key]=shown[a]; if(derivedSet[a]){ derivedSet[key]=true; derivedFrom[key]=derivedFrom[a]; }
             if(dcell[a]){ dcell[key]=dcell[a]; dform[key]=dform[a]; } break; }
         }
       });
@@ -706,7 +709,7 @@
       }
     }
     var ckLbl='';
-    for(q=0;q<sch.length;q++) if(sch[q][0]===ck) ckLbl=sch[q][1];
+    for(q=0;q<sch.length;q++) if(sch[q][0]===ck) ckLbl=shownKey[ck]||sch[q][1];
 
     // The TREND plot, drawn from the row the reader picked. It is BUILT here and
     // placed BELOW the table: a reader opens this panel for the filed figures,
@@ -742,7 +745,7 @@
     for(var i=0;i<per.length;i++)h+='<th>'+esc(per[i])+'</th>';
     h+='</tr></thead><tbody>';
     for(var r=0;r<sch.length;r++){
-      var key=sch[r][0],lbl=sch[r][1],series=vals[key]||[],isTot=TOTAL_KEYS[key];
+      var key=sch[r][0],lbl=shownKey[sch[r][0]]||sch[r][1],series=vals[key]||[],isTot=TOTAL_KEYS[key];
       var dv = derivedSet[key]
         ? '<span title="'+esc('derived: '+(derivedFrom[key]||'computed from filed values'))+'" style="color:var(--tx3);font-style:italic">&#8776;</span> '
         : '';
@@ -896,7 +899,7 @@
     var fy=[], i; for(i=0;i<per.length;i++) if(isFY(per[i])) fy.push(i);
     var at=function(k,ix){ var a=vals[k]||[], v=a[ix]; return (typeof v==='number'&&isFinite(v))?v:null; };
     var li=fy.length?fy[0]:-1;                       // newest full year (columns run newest first)
-    var ni=li<0?null:at("netProfit",li), rv=li<0?null:at("revenue",li), ep=li<0?null:at("eps",li);
+    var ni=li<0?null:at("netProfit",li), rv=(li<0||((rec&&rec.rows)||[]).some(function(r){return r.shownAs;}))?null:at("revenue",li), ep=li<0?null:at("eps",li);
     var mg=(ni!=null&&rv)?ni/rv*100:null;
     datedCap(rec||{}).then(function(mc){
       if(gen!==GEN||t!==state.ticker||!document.body.contains(host)) return;
