@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261224011003';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261224011003';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261224015602';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261224015602';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -540,6 +540,7 @@
   .wmap{display:block;width:100%;height:auto;flex:0 1 auto;min-height:0}
   .wmap path.hit:hover{fill-opacity:1;stroke:#eaeaeb;stroke-width:1.1}
   .wfoot{display:flex;flex-wrap:wrap;gap:4px 14px;padding:9px 0 0}
+  @media(min-width:900px){.wfoot{padding:9px 310px 0;justify-content:center}}
   .wfoot .wc{display:inline-flex;align-items:center;gap:5px;font-size:10px;color:#b5b6b8}
   .wfoot .wc i{width:8px;height:8px;border-radius:2px;display:inline-block}
   /* the Act picker, now that it sits in the panel's own control bar */
@@ -979,7 +980,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261224011003"></script>
+<script src="_fresh.js?v=20261224015602"></script>
 <script>
 (function(){
   'use strict';
@@ -1485,8 +1486,10 @@
     for(var i = 0; i < a.length; i++){ if(a[i].k === k) return a[i]; }
     return {k:k, c:GREY, n:String(k || '').toUpperCase(), full:String(k || '').toUpperCase()};
   }
+  /* a bank's customers are its account holders, on the chip and on the node */
+  function banks(){ return !!(G.rec && G.rec.customerClass === 'Account holders'); }
   function typeLabel(k){
-    var n = typeOf(k).full;
+    var n = (k === 'customers' && banks()) ? 'ACCOUNT HOLDERS' : typeOf(k).full;
     return n.charAt(0) + n.slice(1).toLowerCase();
   }
   function activeTypes(){
@@ -1886,7 +1889,7 @@
            graph beside the named counterparties, not hidden in a footnote. */
         if(tp.k === 'customers'){
           ((G.rec && G.rec.customerBase) || []).forEach(function(b, bi){
-            var seg = nd(String(b.segment || ''));
+            var seg = nd(String(b.segment || (G.rec && G.rec.customerClass) || ''));
             var met = nd(String(b.metric || 'customers'));
             var fig = nd(String(b.figure || ''));
             if(!fig) return;
@@ -1902,6 +1905,17 @@
             });
             c.total += 1;
           });
+          /* no filed count, but the public is still the customer: one line says who */
+          var who = nd(String((G.rec && G.rec.customerClass) || ''));
+          if(who && !((G.rec && G.rec.customerBase) || []).length){
+            c.items.unshift({
+              key:'cbase:who', cat:'customers', cluster:'customers', hop:1, label:who, name:who,
+              code:'', ex:'', link:'customer base', segment:'', reason:'', src:'',
+              colour:catColour('customers'), co:false, listed:false, filed:true,
+              sector:'', mk:'customers', x:null, country:'', countryBasis:''
+            });
+            c.total += 1;
+          }
         }
 
         /* An empty category is not always an absence of research. Where the
@@ -1918,7 +1932,7 @@
           }
         }
         if(disc && !c.items.length){
-          c.emptyMsg = nd(String(disc.quote || '')) +
+          c.emptyMsg = disc.plain ? nd(String(disc.quote || '')) : nd(String(disc.quote || '')) +
                        ' (' + nd(String(disc.statedBy || 'issuer')) + ', FY' +
                        nd(String(disc.fiscalYear || '')) + ')';
           c.discState = 'no_entity_named';
@@ -2045,7 +2059,9 @@
     /* ring 2: one recorded link past a first link, only when depth 2 is on */
     if(G.hops > 1 && !G.cat){
       var seen = {};
-      ring1.forEach(function(it){ seen[it.key] = 1; });
+      /* a name already on this record, drawn or not, is one step away, not two */
+      var near = {};
+      cats.forEach(function(c){ c.items.forEach(function(it){ near[coreName(it.name)] = 1; }); });
       for(var i = 0; i < ring1.length && ring2.length < CATCAP.hop2; i++){
         var p = ring1[i];
         if(!p.rec) continue;
@@ -2054,7 +2070,9 @@
           var id = identOf(links[j].e && links[j].e.name, p.ex);
           if(!id) continue;
           if(id.ex === ex && String(id.tk) === String(tk)) continue;
-          if(seen[id.key]) continue;
+          if(seen[id.key] || near[coreName(id.name || '')]) continue;
+          /* a rival's rival is the same field over again */
+          if(p.cat === 'competitors' && links[j].type === 'competitors') continue;
           seen[id.key] = 1;
           ring2.push({
             key:'h2:' + id.key, cat:'hop2', cluster:'hop2', hop:2, parent:p.key,
@@ -2077,12 +2095,14 @@
     if(G.hops > 1 && !G.cat && ring2.length < CATCAP.hop2){
       var rev = sharedNames(), had = {}, per = {};
       had[coreName(row.name || tk)] = 1;
-      ring1.concat(ring2).forEach(function(it){ had[coreName(it.name)] = 1; });
+      ring2.forEach(function(it){ had[coreName(it.name)] = 1; });
+      cats.forEach(function(c){ c.items.forEach(function(it){ had[coreName(it.name)] = 1; }); });
       [2, CATCAP.hop2].forEach(function(lim){
         ring1.forEach(function(p){
           if(p.cat === 'laws' || p.filed) return;
           (rev[coreName(p.name) + (!p.listed && foreignName(coreName(p.name), ex) ? '|other' : '')] || []).forEach(function(q){
             if(ring2.length >= CATCAP.hop2 || (per[p.key] || 0) >= lim) return;
+            if(p.cat === 'competitors' && q.type === 'competitors') return;
             var c2 = coreName(q.row.name || q.tk);
             if(!c2 || had[c2] || q.row === row) return;
             had[c2] = 1;
@@ -3012,7 +3032,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('#c_type .ft'), function(b){
       var k = b.getAttribute('data-t'), n = G.model && G.model.counts ? G.model.counts[k] : null;
       b.setAttribute('aria-pressed', k === G.cat ? 'true' : 'false');
-      b.textContent = b.getAttribute('data-w') + (n == null ? '' : ' ' + n);
+      b.textContent = (k === 'customers' && banks() ? 'ACCOUNT HOLDERS' : b.getAttribute('data-w')) + (n == null ? '' : ' ' + n);
     });
   }
 
@@ -4524,6 +4544,7 @@
       [/merchant|discounts|deals programme/i,'MERCHANTS'],
       [/codeshare|skyteam|member airline/i,'AIRLINES'],[/property developer/i,'PROPERTY DEVELOPERS'],
       [/funding partner|finance partner|development finance/i,'FUNDERS'],
+      [/five subsidiaries|a subsidiary the company/i,'ITS OWN SUBSIDIARIES'],
       [/joint venture|joint operation|associate|subsidiar|equity.accounted|consortium/i,'JOINT VENTURES AND ASSOCIATES'],
       [/nominated advis/i,'NOMINATED ADVISERS'],
       [/foundation|donation|\bCSR\b|non-profit|charit/i,'COMMUNITY'],[/./,'OTHER PARTNERS']],
@@ -5431,6 +5452,7 @@
         Object.keys(p.cats || {}).forEach(function(k){
           if(p.cats[k] > bn){ bn = p.cats[k]; best = k; }
         });
+        if((p.cats || {}).competitors) best = 'competitors';
         fill = best ? catColour(best) : '#2f78e8';
         op = p.n ? '.86' : '.3';
         cls = ' class="hit"';
@@ -5485,12 +5507,12 @@
     places.forEach(function(p){
       if(p.x == null) return;
       if(p.n || p.ops){
-        var tk1 = Object.keys(p.cats || {}).sort(function(a, b){ return p.cats[b] - p.cats[a]; })[0];
+        var tk1 = ((p.cats || {}).competitors ? 'competitors' : Object.keys(p.cats || {}).sort(function(a, b){ return p.cats[b] - p.cats[a]; })[0]);
         G.wld.pts.push({x:p.x, y:p.y, big:1, c:p.ops ? '#33e29a' : tk1 ? catColour(tk1) : '#2f78e8'});
       }
       /* Mauritius, Singapore and the like have no outline to shade */
       if((p.n || p.ops) && !drawn[p.iso] && !(home && p.iso === home.iso)){
-        var top = Object.keys(p.cats || {}).sort(function(a, b){ return p.cats[b] - p.cats[a]; })[0];
+        var top = ((p.cats || {}).competitors ? 'competitors' : Object.keys(p.cats || {}).sort(function(a, b){ return p.cats[b] - p.cats[a]; })[0]);
         mk += '<circle class="hit" cx="' + p.x + '" cy="' + p.y + '" r="2.6" fill="' +
               t(p.ops ? '#33e29a' : top ? catColour(top) : '#2f78e8') + '" fill-opacity=".9" stroke="#0b0b0c" ' +
               'stroke-width=".6"><title>' + t((p.country || p.iso) +
@@ -5846,7 +5868,7 @@
         var k = b.getAttribute('data-t');
         G.cat = (G.cat === k) ? '' : k;
         G.selKey = '';
-        G.grp = !!G.cat;
+        G.grp = false;
         paintViewBtns();
         redrawGraph();
       });
