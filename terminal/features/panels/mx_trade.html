@@ -51,7 +51,7 @@
   licence and a real execution venue, nothing here may look like a live order.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261223150729';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223150729';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261223165027';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223165027';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - TRADE (PAPER)</title>
@@ -338,6 +338,23 @@
   .none ul{margin:6px 0 0 16px;padding:0;}
   .none li{color:var(--tx3);font-size:10.5px;line-height:1.6;}
   .none a{color:var(--acc);text-decoration:none;word-break:break-all;}
+  /* the market band */
+  #mktBand{margin:0 0 12px;}
+  .mk-ix{display:flex;flex-wrap:wrap;gap:6px 26px;padding:8px 0 9px;border-bottom:1px solid var(--line2);
+         font-family:var(--mono);}
+  .mk-ix .k{font-size:10px;color:#999;letter-spacing:.4px;text-transform:uppercase;}
+  .mk-ix .v{font-size:14px;color:#eaeaeb;font-variant-numeric:tabular-nums;margin-top:2px;white-space:nowrap;}
+  .mk-ix .v span{font-size:11px;margin-left:6px;}
+  .mk-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:0 22px;}
+  .mk-c{min-width:0;}
+  .mk-c h2{margin:10px 0 4px;}
+  .mk-r{display:grid;grid-template-columns:minmax(0,1fr) auto 74px;gap:10px;width:100%;padding:3px 0;border:0;
+        border-bottom:1px solid var(--line);background:none;color:#eaeaeb;font:12px var(--mono);text-align:right;
+        font-variant-numeric:tabular-nums;cursor:pointer;}
+  .mk-r b{font-weight:600;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .mk-r:hover{background:#222225;}
+  .mk-r:focus-visible{outline:1px solid var(--acc);outline-offset:-1px;}
+  .mk-none{font-family:var(--mono);font-size:11px;color:#999;padding:4px 0;}
 </style>
 </head>
 <body>
@@ -349,6 +366,18 @@
     </div>
     <span class="hint" id="modeHint"></span>
   </div>
+
+  <!-- THE MARKET, ABOVE THE TICKET (owner, 2026-12-23): the indices and the
+       day's gainers, losers and busiest names moved here when CORP came out.
+       A row puts its ticker in the ticket. -->
+  <section id="mktBand" aria-label="Market today" hidden>
+    <div class="mk-ix" id="mkIx"></div>
+    <div class="mk-g">
+      <div class="mk-c"><h2>Top gainers</h2><div id="mkGain"></div></div>
+      <div class="mk-c"><h2>Top losers</h2><div id="mkLose"></div></div>
+      <div class="mk-c"><h2>Most active</h2><div id="mkMove"></div></div>
+    </div>
+  </section>
 
   <!-- ================= PAPER ================= -->
   <section id="paperView">
@@ -490,7 +519,7 @@
   </section>
 </div>
 
-<script src="_fresh.js?v=20261223150729"></script>
+<script src="_fresh.js?v=20261223165027"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
@@ -2436,6 +2465,61 @@
   // Runs after the first paint so a slow or missing archive never holds the panel up,
   // then re-renders once the marks land. A security with no archive keeps whatever
   // honest fallback quote() gave it, and one with neither shows as unavailable.
+  /* ---- the market band: indices, gainers, losers, most active ---- */
+  (function marketBand(){
+    var up = function(v){ return v > 0 ? "up" : (v < 0 ? "down" : "dim"); };
+    function get(u){ return fetch("../../static_data/" + u + "?t=" + Math.floor(Date.now() / 300000))
+      .then(function(r){ return r.ok ? r.json() : null; })["catch"](function(){ return null; }); }
+    /* an index is read with the day it belongs to */
+    function day(d){ d = d10(d); return d ? ", " + Number(d.slice(8)) + " " +
+      ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(d.slice(5, 7)) - 1] : ""; }
+    function short(v){ v = Number(v); return v >= 1e9 ? (v / 1e9).toFixed(2) + "B" : v >= 1e6 ? (v / 1e6).toFixed(1) + "M"
+      : v >= 1e3 ? (v / 1e3).toFixed(1) + "K" : String(v || 0); }
+    function list(id, rows, vol){
+      var el = $(id);
+      rows = (rows || []).filter(function(x){ return x && x.ticker && x.price != null; }).slice(0, 5);
+      if(!rows.length){ el.innerHTML = '<div class="mk-none">None today</div>'; return; }
+      el.innerHTML = rows.map(function(x){
+        var c = num(x.changePct);
+        return '<button type="button" class="mk-r" data-t="' + esc(x.ticker) + '"><b>' + esc(x.ticker) + "</b><span>" +
+          (vol ? short(x.volume) : fmt(x.price, 2)) + '</span><span class="' + up(c) + '">' +
+          (c == null ? "-" : (c > 0 ? "+" : "") + c.toFixed(2) + "%") + "</span></button>";
+      }).join("");
+    }
+    function draw(){
+      Promise.all([get("ex_" + EX + "_indices.json"), get("ex_" + EX + "_summary.json"),
+                   EX === "NSE" ? get("nse_market_stats.json") : null]).then(function(R){
+        var ix = (Array.isArray(R[0]) ? R[0] : []).filter(function(i){ return i && i.price != null; });
+        var h = ix.map(function(i){
+          var c = String(i.change == null ? "" : i.change), m = c.match(/\(([-+]?[\d.]+)%\)/);
+          var p = i.changePct != null ? num(i.changePct) : (m ? Number(m[1]) : null);
+          return '<div><div class="k">' + esc(i.name) + day(i.asOf) + '</div><div class="v">' + fmt(num(i.price), 2) +
+            (p == null ? "" : '<span class="' + up(p) + '">' + (p > 0 ? "+" : "") + p.toFixed(2) + "%</span>") + "</div></div>";
+        }).join("");
+        (Array.isArray(R[2]) ? R[2] : []).forEach(function(s){
+          var n = /TOTAL SHARE TRADED/i.test(s.label) ? "Shares traded" : /^EQUITY TURNOVER/i.test(s.label) ? "Turnover, KES" : "";
+          var v = Number(String(s.value || "").replace(/,/g, ""));
+          if(n && v) h += '<div><div class="k">' + n + day(s.asOf) + '</div><div class="v">' + short(v) + "</div></div>";
+        });
+        $("mkIx").innerHTML = h; $("mkIx").hidden = !h;
+        var s = R[1] || {};
+        list("mkGain", s.topGainers); list("mkLose", s.topLosers); list("mkMove", s.topMovers, true);
+        $("mktBand").hidden = !h && !R[1];
+      });
+    }
+    $("mktBand").addEventListener("click", function(e){
+      var b = e.target.closest && e.target.closest(".mk-r");
+      if(!b) return;
+      var i = $("sym");
+      i.value = b.getAttribute("data-t");
+      i.dispatchEvent(new Event("input", {bubbles: true}));
+      i.dispatchEvent(new Event("change", {bubbles: true}));
+      $("qty").focus();
+    });
+    draw();
+    setInterval(function(){ if(!document.hidden) draw(); }, 300000);
+  })();
+
   (function mountEod(){
     var book = load();
     var held = (book && book[EX] && book[EX].positions) || {};
