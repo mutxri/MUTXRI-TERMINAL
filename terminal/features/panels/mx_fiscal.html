@@ -32,14 +32,13 @@
   DATA INTERFACE. Reads, per exchange and with no restatement:
     static_data/gov_budget_KE.json     + gov_exposure_KE.json + gov_laws_KE.json
     static_data/gov_budget_SA.json     + gov_exposure_SA.json
-  NGX and EGX have no official sector budget table in this build, and the panel
-  says so rather than printing a table it does not have. ?ex= comes from the
+  ?ex= comes from the
   shell. ?b= is a local verification hook naming one budget file only.
 
   Vanilla JS, terminal tokens, no build step.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261223042416';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223042416';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261223043251';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261223043251';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MUTXRI TERMINAL - FISCAL</title>
@@ -248,7 +247,7 @@
   <div class="fis-foot" id="fisFoot"></div>
 </div>
 
-<script src="_fresh.js?v=20261223042416"></script>
+<script src="_fresh.js?v=20261223043251"></script>
 <script>
 (function(){
 "use strict";
@@ -259,23 +258,17 @@ var CCY = {NSE:'KES', NGX:'NGN', JSE:'ZAR', EGX:'EGP'};
 var ex = (Q.get('ex') || '').toUpperCase();
 if(EXES.indexOf(ex) < 0) ex = 'NSE';
 
-/* Which budget+exposure pair an exchange has. NGX and EGX have none, and the
-   panel says so: no official sector budget table was sourced for either, and a
-   table it does not have is not drawn. */
-var SETS = {
-  NSE: {budget:'../../static_data/gov_budget_KE.json',
-        exposure:'../../static_data/gov_exposure_KE.json',
-        laws:'../../static_data/gov_laws_KE.json'},
-  JSE: {budget:'../../static_data/gov_budget_SA.json',
-        exposure:'../../static_data/gov_exposure_SA.json',
-        laws:null}
-};
+/* Each exchange's budget, reach and laws. */
+function setOf(k){ var b = '../../static_data/gov_'; return {budget:b+'budget_'+k+'.json', exposure:b+'exposure_'+k+'.json', laws:b+'laws_'+k+'.json'}; }
+var SETS = {NSE:setOf('KE'), NGX:setOf('NG'), JSE:setOf('SA'), EGX:setOf('EG')};
 var BUDGET_OVERRIDE = Q.get('b') || '';
 
 /* The pair each view is measured against, stated per jurisdiction so no two
    views are ever subtracted without the reader seeing which two they were. */
 var PAIR = {
   KE: {
+    'fy2026-27-approved':         {against:'fy2025-26-approved',          yoy:true},
+    'fy2027-28-brop-projection':  {against:'fy2026-27-approved',          yoy:true},
     'fy2026-27-bps-projection':   {against:'fy2025-26-approved',          yoy:true},
     'fy2025-26-approved':         {against:'fy2025-26-original-ceiling',  yoy:false},
     'fy2025-26-original-ceiling': {against:'fy2025-26-approved',          yoy:false}
@@ -306,6 +299,15 @@ var SHORT = {
   'fy2025-26-revised-estimate':'FY25/26 revised'
 };
 
+/* A view with no hand set pair is measured against the first view of an
+   earlier year. */
+function pairOf(v){
+  var p = (PAIR[juris()]||{})[v.id]; if(p) return p;
+  var o = (D.budget.views||[]).filter(function(x){ return String(x.financial_year) < String(v.financial_year); })
+            .sort(function(a,b){ return String(b.financial_year) < String(a.financial_year) ? -1 : 1; })[0];
+  return o ? {against:o.id, yoy:true} : null;
+}
+function shortOf(v){ return SHORT[v.id] || v.short || ('FY' + v.financial_year); }
 var D = {budget:null, exposure:null, laws:null};
 var viewIdx = 0, lawsFilter = 'all', loadedEx = null, listingNSE = null, tickSet = {};
 
@@ -348,7 +350,7 @@ function load(url){
 
 function init(){
   renderExSwitch();
-  if(ex === 'NSE' || ex === 'JSE'){
+  if(SETS[ex]){
     var s = SETS[ex];
     var bud = BUDGET_OVERRIDE || s.budget;
     var jobs = [load(bud).then(function(d){D.budget=d;}).catch(function(){D.budget=null;}),
@@ -398,14 +400,14 @@ function renderViews(){
   if(!D.budget || !D.budget.views) return '';
   return '<div class="views" id="fisViews">' + D.budget.views.map(function(v,i){
     return '<button type="button" data-v="' + i + '"' + (i===viewIdx?' class="on"':'') +
-      ' title="' + esc(v.label + ' | ' + (v.document||'')) + '">' + esc(BTN[v.id] || v.label) + '</button>';
+      ' title="' + esc(v.label) + '">' + esc(BTN[v.id] || v.short || v.label) + '</button>';
   }).join('') + '</div>';
 }
 
 function renderBudget(){
   var v = curView();
   if(!v) return '';
-  var pair = (PAIR[juris()]||{})[v.id] || null;
+  var pair = pairOf(v);
   var against = pair ? viewById(pair.against) : null;
   var unit = D.budget.unit || '';
   var cur = D.budget.currency || CCY[ex] || '';
@@ -416,58 +418,15 @@ function renderBudget(){
     ? (pair.yoy ? 'CHANGE, YEAR ON YEAR' : 'CHANGE, A REVISION ONLY')
     : 'CHANGE';
   var sub = pair && against
-    ? esc(SHORT[v.id] || v.id) + ' minus ' + esc(SHORT[against.id] || against.id)
-    : 'no second view to measure against';
+    ? esc(shortOf(v)) + ' minus ' + esc(shortOf(against))
+    : '';
 
-  /* WHEN A TREASURY HAS PUBLISHED AGAIN, SAY SO HERE. These figures are the
-     latest that have been transcribed by hand, which is not always the latest
-     that exist, and a reader comparing the panel against the news needs to
-     know which. check_gov_sources.py writes the block this reads. */
-  var sc = D.budget.source_check || null;
-  var warn = '';
-  if(sc){
-    var due = (sc.documents_due_and_not_read || []);
-    var dead = (sc.links || []).filter(function(l){ return l.state === 'wrong'; });
-    if(due.length){
-      warn += '<div class="gnote">' + esc(due.map(function(x){ return x.document; }).join(', ')) +
-        (due.length === 1 ? ' has been published and nothing here is read from it yet. '
-                          : ' have been published and nothing here is read from them yet. ') +
-        'The figures below are the latest transcribed, not the latest published.</div>';
-    }
-    if(dead.length){
-      warn += '<div class="gnote">' + dead.length +
-        ' source link' + (dead.length === 1 ? '' : 's') +
-        ' no longer serves its document. The figures are unaffected; the link is.</div>';
-    }
-  }
-
-  var h = '<div class="sec">' + warn +
+  var h = '<div class="sec">' +
     '<div class="sec-h"><span class="sec-n">01</span>' +
       '<span class="sec-t">Budget by sector</span>' +
       '<span class="sec-c">' + esc(D.budget.jurisdiction || '') + ' | ' + esc(unit) + '</span>' +
     '</div>' + renderViews() +
-    '<div class="legend"><span class="lgW">' +
-      '<b>Change</b> = ' + (pair && against
-        ? esc(SHORT[v.id] || v.id) + ' minus ' + esc(SHORT[against.id] || against.id) + '. ' +
-          (pair.yoy
-            ? 'Year on year, between the two financial years.'
-            : 'A revision inside one financial year, not a year on year movement.')
-        : 'this view has no paired view in the file.') +
-      ' Both amounts are printed in the row; the percentage is computed from them. ' +
-      (v.figure_kind === 'outcome'
-        ? '<b>Outcome</b>: this view is money that was spent, not an estimate.'
-        : '<b>Estimate</b>: this view is a budgeted or revised figure, not outturn.') +
-      (stepOf(v) > 1
-        ? ' Its source prints rand billion to one decimal, so every figure here is exact to the nearest R' + stepOf(v) + ' million.'
-        : '') +
-    '</span>' +
-    /* the same rule, said in one line, for a window too narrow to spend four
-       lines on it: the column header above already names both views */
-    '<span class="lgN"><b>Change</b> = ' + esc(SHORT[v.id] || v.id) +
-      (against ? ' minus ' + esc(SHORT[against.id] || against.id) : '') +
-      '; both amounts are in the row, the percentage is computed from them. ' +
-      (v.figure_kind === 'outcome' ? 'Outcome, not an estimate.' : 'Estimate, not outturn.') + '</span>' +
-    '</div>' +
+    '<div class="legend">' + (v.figure_kind === 'outcome' ? 'Money spent' : 'Budgeted, not yet spent') + '</div>' +
     '<div class="cols"><span>Sector</span><span>Allocation</span>' +
       '<span class="hchg">' + head + '<i>' + sub + '</i></span><span>View</span></div>';
 
@@ -485,12 +444,10 @@ function renderBudget(){
 
     var split;
     if(isNum(s.recurrent_gross) || isNum(s.development_gross)){
-      split = '<b>recurrent</b> ' + (isNum(s.recurrent_gross) ? fm(s.recurrent_gross, stepOf(v)) : 'not printed') +
-              ' &nbsp;<b>development</b> ' + (isNum(s.development_gross) ? fm(s.development_gross, stepOf(v)) : 'not printed');
-    } else if(juris() === 'SA'){
-      split = '<b>no current and capital split</b> in this table';
+      split = '<b>recurrent</b> ' + (isNum(s.recurrent_gross) ? fm(s.recurrent_gross, stepOf(v)) : '-') +
+              ' &nbsp;<b>development</b> ' + (isNum(s.development_gross) ? fm(s.development_gross, stepOf(v)) : '-');
     } else {
-      split = '<b>no split</b> printed for this view';
+      split = '';
     }
 
     var chgCls = 'flat', chgHtml;
@@ -501,21 +458,19 @@ function renderBudget(){
                 '<span class="pct">' + fp(p) + '</span>' +
                 '<span class="ins">' + fm(b, pStep) + ' to ' + fm(a, pStep) + '</span>';
     } else if(a !== null && b === null){
-      chgHtml = '<span class="dash" title="the paired view carries no figure for this sector, so no change can be computed">-</span>' +
-                '<span class="ins">no paired figure</span>';
+      chgHtml = '<span class="dash">-</span>' +
+                '';
     } else if(a !== null && b === 0){
-      chgHtml = '<span class="dash" title="the paired figure is zero, so no percentage can be computed from it">-</span>' +
-                '<span class="ins">paired figure is zero</span>';
+      chgHtml = '<span class="dash">-</span>' +
+                '';
     } else {
-      chgHtml = '<span class="dash" title="no figure in the selected view">-</span>';
+      chgHtml = '<span class="dash">-</span>';
     }
 
-    var srcT = s.source || {};
-    var vTitle = v.label + ' | ' + (srcT.table || '') + ' | ' + (srcT.column || '') +
-                 ' | ' + (srcT.row || '') + ' | ' + (srcT.page || '');
+    var vTitle = v.label;
     var chgTitle = (a!==null && b!==null)
       ? fm(a, pStep) + ' minus ' + fm(b, pStep) + ' = ' + fm(a-b, pStep) + ' (' + fp(b?((a-b)/b)*100:null) + ')'
-      : 'change not computed: one of the two figures is absent';
+      : '';
 
     return '<div class="srow">' +
       '<div><div class="sn"><span class="code">' + esc(s.code || '') + '</span>' + esc(sectorName(s)) + '</div>' +
@@ -523,31 +478,20 @@ function renderBudget(){
       '<div class="alloc">' + (a!==null ? fm(a, vStep) : '-') + '<span class="u">' + esc(cur) + ' m</span></div>' +
       '<div class="chg ' + chgCls + '" title="' + esc(chgTitle) + '"><span class="chg-l">change</span>' + chgHtml + '</div>' +
       '<div class="vcell"><span class="vt' + (viewIdx===0?' on':'') + '" title="' + esc(vTitle) + '">' +
-        esc(SHORT[v.id] || v.financial_year || '') + '</span></div>' +
+        esc(shortOf(v)) + '</span></div>' +
     '</div>';
   }).join('');
 
   /* the figures this table adds up to, and what it does not cover */
   var foot = '';
   if(countedCur){
-    foot += countedCur + ' sector lines shown: <b>' + fm(sumCur, vStep) + '</b> ' + esc(cur) + ' million in ' + esc(v.label) + '.';
-    if(countedPrev) foot += ' The same lines in ' + esc(against.label) + ': <b>' + fm(sumPrev, stepOf(against)) + '</b> ' + esc(cur) + ' million.';
+    foot += 'Total <b>' + fm(sumCur, vStep) + '</b> ' + esc(cur) + ' million';
+    if(countedPrev) foot += ' &middot; ' + esc(shortOf(against)) + ' <b>' + fm(sumPrev, stepOf(against)) + '</b> million';
   }
-  if(juris() === 'KE' && D.budget.reconciliation){
-    var r = D.budget.reconciliation;
-    foot += '<br>Sector ceilings do not equal the total budget: <b>' + fm(r.total_budget_fy2026_27) + '</b> ' +
-            esc(cur) + ' million projected for FY 2026/27 against <b>' + fm(r.sector_ceiling_total_fy2026_27) +
-            '</b> million of sector ceilings. Public debt related costs of <b>' + fm(r.public_debt_related_costs_fy2026_27) +
-            '</b> million, transfers to counties of <b>' + fm(r.transfers_to_counties_fy2026_27) +
-            '</b> million and the contingency fund sit outside the ten ceilings, and the Budget Policy Statement publishes no reconciliation between the two totals.';
-  }
-  if(juris() === 'SA' && D.budget.reconciliation){
-    var rs = D.budget.reconciliation;
-    foot += '<br>Functions do not include debt service. In the February 2026 Budget Review: <b>' + fm(rs.debt_service_costs_fy2026_27) + '</b> ' +
-            esc(cur) + ' million of debt-service costs and <b>' + fm(rs.contingency_reserve_fy2026_27) +
-            '</b> million of contingency reserve sit beside the function rows. Allocated by function plus those two lines equals consolidated expenditure of <b>' +
-            fm(rs.consolidated_expenditure_fy2026_27) + '</b> million, as the table prints it.';
-  }
+  var rc = D.budget.reconciliation || {};
+  if(juris() === 'SA' && rc.consolidated_expenditure_fy2026_27) foot += '<br>Whole budget FY 2026/27 <b>' + fm(rc.consolidated_expenditure_fy2026_27) + '</b> million, with debt service of <b>' +
+    fm(rc.debt_service_costs_fy2026_27) + '</b> million outside the functions.';
+  if(isNum(rc.total_budget) && rc.outside_note) foot += '<br>Whole budget FY ' + esc(rc.total_budget_year || '2026/27') + ' <b>' + fm(rc.total_budget) + '</b> million. ' + esc(rc.outside_note);
   if(foot) h += '<div class="legend" style="border-bottom:0">' + foot + '</div>';
   h += '</div>';
   return h;
@@ -560,10 +504,7 @@ function renderBudget(){
    with no enacted text to cite prints why, and never a guessed number. */
 function clauseBlock(l){
   var c = (l && l.clauses) || [];
-  if(!c.length){
-    var why = (l && l.clauses_not_on_file) || '';
-    return why ? '<p class="law-cl none"><b>Clause not on file.</b> ' + esc(why) + '</p>' : '';
-  }
+  if(!c.length) return '';
   return '<p class="law-cl">' + c.map(function(x){
     return '<b>' + esc(x.cite) + '</b>, ' + esc(x.instrument) +
            (x.effect ? ' <span class="ef">' + esc(x.effect) + '</span>' : '');
@@ -575,9 +516,9 @@ function tickHtml(t, base){
   if(!T) return '';
   /* ALL is a sentinel, not a security: it names every issuer in the listing file
      and selects nothing */
-  if(T === 'ALL') return '<span class="' + B + ' dead" title="the sentinel ALL: every issuer in the listing file">ALL</span>';
+  if(T === 'ALL') return '<span class="' + B + ' dead">ALL</span>';
   if(tickSet[T]) return '<span class="' + B + '" data-sym="' + esc(T) + '" title="select ' + esc(T) + '">' + esc(T) + '</span>';
-  return '<span class="' + B + ' dead" title="not a ticker in the current ' + esc(ex) + ' listing file">' + esc(T) + '</span>';
+  return '<span class="' + B + ' dead">' + esc(T) + '</span>';
 }
 
 function coParts(c){
@@ -612,11 +553,7 @@ function renderExposure(){
   var h = '<div class="sec">' +
     '<div class="sec-h"><span class="sec-n">02</span><span class="sec-t">Who it reaches</span>' +
       '<span class="sec-c">' + keys.length + ' sector lines | ' + esc(E.jurisdiction || '') + '</span></div>' +
-    '<div class="legend">Each entry is a channel recorded in ' +
-      '<b>' + esc((E.dataset||'gov_exposure') ) + '</b>: the listed company whose product or service the line pays for reads ' +
-      '<b style="color:#33e29a">DIRECT</b>, one whose revenue arrives through an intermediate party or through costs and demand reads ' +
-      '<b style="color:#e0a340">INDIRECT</b>. Sectors with no company carry the reason the file records. ' +
-      'Companies the file excludes are listed separately as <b>not in a budget line</b>.</div>';
+    '<div class="legend"><b style="color:#33e29a">DIRECT</b> the budget line pays for what it sells &middot; <b style="color:#e0a340">INDIRECT</b> through costs, demand or another party</div>';
 
   h += keys.map(function(k){
     var g = map[k] || {};
@@ -637,8 +574,7 @@ function renderExposure(){
       }
     } else {
       blk += '<div class="noline"><b>No listed company</b> ' +
-        esc(g.no_direct_supplier_reason ||
-            'No listed issuer is placed against this line in the exposure file for this exchange.') +
+        esc(g.no_direct_supplier_reason || '') +
         '</div>';
     }
     blk += '</div>';
@@ -664,18 +600,6 @@ function renderExposure(){
           ' title="' + esc(P.r || 'a bank that holds government securities') + '">' +
           esc(T) + '</span>';
       }).join('') + '</div>' +
-      '<p style="margin:0;color:#6a6a6a">The reasons for each bank are recorded in the exposure file; the chip carries its own on hover.</p>' +
-    '</div>';
-  }
-
-  /* excluded on purpose: never under a sector */
-  if(E.excluded && E.excluded.length){
-    h += '<div class="block"><h4>Not in a budget line (' + E.excluded.length + ')</h4>' +
-      '<p>These names are in the listing and are recorded in the exposure file as having no budget line that pays them. They are not counted under any sector above.</p>' +
-      E.excluded.map(function(c){
-        return '<div class="co"><span class="tag" style="color:#6a6a6a">EXCLUDED</span>' +
-          '<span class="co-b">' + tickHtml(c.ticker) + esc(c.reason || '') + '</span></div>';
-      }).join('') +
     '</div>';
   }
 
@@ -715,10 +639,7 @@ function renderLaws(){
           esc(STATUS_LABEL[s] || s.toUpperCase()) + ' (' + by[s] + ')</button>';
       }).join('') +
     '</div>' +
-    '<div class="legend">Status is the legislative status of the instrument itself: ' + counts.map(function(s){
-        return '<b style="color:' + (s==='enacted'?'#33e29a':(s==='repealed'?'#f87171':'#e0a340')) + '">' +
-               esc(STATUS_LABEL[s] || s) + '</b> ' + by[s];
-      }).join(', ') + '. Each mechanism is the one sentence the file records for it. Tickers are the issuers the mechanism can reach, not a claim that it currently binds them.</div>';
+    '';
 
   h += shown.map(function(l){
     var st = l.status || 'unknown';
@@ -731,7 +652,7 @@ function renderLaws(){
         '<span class="st ' + cls + '">' + esc(STATUS_LABEL[st] || st.toUpperCase()) + '</span></div>' +
       '<p class="law-mech">' + esc(l.mechanism || '') + '</p>' +
       clauseBlock(l) +
-      (l.status_note ? '<p class="law-st">' + esc(l.status_note) + '</p>' : '') +
+      (l.status_note && st !== 'enacted' ? '<p class="law-st">' + esc(l.status_note) + '</p>' : '') +
       '<div class="law-f"><span class="lab">Sectors</span>' +
         (l.sectors||[]).map(function(s){ return '<span class="sec-chip">' + esc(s) + '</span>'; }).join('') +
         '<span class="lab" style="margin-left:6px">Tickers</span>' +
@@ -740,10 +661,6 @@ function renderLaws(){
     '</div>';
   }).join('');
 
-  if(L.unresolved && L.unresolved.length){
-    h += '<div class="block"><h4>Not carried in this register (' + L.unresolved.length + ')</h4>' +
-      '<ul class="muted-list">' + L.unresolved.map(function(u){ return '<li>' + esc(u) + '</li>'; }).join('') + '</ul></div>';
-  }
   h += '</div>';
   return h;
 }
@@ -760,55 +677,19 @@ function absentSection(num, title, what){
 /* ---------- honest states ---------------------------------------------- */
 
 function emptyState(){
-  var nm = {NSE:'Kenya (NSE)', NGX:'Nigeria (NGX)', JSE:'South Africa (JSE)', EGX:'Egypt (EGX)'}[ex] || ex;
-  if(ex === 'NSE' || ex === 'JSE'){
-    return '<div class="empt"><b>Budget data not available</b>' +
-      'The budget or exposure file for ' + esc(nm) + ' did not load, so no sector line is shown.<br>' +
-      '<span class="q">Nothing is zeroed and no sector is invented: the panel prints only what the file carries.</span></div>';
-  }
-  return '<div class="empt"><b>No official sector budget table for ' + esc(nm) + '</b>' +
-    'No primary document publishing this government\'s budget by sector or function, with the figures machine readable, ' +
-    'was sourced for this exchange.<br>' +
-    '<span class="q">The panel therefore shows no sector allocation, no change and no company map for ' + esc(nm) +
-    '. A sector table is not inferred from press coverage, and a missing figure is not printed as zero. ' +
-    'The FISCAL panel carries Kenya (NSE) and South Africa (JSE) only.</span></div>';
+  return '<div class="empt"><b>Budget not available</b></div>';
 }
 
-function renderFoot(){
-  var docs = [];
-  if(D.budget && D.budget.sources) D.budget.sources.forEach(function(s){ docs.push(s); });
-  if(D.exposure && D.exposure.sources) D.exposure.sources.forEach(function(s){ docs.push(s); });
-  if(D.laws && D.laws.sources) D.laws.sources.forEach(function(s){ docs.push(s); });
-  var seen = {}, out = [];
-  docs.forEach(function(s){
-    var key = (s.document || s.name || s.url || '') + '|' + (s.url || '');
-    if(seen[key]) return; seen[key] = 1; out.push(s);
-  });
-  if(!out.length) return '';
-  return '<div class="fh">Source documents</div>' + out.map(function(s){
-    var t = s.document || s.name || s.url || '';
-    var u = s.url || '';
-    var r = s.retrieved || s.retrieved_on || '';
-    return '<div class="fl"><b>' + esc(t) + '</b>' +
-      (u ? ' <a href="' + esc(u) + '" target="_blank" rel="nofollow noopener">source</a>' : '') +
-      (r ? ' | retrieved ' + esc(r) : '') + '</div>';
-  }).join('') +
-  '<div class="fl" style="margin-top:6px;color:#4f4f4f">Figures only. No allocation, change or statute here is a statement about what a security will do.</div>';
-}
+/* Where a figure was read from is kept in the data, not printed on screen. */
+function renderFoot(){ return ''; }
 
 function render(){
   var body = $('fisBody');
   var sub = $('fisSub');
 
-  if(ex === 'NGX' || ex === 'EGX'){
-    body.innerHTML = emptyState();
-    sub.textContent = ex + ' | no official sector budget table sourced';
-    $('fisFoot').innerHTML = '';
-    return;
-  }
   if(!D.budget){
     body.innerHTML = emptyState();
-    sub.textContent = ex + ' | budget file not loaded';
+    sub.textContent = ex;
     $('fisFoot').innerHTML = renderFoot();
     return;
   }
@@ -818,13 +699,8 @@ function render(){
                     (v ? v.financial_year : '') + ' | as of ' + (D.budget.asOf || '');
 
   var h = renderBudget();
-  h += (D.exposure ? renderExposure()
-      : absentSection('02', 'Who it reaches', 'The exposure file for this exchange did not load, so no company is placed against any sector line.'));
-  h += (D.laws ? renderLaws()
-      : absentSection('03', 'Laws in force',
-          (ex === 'NSE')
-            ? 'The statutory register did not load, so no Act is listed.'
-            : 'The statutory register in this build covers Kenya (NSE) only. No register of Acts for this exchange is carried, so none is shown.'));
+  h += (D.exposure ? renderExposure() : absentSection('02', 'Who it reaches', 'Not available'));
+  h += (D.laws ? renderLaws() : absentSection('03', 'Laws in force', 'Not available'));
   /* THREE SECTIONS STACKED IS THREE SCREENS OF SCROLLING.
      The budget by sector, who it reaches and the laws in force were laid end
      to end, so a reader who wanted the Acts had to scroll past every sector
