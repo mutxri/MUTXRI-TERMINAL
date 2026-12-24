@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261224021838';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261224021838';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261224030515';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261224030515';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -980,7 +980,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261224021838"></script>
+<script src="_fresh.js?v=20261224030515"></script>
 <script>
 (function(){
   'use strict';
@@ -2348,20 +2348,41 @@
     if(m.ring1.length){
       /* the gaps between categories take room too, so the ring is sized for
          the leaves AND the gaps, never for the leaves alone */
-      var need = (m.ring1.length + Math.max(0, ringGroups(m.ring1).length - 1) * 0.85) * MIN_GAP / t1.L;
+      var L0 = t1.L, need = (m.ring1.length + Math.max(0, ringGroups(m.ring1).length - 1) * 0.85) * MIN_GAP / L0;
       if(need > 1){
-        var f = Math.min(0.96 / inner, need * 1.03);
-        t1 = ringTab(Rmax * inner * f, Rmax * inner * f, RING_GAP);
+        /* WITH A SECOND RING ON THE MAP THE FIRST ONE STOPS AT 80 PER CENT.
+           It used to grow to 96, which put the two rings on top of each other
+           and one company's mark over the next one's. What it cannot take in
+           height it takes in width, where a panel has room to spare. */
+        var top = (m.ring2 && m.ring2.length) ? 0.80 : 0.96;
+        var f = Math.min(top / inner, need * 1.03);
+        var ry1 = Rmax * inner * f, rx1 = ry1;
+        t1 = ringTab(rx1, ry1, RING_GAP);
+        var maxX = Math.max(ry1, rX - ((m.ring2 && m.ring2.length) ? 34 : 0));
+        while(t1.L < need * t1.L0 && rx1 < maxX){
+          rx1 = Math.min(maxX, rx1 * 1.04);
+          t1 = ringTab(rx1, ry1, RING_GAP);
+        }
       }
     }
-    var t2 = ringTab(Rmax, Rmax, RING_GAP);
+    var t2 = ringTab(Math.max(Rmax, Math.min(rX, t1.rx + 60)), Rmax, RING_GAP);
 
     /* a ring draws the population it can carry and the rest is counted as
        dropped, on the header, never silently */
     var cap1 = Math.max(1, Math.floor(t1.L / MIN_GAP));
     if(m.ring1.length > cap1){
       m.dropped += m.ring1.length - cap1;
-      m.ring1 = m.ring1.slice(0, cap1);
+      /* a small window keeps some of EVERY kind: cutting the tail off the list
+         took the partners and the holders away entirely */
+      var keep = {}, rank = {}, left = cap1;
+      for(var turn = 0; left > 0 && turn < 60; turn++){
+        rank = {};
+        m.ring1.forEach(function(q){
+          var n = rank[q.cat] = (rank[q.cat] == null ? 0 : rank[q.cat] + 1);
+          if(n === turn && left > 0){ keep[q.key] = 1; left--; }
+        });
+      }
+      m.ring1 = m.ring1.filter(function(q){ return keep[q.key]; });
     }
     var cap2 = Math.max(1, Math.floor(t2.L / MIN_GAP));
     if(m.ring2.length > cap2){
@@ -2383,7 +2404,19 @@
       it.lw = labelW(leafLabel(it));   /* recomputed below if de-duplicated */
     }
     m.ring1.forEach(function(it, i){ place(it, t1, a1[i], lr1, 1); });
-    m.ring2.forEach(function(it, i){ place(it, t2, a2[i], lr2, 2); });
+    /* an outer node takes the angle, within its own stretch of the ring, that
+       stands furthest from every node already placed */
+    var step2 = m.ring2.length ? (t2.a1 - t2.a0) / m.ring2.length : 0;
+    m.ring2.forEach(function(it, i){
+      var best = a2[i], bd = -1;
+      for(var k = -8; k <= 8; k++){
+        var a = a2[i] + step2 * 0.4 * k / 8;
+        var x = cx + Math.cos(a) * t2.rx, y = cy + Math.sin(a) * t2.ry, d = 1e9;
+        m.ring1.forEach(function(q){ d = Math.min(d, Math.hypot(q.x - x, (q.y - y) * 1.6)); });
+        if(d > bd + 0.5){ bd = d; best = a; }
+      }
+      place(it, t2, best, lr2, 2);
+    });
 
     /* labels on the same side stack in reading order: sorted by height and pushed
        apart by a minimum gap, so two long company names can never overlap */
@@ -2394,11 +2427,11 @@
       var seen = {}, all = m.ring1.concat(m.ring2);
       all.forEach(function(q){
         var k = leafLabel(q).toLowerCase();
-        if(seen[k]){ seen[k]._dup = true; q._dup = true; } else seen[k] = q;
+        if(seen[k]){ seen[k]._dup = true; q._dup = true; if(seen[k].cat !== q.cat) seen[k]._dc = q._dc = true; } else seen[k] = q;
       });
       all.forEach(function(q){
         if(q._dup){
-          var c = String(q.cat || '').toUpperCase().slice(0, 4);
+          var c = q._dc ? String(q.cat || '').toUpperCase().slice(0, 4) : '';
           /* truncating to 15 here cut off the very words that tell the two records
              apart, so the fuller name is kept and only the category is appended */
           var full = String((q.name || q.label) || '').replace(/\s+/g, ' ').trim();
@@ -2417,10 +2450,36 @@
     ['l', 'r'].forEach(function(side){
       var arr = m.ring1.concat(m.ring2).filter(function(q){ return q.side === side; });
       arr.sort(function(x, y){ return x.y - y.y; });
+      /* the upper names are stacked upward from the middle and the lower ones
+         downward, so every name moves OUT of the ring, never across it */
+      var up = arr.filter(function(q){ return q.y < cy; }).reverse(), dn = arr.filter(function(q){ return q.y >= cy; });
       var prev = null;
+      up.forEach(function(q){ if(prev != null && prev - q.ly < LBL_GAP) q.ly = prev - LBL_GAP; prev = q.ly; });
+      if(prev != null && prev < 9){
+        var lo = 9;
+        up.slice().reverse().forEach(function(q){ if(q.ly < lo) q.ly = lo; lo = q.ly + LBL_GAP; });
+        prev = up[0].ly;
+      } else prev = up.length ? up[0].ly : null;
+      dn.forEach(function(q){ if(prev != null && q.ly - prev < LBL_GAP) q.ly = prev + LBL_GAP; prev = q.ly; });
+      if(prev != null && prev > H - 4){
+        var hi = H - 4;
+        dn.slice().reverse().forEach(function(q){ if(q.ly > hi) q.ly = hi; hi = q.ly - LBL_GAP; });
+      }
+      /* then sideways: a name never lies on another company's dot or mark */
+      var every = m.ring1.concat(m.ring2), sg = side === 'l' ? -1 : 1;
       arr.forEach(function(q){
-        if(prev != null && q.ly - prev < LBL_GAP) q.ly = prev + LBL_GAP;
-        prev = q.ly;
+        for(var n = 0; n < 12; n++){
+          var a0 = sg > 0 ? q.lx - 2 : q.lx - q.lw - 5, a1 = sg > 0 ? q.lx + q.lw + 5 : q.lx + 2, hit = null;
+          every.forEach(function(o){
+            var R = o.r * 1.3 + 2;
+            if(o === q || Math.abs(o.y - (q.ly - 2.6)) > R + 3 || o.x + R < a0 || o.x - R > a1) return;
+            if(!hit || (o.x - hit.x) * sg > 0) hit = o;
+          });
+          if(!hit) break;
+          var nx = hit.x + sg * (hit.r * 1.3 + 6);
+          if((nx - q.lx) * sg <= 0 || nx + sg * q.lw < 3 || nx + sg * q.lw > W - 3) break;
+          q.lx = nx;
+        }
       });
     });
     m.cats.forEach(function(c){

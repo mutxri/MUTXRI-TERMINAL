@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261224021838';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261224021838';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261224030515';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261224030515';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -3081,7 +3081,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261224021838"></script>
+<script src="tickerfix.js?v=20261224030515"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -8951,11 +8951,7 @@ function mkHolderSource(src){
   if(!src) return '';
   if(typeof src === 'string') return mkFirstSentence(src);
   if(typeof src !== 'object') return '';
-  if(src.site) return String(src.site);
-  if(src.url){
-    var host = String(src.url).replace(/^https?:\/\//i, '').split('/')[0];
-    if(host) return host;
-  }
+  if(src.site || src.url) return '';   // no site name on screen
   // The source's own note ("holder rows carry the names, share counts and
   // percentages exactly as printed; the table was accepted only after ...") is NOT
   // painted: it is a sentence about the source, which is narration, while the
@@ -9706,15 +9702,10 @@ function mkRelEntity(e){
     bits.push('From the issuer');
     if(e.fiscalYear) bits.push('fiscal year ' + e.fiscalYear);
   } else {
-    bits.push('Third-party source ' + (src.site ? String(src.site) : String(e.statedBy || '')));
-    if(src.retrieved) bits.push('retrieved ' + src.retrieved);
+    bits.push('Reported, not stated by the company');
   }
   h += '<div class="mki-e-src">' + esc(bits.join(' · ')) + '</div>';
   if(e.quote) h += '<div class="mki-e-quote">' + esc('"' + String(e.quote) + '"') + '</div>';
-  var ev = '';
-  if(src.url) ev += '<div class="mki-e-src">' + esc(String(src.url)) + '</div>';
-  if(e.note) ev += '<div class="mki-e-src">' + esc(mkSrcNote(e.note)) + '</div>';
-  if(ev) h += '<details><summary>SOURCE DETAIL</summary>' + ev + '</details>';
   h += '</div>';
   return h;
 }
@@ -9803,7 +9794,7 @@ function mkRelationsSection(sym, ex, relFile, mktRow, discOnly){
       body += '</div>';
     });
   }
-  body += '<div class="mki-out">' + esc(mkRelSourceLine(rec)) + '</div>';
+
   return mkSec(TITLE, '', body);
 }
 
@@ -13026,9 +13017,10 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
           // reads as "not a list" instead of as "none".
           const _hasBase = (label === 'CUSTOMERS' && sec &&
                             Array.isArray(sec.customerBase) && sec.customerBase.length);
-          let c = '<div class="mkrc-col"><div class="mkrc-h">' + label +
+          let c = '<div class="mkrc-col"><div class="mkrc-h">' +
+                  (label === 'CUSTOMERS' && sec && sec.customerClass === 'Account holders' ? 'ACCOUNT HOLDERS' : label) +
                   ' <span class="mkrc-n">' +
-                  (arr.length || (_hasBase ? '\u2014' : 0)) + '</span></div>';
+                  (arr.length || (_hasBase ? sec.customerBase.length : 0)) + '</span></div>';
           if(!arr.length){ h += c + '<div class="mkrc-e">' + empty + '</div></div>'; return; }
           arr.slice(0,6).forEach(function(e){
             const t = e.ticker ? '<span class="mkrc-t">' + esc(e.ticker) + '</span>' : '';
@@ -13042,8 +13034,7 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
             if(e.role) why.push(String(e.role));
             why.push(iss
               ? ('Stated by the issuer' + (e.fiscalYear ? ', fiscal year ' + e.fiscalYear : ''))
-              : ('Lead to verify, from ' + (src.site || e.statedBy || 'a third party') +
-                 (src.retrieved ? ', retrieved ' + src.retrieved : '')));
+              : 'Reported, not stated by the company');
             if(e.countryBasis) why.push(String(e.countryBasis));
             c += '<div class="mkrc-r" title="' + esc(why.join(' \u00b7 ')) + '">' + cc +
                  '<span class="mkrc-nm">' + esc(e.name || '') + '</span>' + t + '</div>';
@@ -13063,7 +13054,7 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
                      ? sec.customerBase.length + ' segments, from ' +
                        String(sec.customerBase[0].figure || '')
                      : String(sec.customerBase[0].figure || '')) +
-                    ' \u00b7 the issuer\'s own filed count')
+                    '')
                  : 'not disclosed by the issuer');
           draw('SUPPLIERS', sec.suppliers || [], 'not disclosed by the issuer');
           draw('COMPETITORS', comps.filter(function(e){
@@ -13164,13 +13155,12 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
             // belongs to and the page that states it.
             const _cbs = (label === 'CUSTOMERS' && sec && Array.isArray(sec.customerBase))
                          ? sec.customerBase : [];
-            let c = '<div class="mkrc-col"><div class="mkrc-h">' + label +
-                    ' <span class="mkrc-n">' + (all.length || (_cbs.length ? '\u2014' : 0)) +
+            let c = '<div class="mkrc-col"><div class="mkrc-h">' +
+                    (label === 'CUSTOMERS' && sec && sec.customerClass === 'Account holders' ? 'ACCOUNT HOLDERS' : label) +
+                    ' <span class="mkrc-n">' + (all.length || _cbs.length) +
                     '</span></div>';
             if(!all.length && _cbs.length){
               _cbs.forEach(function(_cb){
-                const _sf = (_cb.source && _cb.source.file) ? String(_cb.source.file).split('/').pop() : '';
-                const _sp = (_cb.source && _cb.source.page) ? ' p.' + _cb.source.page : '';
                 const _sg = _cb.segment ? String(_cb.segment) : '';
                 const _mt = _cb.metric ? String(_cb.metric) : '';
                 c += '<div class="mkrc-r" title="' + esc(String(_cb.quote || '')) + '">' +
@@ -13179,10 +13169,7 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
                      esc(String(_cb.figure || '')) +
                      (_mt ? ' <span style="color:var(--g-n-400,#999)">' + esc(_mt) + '</span>' : '') +
                      '</span></div>';
-                c += '<div class="mkrc-e">' +
-                     (_sf ? esc(_sf) + esc(_sp) : 'the issuer\'s own filed count') +
-                     (_cb.fiscalYear ? ' \u00b7 FY' + esc(String(_cb.fiscalYear)) : '') +
-                     '</div>';
+                if(_cb.fiscalYear) c += '<div class="mkrc-e">FY' + esc(String(_cb.fiscalYear).replace(/^FY/i, '')) + '</div>';
               });
               h += c + '</div>';
               return;
@@ -13214,8 +13201,7 @@ loadSearchIndex();       // every other market's tickers, so search spans all fo
               if(e.role) why.push(String(e.role));
               why.push(iss
                 ? ('Stated by the issuer' + (e.fiscalYear ? ', fiscal year ' + e.fiscalYear : ''))
-                : ('Lead to verify, from ' + (src.site || e.statedBy || 'a third party') +
-                   (src.retrieved ? ', retrieved ' + src.retrieved : '')));
+                : 'Reported, not stated by the company');
               if(e.countryBasis) why.push(String(e.countryBasis));
               c += '<div class="mkrc-r" title="' + esc(why.join(' \u00b7 ')) + '">' + cc +
                    '<span class="mkrc-nm">' + esc(nm) + '</span>' + t + '</div>';
