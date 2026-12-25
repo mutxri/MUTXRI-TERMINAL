@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261225154933';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225154933';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261225160309';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225160309';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -981,7 +981,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261225154933"></script>
+<script src="_fresh.js?v=20261225160309"></script>
 <script>
 (function(){
   'use strict';
@@ -1051,6 +1051,13 @@
     FILES[path] = rec;
     return rec.p;
   }
+  /* THE PICKED COMPANY FIRST. Every open asked for some fifteen files at once,
+     and on a weak line the four the first drawing needs shared the wire with
+     the eleven it does not. Whatever can wait, waits on this: it opens when the
+     first drawing is up, or after nine seconds whatever has happened. */
+  var LATER_GO, LATER_ON = false;
+  var LATER = new Promise(function(ok){ LATER_GO = function(){ if(!LATER_ON){ LATER_ON = true; ok(); } }; });
+  setTimeout(function(){ LATER_GO(); }, 9000);
   function readState(path){
     var r = FILES[path];
     if(!r || !(r.ok || r.err)) return 'unread';
@@ -1334,13 +1341,15 @@
     var tag = (st && st !== 'enacted') ? ' [' + st.toUpperCase() + ']' : '';
     return (l.year ? String(l.year) + ' ' : '') + nm + tag;
   }
+  var LAWS_P = null;
   function loadLaws(){
+    if(LAWS_P) return LAWS_P;
     var p = sd('gov_laws_KE.json');
     /* EACH EXCHANGE ANSWERS TO ITS OWN COUNTRY'S LAW. This read Kenya's file
        alone and matched it to every board by sector, so Nampak in Johannesburg
        was drawn under a Kenyan Finance Act. */
     var FILES = [['NSE', p], ['NGX', sd('gov_laws_NG.json')], ['JSE', sd('gov_laws_SA.json')], ['EGX', sd('gov_laws_EG.json')]];
-    return Promise.all(FILES.map(function(f){ return getJSON(f[1]); })).then(function(ds){
+    return LAWS_P = Promise.all(FILES.map(function(f){ return getJSON(f[1]); })).then(function(ds){
       var sel = document.getElementById('pol');
       LAW.st = readState(p);
       LAW.ex = 'NSE';
@@ -2047,7 +2056,7 @@
     /* ONE CATEGORY MEANS ONLY THAT CATEGORY. The counts are taken first, so
        every chip keeps its own number whichever one is pressed. */
     var counts = {};
-    cats.forEach(function(c){ counts[c.k] = (c.items || []).length; });
+    cats.forEach(function(c){ counts[c.k] = (c.k === 'laws' && LAW.st === 'unread') ? null : (c.items || []).length; });
     if(G.cat){
       cats.forEach(function(c){ if(c.k !== G.cat) c.items = []; });
     }
@@ -4971,7 +4980,7 @@
         SKY = d;
       })['catch'](function(){});
   }
-  setTimeout(loadSky, 1200);
+  LATER.then(function(){ setTimeout(loadSky, 600); });
   function gskDetail(it){
     if(it.cat === 'holders') return it.pct == null ? '' : Number(it.pct) < .05 ? '<0.1%' : Number(it.pct).toFixed(1) + '%';
     if(it.cat === 'laws') return (String(it.name).match(/(?:19|20)\d\d/) || [''])[0];
@@ -6079,6 +6088,7 @@
     var ex = row.ex;
     var J = {};
     J.rel = getJSON(sd('relationships_' + ex + '.json'));
+    function rest(){
     J.rell = Promise.all(EXS.map(function(e2){ return getJSON(sd('relationships_' + e2 + '.json')); }));
     J.sh = Promise.all(EXS.map(function(e2){ return getJSON(sd('shareholders_' + e2 + '.json')); }));
     J.idx = getJSON(sd('ex_' + ex + '_indices.json'));
@@ -6088,7 +6098,7 @@
     J.ceosSrc = probeJSON([sd('ceos_sources.json')]);
     DATA.bm = null; DATA.bmSt = 'unread';
     J.bm = probeJSON([sd('business_model_' + ex + '.json')]);
-    J.geo = probeJSON([sd('network_geo_' + ex + '.json')]);
+    J.geo = J.geo || probeJSON([sd('network_geo_' + ex + '.json')]);
     /* The entity layer: every holder the terminal has on file, with every
        security it appears on. It is what turns a holder from a row in this
        company's register into an object you can ask about. Probed, not
@@ -6096,6 +6106,8 @@
     J.ent = probeJSON([sd('entities_index.json'), sd('entities.json')]);
     J.bal = probeJSON(balPaths(row));
     J.spark = probeJSON(histPaths(row));
+    return Promise.all([J.rel, J.rell, J.sh, J.idx, J.news, J.ca, J.ceos, J.ceosSrc, J.bal, J.spark, J.bm, J.geo, loadIndex(), loadLaws()]);
+    }
 
     var relBox = document.getElementById('b_rel');
     relBox.innerHTML = '<div class="gn ldg">Loading</div>';
@@ -6164,7 +6176,7 @@
          and the holder rows are redrawn then. */
       DATA.ent = null;
       ENTIDX = null;
-      J.ent.then(function(r){
+      if(J.ent) J.ent.then(function(r){
         DATA.ent = (r && r.data) || null;
         ENTIDX = null;
         if(!DATA.ent) return;
@@ -6190,11 +6202,15 @@
        weak line. The picked company needs only its own exchange's files, so it
        is drawn from those and drawn again when the cross-links are in. The
        first pass is skipped when everything arrives together. */
+    var wait = LATER_ON ? 250 : 0;
     var own = getJSON(sd('shareholders_' + ex + '.json'));
+    var all = LATER.then(rest);
     Promise.all([J.rel, own]).then(function(A){
       var rec = A[0] && A[0].securities ? pickSec(A[0].securities, row) : null;
       var any = rec && RELCATS.some(function(k){ return (rec[k] || []).length; });
-      return any ? [A, null] : J.geo.then(function(g){ return [A, g]; });
+      if(any) return [A, null];
+      J.geo = J.geo || probeJSON([sd('network_geo_' + ex + '.json')]);
+      return J.geo.then(function(g){ return [A, g]; });
     }).then(function(B){
       setTimeout(function(){
         if(full || gen !== GEN) return;
@@ -6203,15 +6219,15 @@
           paint([A[0], null, EXS.map(function(e2){ return e2 === ex ? A[1] : null; }),
                  null, null, null, null, null, null, null, null, B[1]]);
         }catch(e){}
-        J.bm.then(function(m){
+        LATER_GO();
+        LATER.then(function(){ return J.bm; }).then(function(m){
           if(full || gen !== GEN || !m || !m.data) return;
           DATA.bm = m.data; DATA.bmSt = 'ok';
           try{ moneyBox(row); setDock(); }catch(e){}
         });
-      }, 250);
+      }, wait);
     });
-    Promise.all([J.rel, J.rell, J.sh, J.idx, J.news, J.ca, J.ceos, J.ceosSrc, J.bal, J.spark, J.bm, J.geo, loadIndex()])
-    .then(function(R){ full = true; paint(R); }).catch(function(e){
+    all.then(function(R){ full = true; paint(R); }).catch(function(e){
       if(gen !== GEN) return;
       document.getElementById('b_rel').innerHTML =
         '<div class="fail"><b>PANEL FAILED</b> ' + t(String((e && e.message) || e)) + '</div>';
@@ -6430,22 +6446,25 @@
   };
 
   /* boot */
-  loadLaws();
   var bootTk = Q.get('sym') || Q.get('ticker') || '', bootEx = (Q.get('ex') || '').toUpperCase();
   document.getElementById('b_rel').innerHTML = '<div class="gn ldg">Loading</div>';
-  loadIndex();
-  if(bootTk && EXS.indexOf(bootEx) >= 0){
+  if(!bootTk && !bootEx){ bootTk = 'SCOM'; bootEx = 'NSE'; }
+  LATER.then(function(){ loadLaws(); });
+  if(!(bootTk && EXS.indexOf(bootEx) >= 0)) LATER_GO();
+  else {
     ['relationships_', 'shareholders_', 'boards_'].forEach(function(f){ getJSON(sd(f + bootEx + '.json')); });
-    getJSON(sd('market_' + bootEx + '.json')).then(function(){
+    getJSON(sd('market_' + bootEx + '.json')).then(function(d){
       if(CUR || IDX.length) return;
-      IDX = (MKT[bootEx] || []).slice();
+      IDX = ((d && d.stocks) || []).slice();
+      IDX.forEach(function(r){ r.ex = bootEx; });
       var q = bootTk.toUpperCase(), i;
       for(i = 0; i < IDX.length; i++){
         if(String(IDX[i].ticker || '').toUpperCase() === q || String(IDX[i].sym || '').toUpperCase() === q){ pick(IDX[i]); return; }
       }
+      LATER_GO();
     });
   }
-  loadIndex().then(function(){
+  LATER.then(loadIndex).then(function(){
     var tk = bootTk, ex = bootEx;
     if(CUR){ announceReady(); return; }
     var row = tk ? findRow(tk, ex) : null;
