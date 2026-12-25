@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261225073110';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225073110';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261225154933';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225154933';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -247,6 +247,7 @@
   .gm .br{height:4px;background:rgba(255,255,255,.08);margin-top:4px}
   .gm .br i{display:block;height:100%;background:var(--acc)}
   .gn{color:#b5b6b8;font-size:11px;line-height:1.5;padding:8px 0 2px}
+  .gn.ldg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0;color:#999}
   #b_rel.lifted .gwrap{bottom:var(--dockh,0px)}
   /* one category, sorted into what each name is to the company */
   .gv h3{display:flex;align-items:baseline;gap:8px;margin:2px 0 10px;font-size:14px;color:#eaeaeb;font-weight:600}
@@ -980,7 +981,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261225073110"></script>
+<script src="_fresh.js?v=20261225154933"></script>
 <script>
 (function(){
   'use strict';
@@ -1052,7 +1053,7 @@
   }
   function readState(path){
     var r = FILES[path];
-    if(!r) return 'unread';
+    if(!r || !(r.ok || r.err)) return 'unread';
     return r.ok ? 'ok' : 'failed';
   }
   function readErr(path){
@@ -6096,8 +6097,10 @@
     J.bal = probeJSON(balPaths(row));
     J.spark = probeJSON(histPaths(row));
 
-    Promise.all([J.rel, J.rell, J.sh, J.idx, J.news, J.ca, J.ceos, J.ceosSrc, J.bal, J.spark, J.bm, J.geo])
-    .then(function(R){
+    var relBox = document.getElementById('b_rel');
+    relBox.innerHTML = '<div class="gn ldg">Loading</div>';
+    var full = false;
+    function paint(R){
       if(gen !== GEN) return;
       EXS.forEach(function(e2){
         var p = sd('relationships_' + e2 + '.json');
@@ -6167,7 +6170,7 @@
         if(!DATA.ent) return;
         try{ if(G.row) renderBottom(G.row); }catch(e){}
       }).catch(function(){});
-      DATA.bmSt = DATA.bm ? 'ok' : 'empty';
+      DATA.bmSt = DATA.bm ? 'ok' : full ? 'empty' : 'unread';
       EXS.forEach(function(e2, i){
         var d = R[2] && R[2][i];
         DATA.sh[e2] = (d && d.securities) || {};
@@ -6181,7 +6184,34 @@
       if(LAW.list.length) bits.push('ACTS ' + LAW.list.length);
       var _fn2 = document.getElementById('footNote');
       if(_fn2) _fn2.textContent = nd(bits.join('  '));
-    }).catch(function(e){
+    }
+    /* TWO PASSES. One gather of twelve reads, all four exchanges among them,
+       left the panel black until the slowest file landed: over a minute on a
+       weak line. The picked company needs only its own exchange's files, so it
+       is drawn from those and drawn again when the cross-links are in. The
+       first pass is skipped when everything arrives together. */
+    var own = getJSON(sd('shareholders_' + ex + '.json'));
+    Promise.all([J.rel, own]).then(function(A){
+      var rec = A[0] && A[0].securities ? pickSec(A[0].securities, row) : null;
+      var any = rec && RELCATS.some(function(k){ return (rec[k] || []).length; });
+      return any ? [A, null] : J.geo.then(function(g){ return [A, g]; });
+    }).then(function(B){
+      setTimeout(function(){
+        if(full || gen !== GEN) return;
+        var A = B[0];
+        try{
+          paint([A[0], null, EXS.map(function(e2){ return e2 === ex ? A[1] : null; }),
+                 null, null, null, null, null, null, null, null, B[1]]);
+        }catch(e){}
+        J.bm.then(function(m){
+          if(full || gen !== GEN || !m || !m.data) return;
+          DATA.bm = m.data; DATA.bmSt = 'ok';
+          try{ moneyBox(row); setDock(); }catch(e){}
+        });
+      }, 250);
+    });
+    Promise.all([J.rel, J.rell, J.sh, J.idx, J.news, J.ca, J.ceos, J.ceosSrc, J.bal, J.spark, J.bm, J.geo, loadIndex()])
+    .then(function(R){ full = true; paint(R); }).catch(function(e){
       if(gen !== GEN) return;
       document.getElementById('b_rel').innerHTML =
         '<div class="fail"><b>PANEL FAILED</b> ' + t(String((e && e.message) || e)) + '</div>';
@@ -6401,9 +6431,23 @@
 
   /* boot */
   loadLaws();
+  var bootTk = Q.get('sym') || Q.get('ticker') || '', bootEx = (Q.get('ex') || '').toUpperCase();
+  document.getElementById('b_rel').innerHTML = '<div class="gn ldg">Loading</div>';
+  loadIndex();
+  if(bootTk && EXS.indexOf(bootEx) >= 0){
+    ['relationships_', 'shareholders_', 'boards_'].forEach(function(f){ getJSON(sd(f + bootEx + '.json')); });
+    getJSON(sd('market_' + bootEx + '.json')).then(function(){
+      if(CUR || IDX.length) return;
+      IDX = (MKT[bootEx] || []).slice();
+      var q = bootTk.toUpperCase(), i;
+      for(i = 0; i < IDX.length; i++){
+        if(String(IDX[i].ticker || '').toUpperCase() === q || String(IDX[i].sym || '').toUpperCase() === q){ pick(IDX[i]); return; }
+      }
+    });
+  }
   loadIndex().then(function(){
-    var tk = Q.get('sym') || Q.get('ticker') || '';
-    var ex = (Q.get('ex') || '').toUpperCase();
+    var tk = bootTk, ex = bootEx;
+    if(CUR){ announceReady(); return; }
     var row = tk ? findRow(tk, ex) : null;
     function firstOf(exCode){
       for(var i = 0; i < IDX.length; i++){
