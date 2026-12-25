@@ -51,7 +51,7 @@
   licence and a real execution venue, nothing here may look like a live order.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261225045257';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225045257';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261225053931';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225053931';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - TRADE (PAPER)</title>
@@ -519,7 +519,7 @@
   </section>
 </div>
 
-<script src="_fresh.js?v=20261225045257"></script>
+<script src="_fresh.js?v=20261225053931"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
@@ -609,10 +609,15 @@
     var c = num(pickK(r, ["coupon","couponRate","coupon_rate","couponPct"]));
     if (c == null || c === 0)
       return FACE / (1 + yf * years);                     // discount instrument (a T-bill)
-    var cf = Math.abs(c) > 1 ? c / 100 : c;
-    var px = 0, n = Math.ceil(years), k;
-    for (k = 1; k <= n; k++) px += FACE * cf / Math.pow(1 + yf, Math.min(k, years));
-    px += FACE / Math.pow(1 + yf, years);
+    // half yearly coupons counted back from maturity (Kenya: 182 days apart), clean of accrued
+    // interest: the same sum the FIXED INCOME panel does, so the two never disagree
+    var cp = Math.abs(c) > 1 ? c : c * 100, M = Date.parse(m), S = Date.now(), L = [], d = M, k = 0;
+    var ke = exFor(r) === "NSE";
+    while (d > S && k < 200){ L.push(d); k++;
+      if (ke) d = M - k * 182 * 864e5; else { var xd = new Date(M); xd.setUTCMonth(xd.getUTCMonth() - 6 * k); d = +xd; } }
+    var w = (L[L.length - 1] - S) / (L[L.length - 1] - d), v = 1 / (1 + yf / 2), px = 0, n = L.length;
+    for (k = 0; k < n; k++) px += cp / 2 * Math.pow(v, k + w);
+    px += FACE * Math.pow(v, n - 1 + w) - cp / 2 * (1 - w);
     return (isFinite(px) && px > 0) ? px : null;
   }
   function regBond(r){
@@ -803,13 +808,22 @@
       basis: "Commission is negotiable and some firms set a flat minimum."
     }
   };
+  // A bond is not charged like a share. Brokers in Nairobi quote 0.03% to 0.0625% on bonds;
+  // no current tariff is published, so the top of that range is used and called typical.
+  var BONDFEES = {
+    NSE: {label: "NSE Kenya bonds", currency: "KES", typical: true,
+          tiers: [ {upTo: Infinity, commission: 0.000625} ],
+          levies: [ {label: "CDSC levy", rate: 0.00002} ]}
+  };
+  function isBond(sym){ var i = INST[String(sym || "").toUpperCase()]; return !!(i && i.cls === "BOND"); }
+  function feeBook(ex, sym){ return (isBond(sym) ? BONDFEES : FEEBOOK)[ex]; }
   function rateOn(l, day){
     day = /^\d{4}-\d\d-\d\d/.test(String(day || "")) ? String(day).slice(0, 10)
         : new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
     return l.next && day >= l.next.from ? l.next.rate : l.rate;
   }
-  function feesFor(ex, val, day){
-    var f = FEEBOOK[ex];
+  function feesFor(ex, val, day, sym){
+    var f = feeBook(ex, sym);
     if(!f || !(val > 0)) return null;
     var cr = f.tiers[f.tiers.length - 1].commission;
     for(var i = 0; i < f.tiers.length; i++){ if(val <= f.tiers[i].upTo){ cr = f.tiers[i].commission; break; } }
@@ -819,8 +833,12 @@
     return {schedule: f, commissionRate: cr, commission: com, levies: lev, levyTotal: levTot,
             total: com + levTot, rate: (com + levTot) / val};
   }
-  function feeLine(ex){
-    var f = FEEBOOK[ex];
+  function feeLine(ex, sym){
+    var f = feeBook(ex, sym);
+    if(isBond(sym)){
+      var unit = "One unit is " + (ex === "JSE" ? "R1" : (CUR_OF[ex] + " 100")) + " of face value. Interest built up since the last coupon is not added to the price here. ";
+      return unit + (f ? "Typical bond cost " + (f.tiers[0].commission * 100).toFixed(4) + "% commission plus a " + (f.levies[0].rate * 100).toFixed(3) + "% levy. Your broker sets the actual rate." : "Fees are not modelled for " + ex + " yet.");
+    }
     if(!f) return "Fees are not modelled for " + ex + " yet. Orders here are priced at the raw fill with no cost added.";
     var lv = f.levies.reduce(function(a, l){ return a + rateOn(l); }, 0);
     var nx = f.levies.filter(function(l){ return l.next && rateOn(l) !== l.next.rate; }).map(function(l){
@@ -1149,7 +1167,7 @@
     var q = pos.qty, avg = pos.avg, n = o.qty;
     // Costs are worked out once, before the side branch, so BUY, SELL and SHORT
     // all pay the same schedule. A side that skipped this would debit NaN.
-    var fee = feesFor(EX, val, date), feeTot = fee ? fee.total : 0;
+    var fee = feesFor(EX, val, date, o.sym), feeTot = fee ? fee.total : 0;
     o.fees = fee ? fee.total : null; o.feeDetail = fee || null; o.feeCurrency = cur || "";
     if(o.side === "BUY"){
       var need = val + feeTot;
@@ -1503,7 +1521,7 @@
       : "<div class='empty'>No orders yet.</div>";
 
     $("asof").textContent = listed ? listed + " securities on " + EX : "";
-    try{ $("feeNote").innerHTML = "<b>COSTS SHOWN ARE MAXIMUM PUBLISHED RATES.</b> " + esc(feeLine(EX)); }catch(e){}
+    try{ $("feeNote").innerHTML = (isBond($("sym").value.trim()) ? "<b>BOND.</b> " : "<b>COSTS SHOWN ARE MAXIMUM PUBLISHED RATES.</b> ") + esc(feeLine(EX, $("sym").value.trim())); }catch(e){}
     updLine();
     estimate();
   }
@@ -2012,12 +2030,13 @@
     if(txt){
       var basis = type === "LMT" || type === "STPLMT" ? (lmt != null ? lmt : px) : px;
       var gross = n * basis;
-      var fe = feesFor(EX, gross);
+      var fe = feesFor(EX, gross, null, t);
       txt += fe
-        ? " | fees " + fmt(fe.rate * 100) + "% = " + money(fe.total) + " | all-in " + money(gross + fe.total)
+        ? " | fees " + (fe.schedule.typical ? (fe.rate * 100).toFixed(4) : fmt(fe.rate * 100)) + "% = " + money(fe.total) + " | all-in " + money(gross + fe.total)
         : " | fees not modelled for " + EX;
     }
     $("est").textContent = txt;
+    try{ $("feeNote").innerHTML = (isBond(t) ? "<b>BOND.</b> " : "<b>COSTS SHOWN ARE MAXIMUM PUBLISHED RATES.</b> ") + esc(feeLine(EX, t)); }catch(e){}
   }
 
   function syncTicket(){

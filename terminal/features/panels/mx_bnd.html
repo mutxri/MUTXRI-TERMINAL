@@ -1,307 +1,181 @@
 <!DOCTYPE html>
 <!--
-  MUTXRI TERMINAL - FIXED INCOME (bonds and T-bills) panel.
-
-  Per-EXCHANGE bond board: NSE (Nairobi, KES), NGX (Lagos, NGN),
-  JSE (Johannesburg, ZAR), EGX (Cairo, EGP). Shows, for the selected
-  exchange and in its own currency, each instrument's identity, type
-  (sovereign or corporate), coupon, maturity, and its yield OR price,
-  each row carrying its own as-of date and source.
-
-  HONESTY DESIGN: this is a CURATED / snapshot board, never a live feed -
-  no free real-time sovereign-yield feed exists for these markets. A value
-  the source does not publish renders as a dash that carries the reason
-  (the cell is titled with why it is blank). A missing data file renders an
-  explicit not-available state naming the file; nothing is invented, and no
-  sample or placeholder row is ever shown.
-
-  DATA INTERFACE. Reads static_data/bonds.json (or the file named by the
-  ?bonds= override, a local-verification hook only). Two row shapes are
-  accepted so the board never breaks as the feed matures:
-
-    NEW (preferred): {"rows":[{ "exchange","currency","instrument",
-      "type","coupon","maturity","yield","price","asOf","source" }, ...]}
-      A bare top-level array of such rows is also accepted.
-
-    OLD (legacy, still shipped): {"countries":[{ "iso","country",
-      "source","source_url","instruments":[{ "name","tenor","yield",
-      "as_of","freshness","stale" }] }]}
-
-  Vanilla JS, exact terminal tokens, no build step.
+  MUTXRI TERMINAL - FIXED INCOME.
+  The board (static_data/bonds.json) and each bond's own history
+  (static_data/bond_history.json). Pick a bond: its price or yield over time,
+  its terms, what the next coupon is worth, what an amount of it costs, and a
+  button that carries it into TRADE.
+  A yield the exchange did not print is worked out from the price, and only for
+  a bond that repays in one go; an infrastructure bond repays in parts, so its
+  yield is shown only where a trade printed one.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261225045257';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225045257';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261225053931';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225053931';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MUTXRI TERMINAL - FIXED INCOME</title>
-<link href="https://fonts.googleapis.com/css2?family=Oxygen+Mono&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Oxygen+Mono&display=swap" rel="stylesheet">
 <style>
-  /* the terminal is black; the OS scrollbar is not. Thin, dark, no arrows -
-     each panel is its own document, so the app's scrollbar CSS cannot reach in
-     here and every panel has to say this for itself. */
-  html{color-scheme:dark;scrollbar-width:none;}
-  ::-webkit-scrollbar{width:0;height:0;}
-
-  :root {
-    --bg:#121212; --bg2:#0a0a0a; --bg3:#141414; --bg4:#1f1f1f;
-    --line:#1a1a1a; --line2:#262626;
-    --tx:#f0f0f0; --tx2:#9a9a9a; --tx3:#6a6a6a;
-    --up:#33e29a; --down:#f87171; --acc:#33e29a; --warn:#e0a340;
-    --mono:'Oxygen Mono', ui-monospace, monospace; --ui:'Inter', system-ui, sans-serif;
-  }
-  * { box-sizing:border-box; }
-  body { margin:0; background:transparent; color:var(--tx); font-family:var(--ui); font-size:13px; padding:0; }
-  /* The shell already draws this panel's window chrome, its border and its
-     background, so the panel must NOT draw a second frame inside it. A 780px
-     cap, a 24px auto margin, its own 1px border and its own fill read as one
-     panel nested inside another - which is the defect the owner reported here
-     and that the FOCUS, CHART and HEATMAP panels already carry the fix for.
-     Fill the shell's window instead: no max-width, no auto margin, no border,
-     no background, no border-radius. Same rule, same values, as .fx in
-     mx_focus.html, .ch in mx_chart.html and .hm in mx_heatmap.html. */
-  .bnd-wrap { max-width:none; margin:0; border:0; background:transparent; border-radius:0; }
-  .bnd-head { display:flex; align-items:center; justify-content:space-between; padding:10px 14px; border-bottom:1px solid var(--line2); }
-  .bnd-title { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--tx2); }
-  .bnd-title b { color:var(--acc); font-weight:700; }
-  .bnd-refresh { background:transparent; border:1px solid var(--line2); border-radius:2px; color:var(--tx2); font-family:var(--mono); font-size:11px; padding:4px 10px; cursor:pointer; }
-  .bnd-refresh:hover { border-color:var(--acc); color:var(--acc); }
-  .bnd-ex { display:flex; gap:0; border-bottom:1px solid var(--line2); }
-  .bnd-ex button { flex:1; background:var(--bg3); color:var(--tx3); border:0; border-right:1px solid var(--line2);
-                   padding:8px 10px; font-family:var(--mono); font-size:11px; letter-spacing:.1em; cursor:pointer; }
-  .bnd-ex button:last-child { border-right:0; }
-  .bnd-ex button.on { background:var(--bg4); color:var(--acc); }
-  .bnd-ex button:hover { color:var(--acc); }
-  .bnd-cols, .bnd-inst { display:grid; grid-template-columns:1.7fr 0.9fr 0.7fr 1fr 1fr 0.5fr; gap:8px; padding:6px 14px; }
-  .bnd-cols { color:var(--tx3); font-family:var(--mono); font-size:9px; letter-spacing:.08em; text-transform:uppercase;
-              border-bottom:1px solid var(--line2); }
-  .bnd-cols span:not(:first-child), .bnd-inst > span:not(:first-child) { text-align:right; }
-  .bnd-inst { border-bottom:1px solid var(--line); align-items:center; }
-  .bnd-inst:hover { background:var(--bg3); }
-  .bnd-inm { font-family:var(--mono); font-size:12px; color:var(--tx); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .bnd-inm .sy { color:var(--tx3); font-size:10px; }
-  .bnd-typ { font-family:var(--mono); font-size:10px; color:var(--tx2); text-align:left !important; }
-  .bnd-num { font-family:var(--mono); font-size:12px; color:var(--tx); font-variant-numeric:tabular-nums; }
-  .bnd-lvl { font-family:var(--mono); font-size:12px; color:var(--acc); font-variant-numeric:tabular-nums; }
-  .bnd-lvl .k { color:var(--tx3); font-size:9px; }
-  .bnd-ccy { font-family:var(--mono); font-size:10px; color:var(--tx2); }
-  .bnd-dash { color:var(--tx3); cursor:help; }
-  .bnd-empty { padding:28px 16px; text-align:center; color:var(--tx3); font-family:var(--mono); font-size:12px; line-height:1.7; }
-  .bnd-empty b { color:var(--warn); font-weight:600; }
-  .bnd-foot { padding:8px 14px; border-top:1px solid var(--line); color:var(--tx3); font-family:var(--mono); font-size:10px; line-height:1.5; }
-  .bnd-news { border-top:1px solid var(--line2); padding:10px 14px 12px; }
-  .bnd-news h5 { margin:0 0 7px; font-family:var(--mono); font-size:9.5px; letter-spacing:.09em;
-                 text-transform:uppercase; color:var(--tx3); font-weight:600; }
-  .bnd-nrow { padding:6px 0; border-top:1px solid var(--line); }
-  .bnd-nrow:first-of-type { border-top:0; }
-  .bnd-nrow a { color:var(--tx); text-decoration:none; font-size:12px; line-height:1.45; display:block; }
-  .bnd-nrow a:hover { color:var(--acc); }
-  .bnd-nmeta { font-family:var(--mono); font-size:9px; color:var(--tx3); margin-top:4px;
-               display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-  .bnd-ntag { border:1px solid var(--line2); border-radius:2px; padding:1px 5px; color:var(--acc); }
+:root{--bg:#121212;--z:#191919;--hv:#222225;--ln:#2c2c30;--ln2:#4a4a4a;--tx:#eaeaeb;--t2:#b5b6b8;--t3:#999;--up:#33e29a;--dn:#EB4D5C;--gold:#f5c542;--mono:'Oxygen Mono','JetBrains Mono',ui-monospace,monospace}
+html{color-scheme:dark;scrollbar-width:none}::-webkit-scrollbar{width:0;height:0}
+*{box-sizing:border-box}
+body{margin:0;background:transparent;color:var(--tx);font:12px/1.4 var(--mono)}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;padding:0}
+button:focus-visible,input:focus-visible,tr:focus-visible{outline:1px solid var(--up);outline-offset:-1px}
+.app{display:flex;flex-direction:column;height:100vh;min-height:360px}
+.top{display:flex;gap:4px 14px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--ln);flex-wrap:wrap}
+.tabs{display:flex;gap:2px}.tabs button{padding:3px 8px;color:var(--t2);border-radius:4px;font-size:11px}
+.tabs button:hover{color:var(--tx)}.tabs button.on{background:var(--up);color:#000}
+.top input{margin-left:auto;background:none;border:0;border-bottom:1px solid var(--ln);width:130px;padding:3px 0;font-size:11px}
+.main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+.list{overflow:auto;border-right:1px solid var(--ln)}
+table{border-collapse:collapse;width:100%}
+th{position:sticky;top:0;background:var(--bg);color:var(--t3);font-weight:400;font-size:11px;text-align:right;padding:5px 8px;border-bottom:1px solid var(--ln);cursor:pointer;white-space:nowrap;z-index:1}
+th:first-child,td:first-child{text-align:left}th.on{color:var(--tx)}
+td{padding:3px 8px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.list tbody tr{cursor:pointer}.list tbody tr:nth-child(even){background:var(--z)}
+.list tbody tr:hover{background:var(--hv)}.list tbody tr.on{background:#1b3a2d}
+td:first-child{max-width:190px;overflow:hidden;text-overflow:ellipsis}
+.up{color:var(--up)}.dn{color:var(--dn)}.q{color:var(--t3)}
+.sec td{color:var(--t3);font-size:10px;letter-spacing:.4px;padding-top:8px;background:var(--bg);cursor:default}
+.det{overflow:auto;padding:10px 12px 14px}
+.nm{font-size:16px}.sub{color:var(--t3);font-size:11px;margin-top:2px}
+.big{display:flex;gap:18px;align-items:baseline;margin:8px 0 6px;flex-wrap:wrap}.big b{font-size:24px;font-weight:400}.big span{color:var(--t3);font-size:11px}
+.bar{display:flex;justify-content:space-between;margin:6px 0 2px;gap:8px;flex-wrap:wrap}
+.ch{position:relative;height:170px}.ch svg{width:100%;height:100%;display:block}
+.tip{position:absolute;top:0;left:0;font-size:11px;color:var(--tx);background:rgba(18,18,18,.9);padding:1px 4px;pointer-events:none}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:0 20px;margin-top:8px}
+.kv div{display:flex;justify-content:space-between;gap:8px;border-bottom:.5px solid var(--ln);padding:4px 0}.kv i{font-style:normal;color:var(--t3)}.kv i,.kv span{white-space:nowrap}
+.h{color:var(--t3);font-size:11px;margin:14px 0 2px;display:flex;justify-content:space-between;align-items:center}
+.buy{background:var(--up);color:#000;border-radius:2px;padding:6px 16px}.buy:hover{filter:brightness(1.1)}
+.calc input{background:none;border:0;border-bottom:1px solid var(--ln2);width:100px;min-width:0;text-align:right;padding:0;font-size:12px}
+.no{color:var(--t3);padding:24px 10px;text-align:center}
+@media (max-width:640px){.app{height:auto;min-height:100vh}.main{grid-template-columns:1fr;grid-template-rows:230px auto}.det{overflow:visible}th:nth-child(5),td:nth-child(5){display:none}.sec td{display:table-cell}td:first-child{max-width:150px}.kv{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}.list{border-right:0;border-bottom:1px solid var(--ln)}}
 </style>
 </head>
 <body>
-
-<div class="bnd-wrap" id="bnd">
-  <div class="bnd-head">
-    <div class="bnd-title"><b>FIXED INCOME</b> - Bonds &amp; T-Bills</div>
-    <button class="bnd-refresh" id="bndRefresh">Refresh</button>
+<div class="app">
+  <div class="top">
+    <div class="tabs" id="ex" role="group" aria-label="Exchange"></div>
+    <div class="tabs" id="kd" role="group" aria-label="Kind"></div>
+    <input id="q" placeholder="Find a bond" aria-label="Find a bond">
   </div>
-  <div class="bnd-ex" id="bndEx"></div>
-  <div class="bnd-cols">
-    <span>Instrument</span><span>Type</span><span>Cpn</span><span>Maturity</span><span>Yld / Px</span><span>Ccy</span>
-  </div>
-  <div id="bndBody"></div>
-  <div class="bnd-foot" id="bndFoot">-</div>
-  <div class="bnd-news" id="bndNews" hidden></div>
+  <div class="main"><div class="list" id="list"></div><div class="det" id="det"></div></div>
 </div>
-
-<script src="_fresh.js?v=20261225045257"></script>
+<script src="_fresh.js?v=20261225053931"></script>
 <script>
-(function () {
-  "use strict";
-  var Q = new URLSearchParams(location.search);
-  var EXES = ['NSE', 'NGX', 'JSE', 'EGX'];
-  var CUR = {NSE: 'KES', NGX: 'NGN', JSE: 'ZAR', EGX: 'EGP'};
-  var ISO2EX = {KE: 'NSE', NG: 'NGX', ZA: 'JSE', EG: 'EGX'};
-
-  var ex = (Q.get("ex") || "").toUpperCase();
-  if (EXES.indexOf(ex) < 0) ex = "NSE";
-
-  // The served site is static: /api/bonds does not exist on Pages (it 404s, and
-  // the fetch was pointless before falling back here). Read the published
-  // snapshot the build ships directly. ?bonds= is a verification hook only;
-  // with no override the panel reads the real build output and nothing else.
-  var OVERRIDE = Q.get("bonds") || "";
-  var BND_ENDPOINT = OVERRIDE || "../../static_data/bonds.json";
-  var rawData = null, loaded = false;
-
-  function $(id){ return document.getElementById(id); }
-  function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
-  function numOrNull(v){ var n = parseFloat(v); return isFinite(n) ? n : null; }
-  function dateOf(v){ var s = String(v == null ? "" : v).slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ""; }
-  function pick(o, keys){
-    for (var i = 0; i < keys.length; i++){
-      var v = o[keys[i]];
-      if (v !== undefined && v !== null && v !== "") return v;
-    }
-    return null;
+(function(){
+"use strict";
+var Q=new URLSearchParams(location.search),EX=['NSE','NGX','JSE','EGX'],CUR={NSE:'KES',NGX:'NGN',JSE:'ZAR',EGX:'EGP'};
+var ex=(Q.get('ex')||'').toUpperCase();if(EX.indexOf(ex)<0)ex='NSE';
+var kind='ALL',sel=null,sort={k:'mat',d:1},mode='px',span='1Y',rows=[],hist={},face=100000,curve={},ready=false;
+var $=function(i){return document.getElementById(i)};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function n(v,d){return v==null||!isFinite(v)?'':Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})}
+var DAY=864e5;function T(s){return Date.parse(s+'T00:00:00Z')}function iso(t){return new Date(t).toISOString().slice(0,10)}
+function dmy(s){if(!s)return'';var d=new Date(T(s));return d.getUTCDate()+' '+'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getUTCMonth()]+' '+d.getUTCFullYear()}
+// Coupon dates, counted back from maturity. Kenya counts 182 days; elsewhere it is six calendar months.
+function sched(r,on){var L=[],m=T(r.mat),s=T(on),k=0,d=m;while(d>s&&k<200){L.push(d);k++;if(r.ex==='NSE')d=m-k*182*DAY;else{var x=new Date(m);x.setUTCMonth(x.getUTCMonth()-6*k);d=+x}}L.reverse();return{next:L,prev:d}}
+function price(r,y,on){var S=sched(r,on),L=S.next,w=(L[0]-T(on))/(L[0]-S.prev),v=1/(1+y/200),c=r.cp/2,p=0;for(var i=0;i<L.length;i++)p+=c*Math.pow(v,i+w);p+=100*Math.pow(v,L.length-1+w);var a=c*(1-w);return{clean:p-a,acc:a,next:L[0],n:L.length}}
+function ytm(r,px,on){var a=.01,b=80,m;for(var i=0;i<60;i++){m=(a+b)/2;if(price(r,m,on).clean>px)a=m;else b=m}return m}
+function parts(r){return r.kind==='infrastructure'}
+function norm(x){
+  var r={ex:x.exchange,ccy:x.currency||CUR[x.exchange],name:String(x.instrument||'').replace(/\s*\((Re-?opened)\)/i,''),sym:x.symbol||'',cp:x.coupon,mat:/^\d{4}-\d\d-\d\d/.test(x.maturity||'')?x.maturity.slice(0,10):'',px:x.price,y:x.yield,on:x.asOf||'',ten:x.tenor||'',type:x.type};
+  var h=(hist[r.ex]||{})[r.sym]||(hist[r.ex]||{})[r.name];r.h=h||null;
+  r.kind=/bill|NTB/i.test(r.name)?'bill':h&&h.kind==='infrastructure'||/^IFB/.test(r.name)?'infrastructure':/corp/.test(r.type)?'corporate':'treasury';
+  if(h&&h.name&&r.ex!=='JSE')r.name=h.name;
+  if(r.name===r.name.toUpperCase()&&r.kind==='corporate'&&r.ex==='NSE')r.name=r.name.toLowerCase().replace(/(^|[\s&(])[a-z]/g,function(c){return c.toUpperCase()}).replace(/Plc|Iabs|Fxd|Kmrc|\bSn\b/g,function(c){return c.toUpperCase()}).replace('I&m','I&M');
+  r.calc=false;var on=r.on||new Date().toISOString().slice(0,10);
+  if(r.mat&&r.cp&&T(r.mat)-T(on)>30*DAY){
+    if(r.px&&r.y==null&&!parts(r)&&r.on){r.y=ytm(r,r.px,on);r.calc=true}
+    else if(r.y&&r.px==null&&!parts(r)){r.px=price(r,r.y,on).clean;r.pxc=true}
   }
-  function typeOf(t){
-    t = String(t == null ? "" : t).toLowerCase();
-    if (t.indexOf("corp") >= 0) return "corporate";
-    if (t.indexOf("sovereign") >= 0 || t.indexOf("gov") >= 0 || t.indexOf("treasur") >= 0) return "sovereign";
-    return t || "sovereign";
-  }
-  // A row is normalised once, whatever shape it arrived in.
-  function normRow(r){
-    var exRaw = String(pick(r, ["exchange", "ex", "market", "board"]) || "").toUpperCase();
-    var rEx = EXES.indexOf(exRaw) >= 0 ? exRaw : (ISO2EX[exRaw] || null);
-    var ccy = String(pick(r, ["currency", "ccy", "cur"]) || "").toUpperCase();
-    if (!ccy && rEx) ccy = CUR[rEx];
-    var yld = numOrNull(pick(r, ["yield", "yieldPct", "yield_pct", "ytm", "yieldToMaturity"]));
-    var px = numOrNull(pick(r, ["price", "cleanPrice", "clean_price", "last", "close", "bid", "px"]));
-    // A yield is what makes one instrument comparable to the next, and every
-    // sovereign row on this board carries one. So a corporate note that traded
-    // shows its yield too, and the column reads on a single basis instead of
-    // asking the reader to weigh one price against twenty yields. Price stays
-    // the fallback: that is what a note which did not trade today has.
-    var level = (yld != null) ? { v: yld, kind: "yld" } : ((px != null) ? { v: px, kind: "px" } : null);
-    return {
-      ex: rEx, ccy: ccy,
-      instrument: String(pick(r, ["instrument", "name", "security", "isin", "symbol", "ticker", "code"]) || ""),
-      symbol: String(pick(r, ["symbol", "ticker", "code", "isin"]) || ""),
-      type: typeOf(pick(r, ["type", "instrument_type", "kind", "category"])),
-      coupon: numOrNull(pick(r, ["coupon", "couponPct", "coupon_pct", "couponRate", "coupon_pct_y"])),
-      maturity: dateOf(pick(r, ["maturity", "maturityDate", "maturity_date", "matures", "redemption"])),
-      tenor: String(pick(r, ["tenor"]) || ""),
-      level: level,
-      asOf: dateOf(pick(r, ["asOf", "as_of", "date", "auctionDate", "updated"])),
-      source: String(pick(r, ["source", "src", "provider"]) || "")
-    };
-  }
-  function rowsFrom(data){
-    if (!data) return null;
-    if (Array.isArray(data)) return data.map(normRow);
-    if (Array.isArray(data.rows)) return data.rows.map(normRow);
-    if (Array.isArray(data.countries)){
-      var out = [];
-      data.countries.forEach(function(c){
-        var rEx = ISO2EX[String(c.iso || "").toUpperCase()] || null;
-        (c.instruments || []).forEach(function(i){
-          out.push(normRow({
-            exchange: rEx, currency: rEx ? CUR[rEx] : "",
-            instrument: i.name, type: "sovereign",
-            coupon: i.coupon, maturity: i.maturity, tenor: i.tenor,
-            yield: i.yield, price: i.price, asOf: i.as_of,
-            source: c.source
-          }));
-        });
-      });
-      return out;
-    }
-    return null;
-  }
-
-  function levelText(lv){
-    if (!lv) return null;
-    var dp = lv.kind === "yld" ? 2 : 3;
-    return Number(lv.v).toLocaleString(undefined, {minimumFractionDigits:0, maximumFractionDigits:dp}) +
-           (lv.kind === "yld" ? "%" : "");
-  }
-  function dash(reason){ return '<span class="bnd-dash" title="' + esc(reason) + '">-</span>'; }
-
-  function renderExSwitch(){
-    $("bndEx").innerHTML = EXES.map(function(e){
-      return '<button type="button" data-ex="' + e + '"' + (e === ex ? ' class="on"' : '') + '>' + e + '</button>';
-    }).join("");
-  }
-
-  function renderEx(){
-    if (!loaded){ $("bndBody").innerHTML = ""; return; }
-    var rows = (rowsFrom(rawData) || []).filter(function(r){ return r.ex === ex; });
-    // Order: sovereign first, then by maturity (undated last), then name.
-    rows.sort(function(a, b){
-      var ta = a.type === "sovereign" ? 0 : 1, tb = b.type === "sovereign" ? 0 : 1;
-      if (ta !== tb) return ta - tb;
-      var ma = a.maturity || "9999-99-99", mb = b.maturity || "9999-99-99";
-      if (ma !== mb) return ma < mb ? -1 : 1;
-      return String(a.instrument).localeCompare(String(b.instrument));
-    });
-    if (!rows.length){
-      $("bndBody").innerHTML = '<div class="bnd-empty"><b>Bond data not available for ' + esc(ex) + '</b></div>';
-      $("bndFoot").textContent = "no bond source for " + ex;
-      return;
-    }
-    $("bndBody").innerHTML = rows.map(function(r){
-      var cpn = r.coupon == null
-        ? dash("the source for this row does not publish a coupon")
-        : '<span class="bnd-num">' + esc(Number(r.coupon).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:3})) + "%</span>";
-      var mat = r.maturity
-        ? '<span class="bnd-num">' + esc(r.maturity) + "</span>"
-        : dash(r.tenor ? ("the source publishes a tenor (" + r.tenor + "), not a maturity date") : "the source does not publish a maturity for this row");
-      var lt = levelText(r.level);
-      var lvl = lt == null
-        ? dash("the source publishes neither a price nor a yield for this row, so it cannot be paper-traded")
-        : '<span class="bnd-lvl">' + esc(lt) + ' <span class="k">' + (r.level.kind === "yld" ? "yld" : "px") + "</span></span>";
-      var sy = (r.symbol && r.symbol !== r.instrument) ? ' <span class="sy">' + esc(r.symbol) + "</span>" : "";
-      return '<div class="bnd-inst" title="' + esc(r.source || "source not stated") + '">' +
-        '<span class="bnd-inm">' + esc(r.instrument) + sy + "</span>" +
-        '<span class="bnd-typ">' + esc(r.type) + "</span>" +
-        "<span>" + cpn + "</span>" +
-        "<span>" + mat + "</span>" +
-        "<span>" + lvl + "</span>" +
-        '<span class="bnd-ccy">' + (r.ccy ? esc(r.ccy) : dash("the row names no currency")) + "</span>" +
-      "</div>";
-    }).join("");
-    $("bndFoot").textContent = rows.length + " instrument" + (rows.length === 1 ? "" : "s") + " on " + ex;
-  }
-
-  function load(){
-    $("bndFoot").textContent = "loading...";
-    // The served site is static; read the published snapshot directly and say so
-    // if it is missing rather than inventing a yield.
-    fetch(BND_ENDPOINT + (BND_ENDPOINT.indexOf("?") < 0 ? "?t=" : "&t=") + Date.now())
-      .then(function(r){ if (!r.ok) throw 0; return r.json(); })
-      .then(function(data){ rawData = data; loaded = true; renderEx(); })
-      .catch(function(){ rawData = null; loaded = true; renderEx(); });
-    loadBondNews();
-  }
-
-  function loadBondNews(){
-    fetch("../../static_data/bot_news_bonds.json")
-      .then(function(r){ if (!r.ok) throw 0; return r.json(); })
-      .then(function(rows){
-        if (!rows || !rows.length) return;
-        var el = $("bndNews");
-        el.innerHTML = "<h5>Fixed income - latest</h5>" +
-          rows.slice(0, 12).map(function(n){
-            var tag = n.exchange ? '<span class="bnd-ntag">' + esc(n.exchange) + "</span>" : "";
-            return '<div class="bnd-nrow"><a href="' + esc(n.url || "#") +
-              '" target="_blank" rel="nofollow noopener">' + esc(n.title) + "</a>" +
-              '<div class="bnd-nmeta"><span>' + esc(n.publisher || "") + "</span><span>" +
-              esc(n.date || "") + "</span>" + tag + "</div></div>";
-          }).join("");
-        el.hidden = false;
-      })
-      .catch(function(){ /* no scan yet - the board still renders */ });
-  }
-
-  $("bndEx").addEventListener("click", function(e){
-    var b = e.target.closest && e.target.closest("button[data-ex]");
-    if (!b) return;
-    ex = b.getAttribute("data-ex");
-    renderExSwitch();
-    renderEx();
-  });
-  $("bndRefresh").addEventListener("click", load);
-
-  window.showBnd = function(){ var el = $("bnd"); if (el) el.scrollIntoView({ behavior:"smooth" }); };
-
-  function init(){ renderExSwitch(); load(); }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
-  else init();
+  if(r.y==null&&h&&h.tr&&h.tr.length){var q=h.tr[h.tr.length-1];if(T(h.last)-T(q[0])<120*DAY){r.y=q[2];r.yOn=q[0]}}
+  r.yrs=r.mat?(T(r.mat)-Date.now())/DAY/365.25:null;
+  // price history: the day's traded average, ending on the price the board shows
+  var p=null;if(h&&!h.yl){p=(h.tr&&h.tr.length>1?h.tr:h.px||[]).map(function(t){return[t[0],t[1]]});if(r.px!=null&&r.on&&p.length){if(p[p.length-1][0]===r.on)p[p.length-1][1]=r.px;else if(p[p.length-1][0]<r.on)p.push([r.on,r.px])}}
+  r.p=p;r.ch=null;if(p&&p.length>1){var ref=null,lim=iso(T(h.last)-30*DAY);for(var i=0;i<p.length;i++)if(p[i][0]<=lim)ref=p[i][1];if(ref&&r.px)r.ch=(r.px/ref-1)*100}
+  return r}
+var KN={ALL:'All',treasury:'Treasury',infrastructure:'Infrastructure',bill:'T-bills',corporate:'Corporate',curve:'Curve'};
+function tabs(){
+  $('ex').innerHTML=EX.map(function(e){return'<button data-e="'+e+'"'+(e===ex?' class="on"':'')+'>'+e+'</button>'}).join('');
+  var have={ALL:1};rows.forEach(function(r){if(r.ex===ex)have[r.kind]=1});if((curve[ex]||[]).length>2)have.curve=1;if(!have[kind])kind='ALL';
+  $('kd').innerHTML=Object.keys(KN).filter(function(k){return have[k]}).map(function(k){return'<button data-k="'+k+'"'+(k===kind?' class="on"':'')+'>'+KN[k]+'</button>'}).join('')}
+var COL=[['name','Bond'],['cp','Coupon'],['mat','Matures'],['px','Price'],['ch','30 days'],['y','Yield']];
+function id(r){return r.sym||r.name}
+function board(){
+  var f=$('q').value.trim().toLowerCase();
+  var L=rows.filter(function(r){return r.ex===ex&&(kind==='ALL'||kind==='curve'||r.kind===kind)&&(!f||(r.name+' '+r.sym+' '+r.mat).toLowerCase().indexOf(f)>=0)});
+  var k=sort.k,d=sort.d;L.sort(function(a,b){var ha=a.px!=null||a.y!=null,hb=b.px!=null||b.y!=null;if(ha!==hb)return ha?-1:1;var x=a[k],y=b[k];if(x==null||x==='')return 1;if(y==null||y==='')return-1;return(x<y?-1:x>y?1:0)*d});
+  if(!L.length){$('list').innerHTML='<div class="no">No bond matches.</div>';return L}
+  var cut=false;
+  $('list').innerHTML='<table><thead><tr>'+COL.map(function(c){return'<th data-s="'+c[0]+'"'+(k===c[0]?' class="on"':'')+'>'+c[1]+(k===c[0]?(d>0?' ▴':' ▾'):'')+'</th>'}).join('')+'</tr></thead><tbody>'+L.map(function(r){
+    var s='';if(!cut&&r.px==null&&r.y==null){cut=true;s='<tr class="sec"><td colspan="6">LISTED, NOT TRADED YET</td></tr>'}
+    return s+'<tr tabindex="0" data-i="'+esc(id(r))+'"'+(sel&&id(sel)===id(r)?' class="on"':'')+'><td title="'+esc(r.name)+'">'+esc(r.name)+'</td><td>'+(r.cp!=null?n(r.cp,2)+'%':'')+'</td><td>'+(r.mat||esc(r.ten))+'</td><td>'+n(r.px,2)+'</td><td class="'+(r.ch>0?'up':r.ch<0?'dn':'')+'">'+(r.ch==null?'':(r.ch>0?'+':'')+n(r.ch,2)+'%')+'</td><td'+(r.yOn?' class="q" title="Yield when last traded, '+dmy(r.yOn)+'"':'')+'>'+(r.y==null?'':n(r.y,2)+'%')+'</td></tr>'}).join('')+'</tbody></table>';
+  return L}
+function line(P,unit,label){
+  if(P.length<2)return'';
+  var W=600,H=170,l=6,r=46,t=14,b=18,x0=T(P[0][0]),x1=T(P[P.length-1][0]),v=P.map(function(p){return p[1]}),lo=Math.min.apply(0,v),hi=Math.max.apply(0,v),g=(hi-lo)*.08||1;lo-=g;hi+=g;
+  var X=function(d){return l+(T(d)-x0)/(x1-x0)*(W-l-r)},Y=function(q){return t+(hi-q)/(hi-lo)*(H-t-b)};
+  var d='M'+P.map(function(p,i){var a=X(p[0]).toFixed(1),c=Y(p[1]).toFixed(1);return i?'H'+a+'V'+c:a+','+c}).join('');
+  var g3=[0,.5,1].map(function(f){var q=lo+g+(hi-lo-2*g)*f;return'<line x1="'+l+'" x2="'+(W-r)+'" y1="'+Y(q)+'" y2="'+Y(q)+'" stroke="#2c2c30" stroke-width=".7"/><text x="'+(W-r+5)+'" y="'+(Y(q)+4)+'" fill="#999" font-size="11">'+n(q,unit==='%'?2:1)+'</text>'}).join('');
+  return'<svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" role="img" aria-label="'+esc(label)+'">'+g3+'<path d="'+d+'" fill="none" stroke="#33e29a" stroke-width="1.6" vector-effect="non-scaling-stroke"/><line id="cur" y1="'+t+'" y2="'+(H-b)+'" stroke="#808080" stroke-width=".8" visibility="hidden"/><text x="'+l+'" y="'+(H-4)+'" fill="#999" font-size="11">'+dmy(P[0][0])+'</text><text x="'+(W-r)+'" y="'+(H-4)+'" fill="#999" font-size="11" text-anchor="end">'+dmy(P[P.length-1][0])+'</text></svg><div class="tip" id="tip"></div>'}
+function series(r){
+  var h=r.h;if(!h)return[];var P;
+  if(mode==='y')P=h.yl?h.yl.slice():(h.tr||[]).filter(function(t){return t[2]!=null}).map(function(t){return[t[0],t[2]]});
+  else P=(r.p||[]).slice();
+  if(!P.length)return P;var end=h.last||P[P.length-1][0];if(P[P.length-1][0]<end)P.push([end,P[P.length-1][1]]);
+  var back={'3M':91,'6M':182,'1Y':365,'MAX':9999}[span],from=iso(T(end)-back*DAY),prior=null,out=[];
+  P.forEach(function(p){if(p[0]<from)prior=p;else out.push(p)});if(prior&&(!out.length||out[0][0]>from))out.unshift([from,prior[1]]);return out}
+function hover(P,unit){var c=document.querySelector('.ch'),svg=c&&c.querySelector('svg');if(!svg)return;var tip=$('tip'),cur=$('cur');
+  function at(e){var b=svg.getBoundingClientRect(),f=((e.clientX-b.left)/b.width*600-6)/548;f=Math.max(0,Math.min(1,f));var t=T(P[0][0])+f*(T(P[P.length-1][0])-T(P[0][0])),q=P[0];P.forEach(function(p){if(T(p[0])<=t)q=p});tip.textContent=dmy(iso(t))+'  '+n(q[1],2)+unit;cur.setAttribute('x1',6+f*548);cur.setAttribute('x2',6+f*548);cur.setAttribute('visibility','visible')}
+  c.onpointermove=at;c.onpointerleave=function(){tip.textContent='';cur.setAttribute('visibility','hidden')}}
+function curveView(){
+  var D=rows.filter(function(r){return r.ex===ex&&r.y!=null&&r.yrs>0.05&&r.kind!=='corporate'&&r.ccy===CUR[ex]});
+  var P=(curve[ex]||[]).slice();
+  if(ex==='NSE'){P=[];[[.05,1.5],[1.5,3],[3,5],[5,7],[7,10],[10,14],[14,19],[19,31]].forEach(function(b){var g=D.filter(function(r){return r.kind==='treasury'&&!r.yOn&&r.yrs>=b[0]&&r.yrs<b[1]});if(g.length<2)return;var md=function(k){var v=g.map(function(r){return r[k]}).sort(function(a,b){return a-b}),m=v.length>>1;return v.length%2?v[m]:(v[m-1]+v[m])/2};P.push([md('yrs'),md('y')])})}
+  P.sort(function(a,b){return a[0]-b[0]});
+  var all=P.concat(D.map(function(r){return[r.yrs,r.y]})),W=600,H=300,mx=Math.max.apply(0,all.map(function(p){return p[0]})),v=all.map(function(p){return p[1]}),lo=Math.min.apply(0,v)-.4,hi=Math.max.apply(0,v)+.4;
+  var X=function(t){return 8+Math.sqrt(t/mx)*(W-60)},Y=function(q){return 12+(hi-q)/(hi-lo)*(H-34)};
+  var ticks=[.25,1,2,5,10,20,30].filter(function(t){return t<=mx*1.02});
+  $('det').innerHTML='<div class="nm">'+ex+' yield curve</div><div class="sub">Government borrowing cost by years to maturity. '+(ex==='NSE'?'Each dot is a listed bond; the line is the middle treasury yield in each maturity band.':'The line is the market curve; each dot is a listed bond or bill.')+'</div><div class="ch" style="height:300px;margin-top:10px"><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Yield curve">'+[0,.5,1].map(function(f){var q=lo+.4+(hi-lo-.8)*f;return'<line x1="8" x2="548" y1="'+Y(q)+'" y2="'+Y(q)+'" stroke="#2c2c30" stroke-width=".7"/><text x="553" y="'+(Y(q)+4)+'" fill="#999" font-size="11">'+n(q,1)+'%</text>'}).join('')+ticks.map(function(t){return'<text x="'+X(t)+'" y="'+(H-4)+'" fill="#999" font-size="11" text-anchor="middle">'+(t<1?'3m':t+'y')+'</text>'}).join('')+'<path d="M'+P.map(function(p){return X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)}).join('L')+'" fill="none" stroke="#33e29a" stroke-width="1.8"/>'+D.map(function(r){return'<circle data-i="'+esc(id(r))+'" cx="'+X(r.yrs)+'" cy="'+Y(r.y)+'" r="4" fill="'+(r.kind==='infrastructure'?'#f5c542':'#eaeaeb')+'" style="cursor:pointer"><title>'+esc(r.name)+'  '+n(r.y,2)+'%</title></circle>'}).join('')+'</svg></div><div class="sub">'+(ex==='NSE'?'White: treasury bonds. Gold: infrastructure bonds, whose interest is free of tax.':'')+'</div>'}
+function detail(){
+  if(kind==='curve')return curveView();
+  var r=sel;if(!r){$('det').innerHTML='<div class="no">Pick a bond.</div>';return}
+  var hasPx=r.p&&r.p.length>1,hasY=r.h&&(r.h.yl||r.h.tr&&r.h.tr.length>1);
+  if(mode==='px'&&!hasPx&&hasY)mode='y';if(mode==='y'&&!hasY)mode='px';
+  var P=series(r),unit=mode==='y'?'%':'',on=r.on||iso(Date.now()),bill=r.kind==='bill',cp=r.cp&&r.mat&&T(r.mat)>Date.now()?price(r,r.y||10,iso(Date.now())):null,last=r.h&&r.h.tr&&r.h.tr[r.h.tr.length-1];
+  var KV=[];function kv(a,b){if(b!=null&&b!=='')KV.push('<div><i>'+a+'</i><span>'+b+'</span></div>')}
+  kv('Coupon',r.cp!=null?n(r.cp,3)+'% a year':r.h&&r.h.floating?'Floating':'');kv('Matures',dmy(r.mat));kv('Time left',r.yrs==null?'':r.yrs>=1?n(r.yrs,1)+' years':Math.round(r.yrs*365)+' days');
+  kv('Issued',r.h&&dmy(r.h.issued));kv('Next coupon',cp?dmy(iso(cp.next)):'');kv('Coupons left',cp?cp.n:'');kv('Interest built up',cp?n(cp.acc,2)+' per 100':'');
+  kv('Coupon over price',r.cp&&r.px?n(r.cp/r.px*100,2)+'%':'');kv('In issue',r.h&&r.h.size?r.ccy+' '+n(r.h.size/1000,1)+'bn':'');
+  if(last){kv('Last traded',dmy(last[0]));kv('Value that day',r.ccy+' '+n(last[3]/1e6,1)+'m')}
+  if(parts(r))kv('Tax on interest','None');kv('ISIN',/^[A-Z]{2}[A-Z0-9]{10}$/.test(r.sym)?r.sym:'');
+  var can=r.px!=null||bill&&r.y;
+  $('det').innerHTML='<div class="h" style="margin-top:0"><div><div class="nm" style="color:var(--tx)">'+esc(r.name)+'</div><div class="sub">'+KN[r.kind]+' · '+r.ccy+(r.on?' · '+dmy(r.on):r.px!=null?' · price date not given':'')+'</div></div>'+(can&&r.ccy===CUR[r.ex]?'<button class="buy" id="tr">Trade</button>':'')+'</div>'+
+  '<div class="big">'+(r.px!=null?'<div><b>'+n(r.px,3)+'</b> <span>'+(r.pxc?'price per 100, worked out from the yield':'price per 100')+'</span></div>':'')+(r.y!=null?'<div><b>'+n(r.y,2)+'%</b> <span>yield'+(r.yOn?' when last traded, '+dmy(r.yOn):'')+'</span></div>':'')+(r.ch!=null?'<div class="'+(r.ch>=0?'up':'dn')+'">'+(r.ch>0?'+':'')+n(r.ch,2)+'% <span>30 days</span></div>':'')+'</div>'+
+  (P.length>1?'<div class="bar"><div class="tabs">'+(hasPx?'<button data-m="px"'+(mode==='px'?' class="on"':'')+'>Price</button>':'')+(hasY?'<button data-m="y"'+(mode==='y'?' class="on"':'')+'>Yield</button>':'')+'</div><div class="tabs">'+['3M','6M','1Y','MAX'].map(function(s){return'<button data-p="'+s+'"'+(s===span?' class="on"':'')+'>'+s+'</button>'}).join('')+'</div></div><div class="ch">'+line(P,unit,r.name+' '+(mode==='y'?'yield':'price'))+'</div>':'')+
+  '<div class="kv">'+KV.join('')+'</div>'+(can&&(r.cp||bill)?'<div class="h">WHAT IT PAYS</div><div class="kv calc" id="calc"></div>':'');
+  if(P.length>1)hover(P,unit);if($('calc')){calc(true)}
+  if($('tr'))$('tr').onclick=function(){try{parent.postMessage({type:'mx-open',cmd:'TRADE',ex:r.ex,sym:r.sym||r.name},location.origin)}catch(e){}}}
+function calc(first){
+  var r=sel,h='',o=[];if(r.kind==='bill'){var d=parseInt(r.ten)||parseInt(r.name)||0;if(r.mat)d=Math.round((T(r.mat)-Date.now())/DAY);var c=face/(1+r.y/100*d/365);o=[['You pay',c],['You get back',face],['Interest earned',face-c]]}
+  else{var a=price(r,r.y||10,iso(Date.now())),cost=face*(r.px+a.acc)/100;o=[['You pay',cost],['Each coupon',face*r.cp/200],['Interest a year',face*r.cp/100]];if(!parts(r))o.push(['Interest to maturity',face*r.cp/200*a.n],['Repaid at maturity',face])}
+  h=o.map(function(x){return'<div><i>'+x[0]+'</i><span>'+n(x[1],0)+'</span></div>'}).join('');
+  if(first){$('calc').innerHTML='<div><i>Face value, '+r.ccy+'</i><input id="fv" inputmode="numeric" value="'+n(face,0)+'" aria-label="Face value"></div><div id="co" style="display:contents">'+h+'</div>';$('fv').oninput=function(){face=Math.min(1e12,Math.max(0,parseFloat(this.value.replace(/[^\d.]/g,''))||0));calc()};$('fv').onblur=function(){this.value=n(face,0)}}else $('co').innerHTML=h}
+function pick(i){var hit=rows.filter(function(r){return r.ex===ex&&id(r)===i})[0];if(!hit)return;sel=hit;if(kind==='curve')kind='ALL';tabs();board();detail()}
+function all(first){tabs();var L=board();if(first||!sel||sel.ex!==ex)sel=L.filter(function(r){return r.p&&r.p.length>40&&r.yrs>5&&!parts(r)})[0]||L[0]||null;board();detail()}
+document.addEventListener('click',function(e){var t=e.target.closest('[data-e],[data-k],[data-s],[data-i],[data-m],[data-p]');if(!t)return;var d=t.dataset;
+  if(d.e){ex=d.e;kind='ALL';sel=null;$('q').value='';all(true)}else if(d.k){kind=d.k;tabs();board();detail()}else if(d.s){sort={k:d.s,d:sort.k===d.s?-sort.d:1};board()}else if(d.i)pick(d.i);else if(d.m){mode=d.m;detail()}else if(d.p){span=d.p;detail()}});
+document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.i)pick(e.target.dataset.i)});
+$('q').oninput=function(){board()};
+function get(u){return fetch(u+'?t='+Date.now()).then(function(r){if(!r.ok)throw 0;return r.json()})}
+Promise.all([get(Q.get('bonds')||'../../static_data/bonds.json'),get('../../static_data/bond_history.json').catch(function(){return{}})]).then(function(d){
+  hist=d[1];(d[0].rows||[]).forEach(function(x){var m=/\(constant maturity\)/.test(x.instrument)&&/(\d+) (month|year)/.exec(x.instrument);if(m){(curve[x.exchange]=curve[x.exchange]||[]).push([m[2]==='month'?m[1]/12:+m[1],x.yield]);return}rows.push(norm(x))});
+  all(true);var s=Q.get('sym');if(s)pick(s)}).catch(function(){$('list').innerHTML='<div class="no">Bond prices did not load. Close and reopen the panel.</div>'});
+window.showBnd=function(){};
 })();
 </script>
 </body>
