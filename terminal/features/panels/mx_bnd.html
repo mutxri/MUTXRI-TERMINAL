@@ -10,7 +10,7 @@
   yield is shown only where a trade printed one.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261225060709';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225060709';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261225082138';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225082138';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -64,7 +64,7 @@ td:first-child{max-width:190px;overflow:hidden;text-overflow:ellipsis}
   </div>
   <div class="main"><div class="list" id="list"></div><div class="det" id="det"></div></div>
 </div>
-<script src="_fresh.js?v=20261225060709"></script>
+<script src="_fresh.js?v=20261225082138"></script>
 <script>
 (function(){
 "use strict";
@@ -77,13 +77,15 @@ function n(v,d){return v==null||!isFinite(v)?'':Number(v).toLocaleString('en-US'
 var DAY=864e5;function T(s){return Date.parse(s+'T00:00:00Z')}function iso(t){return new Date(t).toISOString().slice(0,10)}
 function dmy(s){if(!s)return'';var d=new Date(T(s));return d.getUTCDate()+' '+'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getUTCMonth()]+' '+d.getUTCFullYear()}
 // Coupon dates, counted back from maturity. Kenya counts 182 days; elsewhere it is six calendar months.
-function sched(r,on){var L=[],m=T(r.mat),s=T(on),k=0,d=m;while(d>s&&k<200){L.push(d);k++;if(r.ex==='NSE')d=m-k*182*DAY;else{var x=new Date(m);x.setUTCMonth(x.getUTCMonth()-6*k);d=+x}}L.reverse();return{next:L,prev:d}}
+function sched(r,on){var L=[],m=T(r.mat),s=T(on),k=0,d=m;while(d>s&&k<200){L.push(d);k++;if(r.ex==='NSE'&&!r.cal)d=m-k*182*DAY;else{var x=new Date(m);x.setUTCMonth(x.getUTCMonth()-6*k);d=+x}}L.reverse();return{next:L,prev:d}}
 function price(r,y,on){var S=sched(r,on),L=S.next,w=(L[0]-T(on))/(L[0]-S.prev),v=1/(1+y/200),c=r.cp/2,p=0;for(var i=0;i<L.length;i++)p+=c*Math.pow(v,i+w);p+=100*Math.pow(v,L.length-1+w);var a=c*(1-w);return{clean:p-a,acc:a,next:L[0],n:L.length}}
 function ytm(r,px,on){var a=.01,b=80,m;for(var i=0;i<60;i++){m=(a+b)/2;if(price(r,m,on).clean>px)a=m;else b=m}return m}
 function parts(r){return r.kind==='infrastructure'}
 function norm(x){
   var r={ex:x.exchange,ccy:x.currency||CUR[x.exchange],name:String(x.instrument||'').replace(/\s*\((Re-?opened)\)/i,''),sym:x.symbol||'',cp:x.coupon,mat:/^\d{4}-\d\d-\d\d/.test(x.maturity||'')?x.maturity.slice(0,10):'',px:x.price,y:x.yield,on:x.asOf||'',ten:x.tenor||'',type:x.type};
   var h=(hist[r.ex]||{})[r.sym]||(hist[r.ex]||{})[r.name];r.h=h||null;
+  // a company bond issued and maturing on the same day of the month pays on those calendar dates
+  r.cal=!!(h&&h.issued&&h.matures&&h.kind!=='sovereign'&&h.kind!=='infrastructure'&&h.issued.slice(8)===h.matures.slice(8));
   r.kind=/bill|NTB/i.test(r.name)?'bill':h&&h.kind==='infrastructure'||/^IFB/.test(r.name)?'infrastructure':/corp/.test(r.type)?'corporate':'treasury';
   if(h&&h.name&&r.ex!=='JSE')r.name=h.name;
   if(r.name===r.name.toUpperCase()&&r.kind==='corporate'&&r.ex==='NSE')r.name=r.name.toLowerCase().replace(/(^|[\s&(])[a-z]/g,function(c){return c.toUpperCase()}).replace(/Plc|Iabs|Fxd|Kmrc|\bSn\b/g,function(c){return c.toUpperCase()}).replace('I&m','I&M');
@@ -96,7 +98,7 @@ function norm(x){
   r.yrs=r.mat?(T(r.mat)-Date.now())/DAY/365.25:null;
   // price history: the day's traded average, ending on the price the board shows
   var p=null;if(h&&!h.yl){p=(h.tr&&h.tr.length>1?h.tr:h.px||[]).map(function(t){return[t[0],t[1]]});if(r.px!=null&&r.on&&p.length){if(p[p.length-1][0]===r.on)p[p.length-1][1]=r.px;else if(p[p.length-1][0]<r.on)p.push([r.on,r.px])}}
-  r.p=p;r.ch=null;if(p&&p.length>1){var ref=null,lim=iso(T(h.last)-30*DAY);for(var i=0;i<p.length;i++)if(p[i][0]<=lim)ref=p[i][1];if(ref&&r.px)r.ch=(r.px/ref-1)*100}
+  r.p=p;r.ch=null;if(p&&p.length>1){var ref=null,lim=iso(T(h.last||p[p.length-1][0])-30*DAY);for(var i=0;i<p.length;i++)if(p[i][0]<=lim)ref=p[i][1];if(ref&&r.px)r.ch=(r.px/ref-1)*100}
   return r}
 var KN={ALL:'All',treasury:'Treasury',infrastructure:'Infrastructure',bill:'T-bills',corporate:'Corporate',curve:'Curve'};
 function tabs(){
