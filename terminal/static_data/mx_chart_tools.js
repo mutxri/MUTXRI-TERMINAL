@@ -337,6 +337,98 @@
     host.appendChild(ov);
     H.overlay = ov; H.svg = svg;
 
+    /* --- the pointer ---
+     * One crosshair for every tool. The chart's own went blank as soon as a
+     * drawing tool was armed, because the overlay takes the mouse, and the
+     * system cross is nearly invisible on black. This one is painted here and
+     * reads the same snap() the drawings do, so with the magnet on it shows
+     * the exact open, high, low or close the next point will land on. */
+    var cur = document.createElementNS(SVG_NS, "svg");
+    cur.setAttribute("width", "100%"); cur.setAttribute("height", "100%");
+    cur.setAttribute("class", "mxta-pointer");
+    cur.style.cssText = "position:absolute;inset:0;display:block;overflow:hidden;pointer-events:none;";
+    ov.appendChild(cur);
+    H.pt = null; H.pointer = null;
+    function fmtP(p) { return Math.abs(p) >= 1000 ? p.toLocaleString(undefined, { maximumFractionDigits: 2 }) : p.toFixed(2); }
+    function clearPointer() { H.pt = null; H.pointer = null; while (cur.firstChild) cur.removeChild(cur.firstChild); }
+    function paintPointer() {
+      while (cur.firstChild) cur.removeChild(cur.firstChild);
+      H.pointer = null;
+      if (!H.pt || !H.chart || !H.series) return;
+      var w = host.clientWidth, h = host.clientHeight, sw = 0, th = 0, ph = h;
+      try { sw = H.chart.priceScale("right").width(); } catch (e) {}
+      try { th = H.chart.timeScale().height(); } catch (e) {}
+      try { ph = H.chart.panes()[0].getHeight(); } catch (e) { ph = h - th; }
+      var pw = w - sw, x = H.pt.x, y = H.pt.y;
+      if (x < 0 || y < 0 || x > pw || y > h - th) return;
+      var inPrice = y <= ph, a = inPrice ? snap(x, y) : null, at = a ? xyOf(a) : null;
+      var gx = x, gy = y;
+      if (!a) { var a2 = snap(x, 1), t2 = a2 ? xyOf(a2) : null; if (t2) gx = t2.x; if (a2) a = { t: a2.t, p: null }; }
+      else if (at) { gx = at.x; if (H.magnet) gy = at.y; }
+      var erase = H.tool === "erase", col = H.magnet && inPrice ? "#33e29a" : "#b5b6b8";
+      function ln(x1, y1, x2, y2) {
+        cur.appendChild(el("line", { x1: x1, y1: y1, x2: x2, y2: y2, stroke: "#8b8c90", "stroke-width": 1,
+          "stroke-dasharray": "4,4", "shape-rendering": "crispEdges" }));
+      }
+      if (!erase) { ln(gx, 0, gx, h - th); ln(0, gy, pw, gy); }
+      function tag(tx, ty, txt, anchor) {
+        var wd = txt.length * 6.1 + 10, lx = anchor === "mid" ? Math.max(0, Math.min(pw - wd, tx - wd / 2)) : tx;
+        cur.appendChild(el("rect", { x: lx, y: ty, width: anchor === "mid" ? wd : Math.max(wd, sw), height: 17, fill: "#e6e7e9" }));
+        var t = el("text", { x: lx + 5, y: ty + 12, fill: "#0b0b0c", "font-size": 10, "font-family": "Oxygen Mono, monospace" });
+        t.textContent = txt; cur.appendChild(t);
+      }
+      if (a) tag(gx, h - th + 1, String(a.t).slice(0, 10), "mid");
+      if (a && a.p != null) tag(pw, Math.max(0, gy - 8.5), fmtP(a.p), "end");
+      /* where the point will land */
+      if (H.magnet && at && inPrice && !erase) {
+        cur.appendChild(el("circle", { cx: gx, cy: gy, r: 4.5, fill: "#0e0e0e", stroke: "#33e29a", "stroke-width": 1.6 }));
+        var bar = H.bars[timeIndex(a.t) - offset()], nm = "";
+        if (bar) nm = a.p === Number(bar.h) ? "HIGH" : a.p === Number(bar.l) ? "LOW" : a.p === Number(bar.c) ? "CLOSE" : a.p === Number(bar.o) ? "OPEN" : "";
+        if (nm) {
+          var nt = el("text", { x: gx + 9 + 34 > pw ? gx - 9 : gx + 9, y: gy > 22 ? gy - 9 : gy + 17, fill: "#33e29a", "font-size": 10, "font-weight": 700,
+            "text-anchor": gx + 43 > pw ? "end" : "start", "font-family": "Oxygen Mono, monospace", "paint-order": "stroke", stroke: "#0e0e0e", "stroke-width": 3 });
+          nt.textContent = nm; cur.appendChild(nt);
+        }
+      }
+      /* the hand itself: a cross with a dark edge, or the eraser's square */
+      if (erase) {
+        var hit = hitTest(x, y);
+        cur.appendChild(el("rect", { x: x - 6, y: y - 6, width: 12, height: 12, fill: hit ? "#f87171" : "none", "fill-opacity": .35,
+          stroke: hit ? "#f87171" : "#f4f5f6", "stroke-width": 1.5 }));
+      } else {
+        var d = "M" + (x - 9) + " " + y + "H" + (x - 3) + "M" + (x + 3) + " " + y + "H" + (x + 9) +
+                "M" + x + " " + (y - 9) + "V" + (y - 3) + "M" + x + " " + (y + 3) + "V" + (y + 9);
+        cur.appendChild(el("path", { d: d, stroke: "#000", "stroke-width": 4, fill: "none", opacity: .75 }));
+        cur.appendChild(el("path", { d: d, stroke: H.tool === "none" ? "#ffffff" : "#33e29a", "stroke-width": 1.8, fill: "none" }));
+      }
+      H.pointer = { x: gx, y: gy, t: a ? a.t : null, p: a ? a.p : null };
+    }
+    function hostMove(ev) {
+      if (ev.pointerType === "touch" && H.tool === "none") return;
+      H.pt = localPoint(ev);
+      paintPointer();
+      var free = H.pointer && !H.handle;
+      host.style.cursor = free ? "none" : "";
+      ov.classList.toggle("mxta-free", !!free);
+      /* the readout at the top left follows the bar under the pointer while a
+       * tool is armed too */
+      if (H.tool !== "none" && H.pointer && H.pointer.t != null) {
+        if (opts.onPointer) opts.onPointer(H.pointer.t);
+      }
+    }
+    function hostLeave() {
+      if (H.drag || H.handle) return;
+      clearPointer(); host.style.cursor = "";
+    }
+    host.addEventListener("pointermove", hostMove, true);
+    host.addEventListener("pointerdown", hostMove, true);
+    host.addEventListener("pointerleave", hostLeave);
+    if (!document.getElementById("mxtaCss")) {
+      var st = document.createElement("style"); st.id = "mxtaCss";
+      st.textContent = ".mxta-free,.mxta-free ~ *,.mxta-overlay.mxta-free{cursor:none!important}";
+      document.head.appendChild(st);
+    }
+
     /* --- geometry --- */
     function timeIndex(t) {
       var key = String(t);
@@ -737,6 +829,7 @@
       }
       var a = snap(pt.x, pt.y);
       if (!a) return;
+      if (H.drag && H.drag.second) { H.drag.preview.b = a; redraw(); return; }
       if (H.tool === "hline" || H.tool === "vline") {
         commit({ type: H.tool, a: a, b: null });
         return;
@@ -768,7 +861,7 @@
       if (H.tool === "none") return;
       if (H.tool === "erase") {
         var p0 = localPoint(ev);
-        ov.style.cursor = hitTest(p0.x, p0.y) ? "pointer" : "crosshair";
+        ov.style.cursor = "none";
         return;
       }
       if (!H.drag) return;
@@ -810,6 +903,10 @@
       }
       if (far && b && (String(b.t) !== String(a.t) || Number(b.p) !== Number(a.p))) {
         commit({ type: d.preview.type, a: a, b: b });
+      } else if (!d.second) {
+        /* A click without a drag plants the first end and the line follows the
+         * pointer until the second click, the way TradingView draws. */
+        d.second = true; H.drag = d; redraw();
       } else {
         redraw();
       }
@@ -817,7 +914,7 @@
 
     function bindOverlay(on) {
       ov.style.pointerEvents = on ? "auto" : "none";
-      ov.style.cursor = on ? (H.tool === "erase" ? "pointer" : "crosshair") : "default";
+      ov.style.cursor = on ? "none" : "default";
       if (on) {
         ov.addEventListener("pointerdown", onDown);
         ov.addEventListener("pointermove", onMove);
@@ -882,7 +979,7 @@
       } catch (e) { moved = true; }
       H.handle = null; H.handleFrom = null;
       try { svg.releasePointerCapture(ev.pointerId); } catch (e) {}
-      ov.style.cursor = H.tool === "none" ? "default" : (H.tool === "erase" ? "pointer" : "crosshair");
+      ov.style.cursor = H.tool === "none" ? "default" : "none";
       paint();
       if (moved) {
         save();
@@ -895,6 +992,7 @@
     svg.addEventListener("pointercancel", handleUp);
 
     function onKey(ev) {
+      if (ev.key === "Escape" && H.drag) { H.drag = null; redraw(); ev.stopPropagation(); return; }
       if (ev.key === "Escape" && H.tool !== "none") {
         H.setTool("none");
         ev.stopPropagation();
@@ -904,7 +1002,7 @@
     function tsSub() {
       if (!H.chart) return;
       if (H.tsHandler) { try { H.chart.timeScale().unsubscribeVisibleLogicalRangeChange(H.tsHandler); } catch (e) {} }
-      H.tsHandler = function () { paint(); };
+      H.tsHandler = function () { paint(); paintPointer(); };
       try { H.chart.timeScale().subscribeVisibleLogicalRangeChange(H.tsHandler); } catch (e) {}
     }
 
@@ -925,7 +1023,7 @@
     H.toolName = function () { return H.tool; };
     /* Each returns the state it left behind, so a caller can paint its button
      * from the answer instead of keeping a second copy of the truth. */
-    H.setMagnet = function (on) { H.magnet = !!on; return H.magnet; };
+    H.setMagnet = function (on) { H.magnet = !!on; paintPointer(); return H.magnet; };
     H.magnetOn = function () { return !!H.magnet; };
     H.setLocked = function (on) {
       H.locked = !!on;
@@ -1002,6 +1100,10 @@
       svg.removeEventListener("pointermove", handleMove);
       svg.removeEventListener("pointerup", handleUp);
       svg.removeEventListener("pointercancel", handleUp);
+      host.removeEventListener("pointermove", hostMove, true);
+      host.removeEventListener("pointerdown", hostMove, true);
+      host.removeEventListener("pointerleave", hostLeave);
+      host.style.cursor = "";
       H.handle = null; H.handleFrom = null;
       if (H.tsHandler && H.chart) { try { H.chart.timeScale().unsubscribeVisibleLogicalRangeChange(H.tsHandler); } catch (e) {} }
       H.tsHandler = null;
