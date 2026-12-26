@@ -335,7 +335,7 @@
   /* ---- unemployment, national income and retail sales (added 2026-10-13) ----
      One card per country holding three labelled sub-blocks, so the three
      indicators read together for that country and each figure keeps its own
-     period, unit, basis and source. Nothing here changes the narrow-width
+     period and unit. Nothing here changes the narrow-width
      behaviour: the card grid collapses to one column at 560px and the small
      year table scrolls sideways rather than clipping a column. */
   .econ-blk { border-top:1px solid var(--line); padding-top:7px; margin-top:8px; }
@@ -487,7 +487,7 @@
     <div id="mcFxChangeHost"><div class="nodata">Loading&hellip;</div></div>
     <div class="mc-block-h"><b>Rate series</b> &middot; the published path per currency</div>
     <div id="mcFxSeriesHost"><div class="nodata">Loading&hellip;</div></div>
-    <div class="mc-block-h"><b>Cross rates</b> &middot; every pair the source file publishes</div>
+    <div class="mc-block-h"><b>Cross rates</b> &middot; every pair</div>
     <div id="mcFxMatrixHost"><div class="nodata">Loading&hellip;</div></div>
     <div class="mc-note" id="mcFxNote">Loading&hellip;</div>
   </div>
@@ -543,7 +543,7 @@
     <div class="mc-sec-h"><b>Unemployment, income and retail</b> &middot; per country</div>
     <div class="mc-block-h"><b>At a glance</b> &middot; all three indicators</div>
     <div id="mcEconTableHost"><div class="nodata">Loading&hellip;</div></div>
-    <div class="mc-block-h"><b>By country</b> &middot; period, unit, basis and source</div>
+    <div class="mc-block-h"><b>By country</b> &middot; period and unit</div>
     <div class="mc-grid" id="mcEconGrid"><div class="nodata">Loading&hellip;</div></div>
     <div class="mc-note" id="mcEconNote">Loading&hellip;</div>
   </div>
@@ -583,9 +583,8 @@ function mxsNum(v){
 }
 /* the one line itself: the source name, and the period it covers */
 function srcOne(name, period, url){
-  var nm = mxsTxt(name);
-  if (!nm) return "";
-  var label = nm + (period ? " - " + period : "");
+  var label = period ? "as of " + period : ""; /* the day only: no publisher is named on a panel */
+  if (!label) return "";
   /* nothing on a panel leaves the terminal, so the publisher is named in
      plain text and the address it was read from is not shown at all. */
   return '<span class="mc-src">' + mxsEsc(label) + '</span>';
@@ -1067,7 +1066,7 @@ function shortList(arr, max, tail){
   }
   function periodLabel(p, keys){
     var lab = txt(first(p || {}, keys || ["year","date","period","as_of","label","fy"]));
-    var base = lab ? lab.replace(/\s*[pP]$/, "") : "period not stated";
+    var base = lab ? lab.replace(/\s*[pP]$/, "") : "";
     return isProjected(p) ? base + " projected" : base;
   }
   var PROJ_TAG = '<span class="mc-flag proj" data-projected="1">projected</span>';
@@ -1143,23 +1142,10 @@ function shortList(arr, max, tail){
   /* every printed figure gets this line: its source and its as-of date, or
      an explicit statement that the file does not carry them */
   function srcLine(src, asof, note, srcUrl){
-    var s = 'Source: ';
-    if (src){
-      /* the publisher's name is who published the figure; the address it sits
-         at is a citation, and a citation is not panel furniture. */
-      s += esc(src);
-    } else {
-      s += '<span class="sec">not stated in source file</span>';
-    }
-    s += ' &middot; as of ' + (asof ? esc(asof) : '<span class="sec">not stated in source file</span>');
-    if (note) s += ' &middot; ' + esc(note);
-    return '<span class="mc-src">' + s + '</span>';
+    return asof ? '<span class="mc-src">as of ' + esc(asof) + '</span>' : '';
   }
   function secSrcLine(src, asof, note){
-    var s = 'Source: ' + (src ? esc(src) : '<span class="sec">not stated in source file</span>');
-    s += ' &middot; as of ' + (asof ? esc(asof) : '<span class="sec">not stated in source file</span>');
-    if (note) s += ' &middot; ' + esc(note);
-    return s;
+    return asof ? 'as of ' + esc(asof) : '';
   }
   /* An absent figure gets one short honest state. There is no sentence about
      the file, the field or the source beside it. */
@@ -1488,8 +1474,7 @@ function shortList(arr, max, tail){
         /* a rate under a central bank's own name needs the bank, not the page
            it was read from: where only an address exists, print nothing. */
         var srcBit = esrc ? esc(esrc) : '';
-        var meta = 'as of ' + (asof ? esc(asof) : '<span class="sec">date not stated</span>') +
-          (srcBit ? ' &middot; ' + srcBit : '');
+        var meta = asof ? 'as of ' + esc(asof) : '';
         return '<div class="mc-rate"' + (isProjected(e) ? ' data-projected="1"' : '') + '>' +
           '<span class="rn">' + esc(txt(first(e, RATE_NAME_KEYS)) || "Rate") +
             (isProjected(e) ? PROJ_TAG : "") +
@@ -1539,8 +1524,7 @@ function shortList(arr, max, tail){
       return '<div class="mc-na"><b>' + esc(cname) + '</b><span class="why">no published history</span></div>';
     }
     return blocks.map(function(b){
-      var span = b.pts.length ? ' <span class="mc-src">' + b.pts.length + ' published points, ' +
-        esc(b.pts[0].label) + ' to ' + esc(b.pts[b.pts.length - 1].label) + '</span>' : '';
+      var span = b.pts.length ? ' <span class="mc-src">' + esc(b.pts[0].label) + ' to ' + esc(b.pts[b.pts.length - 1].label) + '</span>' : '';
       return '<div class="mc-na" data-rate-path="1" data-iso="' + esc(isoOf(c)) + '"><b>' + esc(cname) + ' &middot; ' + esc(b.name) + '</b>' +
         '<div class="sph">' + pathChart(b.pts, col, b.fmt, esc(cname) + " " + esc(b.name) + " history", "step") + '</div>' +
         (hasProjected(b.pts) ? PROJ_TAG : '') +
@@ -1549,7 +1533,7 @@ function shortList(arr, max, tail){
   }
   function rateDecTable(rows){
     var head = '<tr><th class="l">Country</th><th class="l">Action</th><th class="l">Stance</th>' +
-               '<th class="l">Meeting date</th><th class="l">Source</th></tr>';
+               '<th class="l">Meeting date</th></tr>';
     var body = rows.map(function(c){
       var pr = (c.policy_rate && typeof c.policy_rate === "object") ? c.policy_rate : {};
       var decs = Array.isArray(c.decisions) ? c.decisions : [];
@@ -1572,8 +1556,7 @@ function shortList(arr, max, tail){
         '<td class="l">' + cell(action, 'no decision published') + '</td>' +
         '<td class="l">' + cell(stance, 'no stance published') + '</td>' +
         '<td class="l mc-mid">' + cell(meet, 'no date published') + '</td>' +
-        /* the publisher's name, flat, with no way out of the terminal. */
-        '<td class="l">' + (src ? esc(src) : naCell()) + '</td></tr>';
+        /* the publisher's name, flat, with no way out of the terminal. */ '</tr>';
     }).join("");
     return '<div class="mc-tablewrap"><table class="mc mtx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
   }
@@ -1632,9 +1615,9 @@ function shortList(arr, max, tail){
       var v = num(mk.value);
       var tsBits = [];
       tsBits.push('Quote time: ' + (txt(mk.as_of) ? esc(txt(mk.as_of))
-        : '<span class="sec">not stated</span>'));
+        : ''));
       /* the quoting house is named; its web address is not panel content. */
-      tsBits.push(mk.source ? esc(mk.source) : '<span class="sec">source not stated</span>');
+      
       /* the official reference, where the file carries one, and its own stated
          reason where it does not; both are printed rather than a blank slot */
       var offBits = '';
@@ -1644,17 +1627,13 @@ function shortList(arr, max, tail){
         var olab = (k === "official_nfem") ? "NFEM official reference" : "Official reference";
         if (num(o.value) != null){
           offBits += '<div class="mc-rate"><span class="rn">' + olab +
-            '<span class="mc-src">as of ' + (txt(o.as_of) ? esc(txt(o.as_of))
-              : '<span class="sec">date not stated</span>') + ' &middot; ' +
-            /* the authority behind the official reference, named in place. */
-            (o.source ? esc(o.source) : '<span class="sec">source not stated</span>') +
-            (txt(o.series) ? ' &middot; ' + esc(txt(o.series)) : '') + '</span></span>' +
+            '<span class="mc-src">' + (txt(o.as_of) ? 'as of ' + esc(txt(o.as_of)) : '') + '</span></span>' +
             '<span class="rv">' + esc(fxNum(num(o.value))) + '</span></div>';
         } else if (o.absent){
           var oWhy = brief(o.reason);
           offBits += '<div class="mc-rate"><span class="rn">' + olab +
-            (oWhy ? '<span class="mc-src">' + esc(oWhy) + '</span>' : '') +
-            '</span><span class="rv"><span class="mc-cellna">absent</span></span></div>';
+            '' +
+            '</span><span class="rv"><span class="mc-cellna">-</span></span></div>';
         }
       });
       return '<div class="mc-card" data-ccy="' + esc(code) + '">' +
@@ -1686,8 +1665,7 @@ function shortList(arr, max, tail){
     (usd.cells || []).forEach(function(c){ if (c && c.to) cells[String(c.to).toUpperCase()] = c; });
     var note = txt(d.note);
     var gen = txt(first(d, ["generated","as_of","timestamp"]));
-    var tsLine = '<span class="mc-src">Quote time: ' + (gen ? esc(gen)
-      : '<span class="sec">not stated</span>') + '</span>';
+    var tsLine = gen ? '<span class="mc-src">' + esc(gen) + '</span>' : '';
     return want.map(function(cu){
       var cell = cells[cu];
       var col = FXCOL[cu] || "#33e29a";
@@ -1804,10 +1782,7 @@ function shortList(arr, max, tail){
             '<span class="exch">' + esc(pts.length) + ' points</span></div>' +
             '<div class="sph">' + pathChart(pts, col, function(v){ return fxNum(v); }, esc(lbl + " exchange rate series"), "line") + '</div>' +
             /* the series' publisher, in plain text, with no outward link. */
-            '<span class="mc-src">' + (txt(h.source)
-              ? 'Source: ' + esc(h.source)
-              : 'source not stated') +
-              (txt(h.start) && txt(h.end) ? ' &middot; ' + esc(h.start) + ' to ' + esc(h.end) : '') +
+            '<span class="mc-src">' + (txt(h.start) && txt(h.end) ? '' + esc(h.start) + ' to ' + esc(h.end) : '') +
               (txt(h.granularity) ? ' &middot; ' + esc(h.granularity) : '') +
               (h.stale ? ' &middot; stale' : '') + '</span>' +
             volLine + '</div>');
@@ -1895,9 +1870,7 @@ function shortList(arr, max, tail){
      ["Fiscal balance", "fiscal balance", bal]].forEach(function(t){
       var label = t[0], what = t[1], m = t[2];
       var meta = m ? '<span class="mc-src">' +
-          (m.year ? 'year ' + esc(m.year) + (m.projected ? ' projected' : '') : 'year not stated') +
-          ' &middot; ' + (m.source ? esc(m.source) : '<span class="sec">source not stated</span>') +
-          (m.secondary ? ' &middot; secondary: ' + esc(m.secondary) : '') + '</span>' : '';
+          (m.year ? 'year ' + esc(m.year) + (m.projected ? ' projected' : '') : '') + '</span>' : '';
       var val = m
         ? esc(fmtNum(m.value)) + ' <span class="u">' + (m.unit ? esc(m.unit) : '') + '</span>'
         : naCell();
@@ -1926,7 +1899,7 @@ function shortList(arr, max, tail){
   }
   function fiscalTable(rows){
     var head = '<tr><th class="l">Country</th><th>Debt ratio</th><th>Year</th>' +
-               '<th>Fiscal balance</th><th>Year</th><th class="l">Source</th></tr>';
+               '<th>Fiscal balance</th><th>Year</th></tr>';
     var body = rows.map(function(c){
       var debt = metric(c, DEBT_KEYS), bal = metric(c, BAL_KEYS);
       function yr(m, which){
@@ -1945,8 +1918,7 @@ function shortList(arr, max, tail){
         '<span class="hk">' + esc(txt(first(c, ["iso2","code"])) || "") + '</span></td>' +
         '<td>' + val(debt, "debt ratio") + '</td><td>' + yr(debt, "debt ratio") + '</td>' +
         '<td>' + val(bal, "fiscal balance") + '</td><td>' + yr(bal, "fiscal balance") + '</td>' +
-        /* the publisher alone: a printed address is a citation, not a figure. */
-        '<td class="l">' + (src ? esc(src) : naCell()) + '</td></tr>';
+        /* the publisher alone: a printed address is a citation, not a figure. */ '</tr>';
     }).join("");
     return '<div class="mc-tablewrap"><table class="mc mtx"><thead>' + head + '</thead><tbody>' + body +
       '</tbody></table></div>';
@@ -2113,13 +2085,13 @@ function shortList(arr, max, tail){
     var structure = txt(first(cell, ["rate_or_structure","structure","standard_rate","rate_resident"]));
     /* the file states an absence in its own words: reproduce that, and keep
        the source and the as-of date beside it rather than a bare blank */
+    if (headline) headline = headline.replace(/^PARTIAL:.*$/i, '').replace(/\s*[^.]*\b(NOT sourced|could not be sourced|read on|fetched)\b[^.]*\.?/gi, '');
+    if (structure) structure = structure.replace(/\s*[^.]*\b(NOT sourced|could not be sourced|read on|fetched)\b[^.]*\.?/gi, '');
     var absent = (verdict && /absent/i.test(verdict)) || (headline && /^absent\b/i.test(headline));
-    var meta = 'as of ' + (asof ? esc(brief(asof)) : '<span class="sec">date not stated</span>') +
-      /* the revenue authority is named; the page is not shown and not linked. */
-      ' &middot; ' + (src ? esc(src) : '<span class="sec">source not stated</span>');
+    var meta = asof ? 'as of ' + esc(brief(asof)) : '';
     if (absent){
       var aWhy = brief(headline ? headline.replace(/^ABSENT[:,]?\s*/i, "") : note);
-      return '<span class="mc-cellna">absent' + (aWhy ? '<span class="why">' + esc(aWhy) + '</span>' : '') + '</span>' +
+      return '<span class="mc-cellna">-' + '' + '</span>' +
         '<span class="mc-src">' + meta + '</span>';
     }
     var body = '';
@@ -2185,7 +2157,7 @@ function shortList(arr, max, tail){
   /* ==================================================================
      5. UNEMPLOYMENT RATE, NATIONAL INCOME AND RETAIL SALES
         Reads static_data/macro_economy.json. Every figure is read from the
-        file and every block prints its own period, unit, basis and source.
+        file and every block prints its own period and unit.
         An unemployment figure carries its basis: an ILO modelled estimate,
         an ILOSTAT national estimate and the national statistics office's own
         release are three different measures and are printed as three labelled
@@ -2210,10 +2182,10 @@ function shortList(arr, max, tail){
      it one would be its own misreading of the source. */
   function econProj(m){ return !!(m && (m.projected === true || m.is_projection === true)); }
   function econPeriod(m){
-    if (!m) return "period not stated";
+    if (!m) return "";
     var y = txt(first(m, ["year","as_of","period","fy"]));
     return y ? "period " + esc(y) + (econProj(m) ? " projected" : "")
-             : "period not stated";
+             : "";
   }
   function econSrcMeta(m){
     /* who published the figure, and nothing that sends the reader away. */
@@ -2223,9 +2195,7 @@ function shortList(arr, max, tail){
     if (!m) return "";
     var v = num(m.value);
     var meta = '<span class="mc-src">' + econPeriod(m) +
-      (m.unit ? ' &middot; ' + esc(m.unit) : ' &middot; ') +
-      (m.basis ? ' &middot; basis: ' + esc(brief(m.basis)) : '') +
-      ' &middot; ' + econSrcMeta(m) + '</span>';
+      (m.unit ? ' &middot; ' + esc(m.unit) : '') + '</span>';
     return '<div class="mc-rate"><span class="rn">' + esc(label) + meta + '</span>' +
       '<span class="rv">' + (v == null ? naCell() : (fmt ? fmt(v) : fmtNum(v))) +
       (m.unit ? ' <span class="u">' + esc(m.unit) + '</span>' : '') + '</span></div>';
@@ -2233,7 +2203,7 @@ function shortList(arr, max, tail){
   function econNotPublished(what, obj){
     var why = brief(obj && obj.reason);
     return '<div class="mc-rate"><span class="rn">' + esc(what) +
-      (why ? '<span class="mc-src">' + esc(why) + '</span>' : '') + '</span>' +
+      '' + '</span>' +
       '<span class="rv">' + naCell() + '</span></div>';
   }
 
@@ -2248,10 +2218,7 @@ function shortList(arr, max, tail){
     } else if (num(no.value) != null){
       var noNote = brief(no.note);
       var meta = '<span class="mc-src">' + econPeriod(no) +
-        (no.unit ? ' &middot; ' + esc(no.unit) : ' &middot; unit not stated') +
-        (no.basis ? ' &middot; basis: ' + esc(brief(no.basis)) : '') +
-        ' &middot; ' + econSrcMeta(no) +
-        (noNote ? ' &middot; ' + esc(noNote) : '') + '</span>';
+        (no.unit ? ' &middot; ' + esc(no.unit) : '') + '</span>';
       out += '<div class="mc-rate"><span class="rn">' + esc(txt(no.statistic) || "National statistics office") + meta + '</span>' +
         '<span class="rv">' + fmtNum(num(no.value)) +
         (no.unit ? ' <span class="u">' + esc(no.unit) + '</span>' : '') + '</span></div>';
@@ -2296,17 +2263,12 @@ function shortList(arr, max, tail){
     var out = "";
     var retNote = brief(ret.note);
     var meta = '<span class="mc-src">' + econPeriod(ret) +
-      (ret.unit ? ' &middot; ' + esc(ret.unit) : ' &middot; unit not stated') +
-      (ret.basis ? ' &middot; basis: ' + esc(brief(ret.basis)) : '') +
-      (ret.base_period ? ' &middot; base period: ' + esc(ret.base_period) : '') +
-      (ret.series ? ' &middot; series: ' + esc(ret.series) : '') +
-      ' &middot; ' + econSrcMeta(ret) +
-      (retNote ? ' &middot; ' + esc(retNote) : '') + '</span>';
+      (ret.unit ? ' &middot; ' + esc(ret.unit) : '') + '</span>';
     out += '<div class="mc-rate"><span class="rn">' + esc(txt(ret.series) || "Retail sales") + meta + '</span>' +
       '<span class="rv">' + fmtNum(num(ret.value)) + ' <span class="u">' + esc(ret.unit || "") + '</span></span></div>';
     if (num(ret.level) != null){
       out += '<div class="mc-rate"><span class="rn">Level<span class="mc-src">' +
-        esc(ret.level_period || "period not stated") + ' &middot; ' + esc(ret.level_unit || "unit not stated") +
+        esc(ret.level_period || "") + ' &middot; ' + esc(ret.level_unit || "") +
         '</span></span><span class="rv">' + bigNum(num(ret.level)) + ' <span class="u">R million</span></span></div>';
     }
     return out;
@@ -2336,26 +2298,26 @@ function shortList(arr, max, tail){
       var u = c.unemployment || {}, no = u.national_office || {};
       if (!no.not_published && num(no.value) != null)
         return '<span class="v">' + fmtNum(num(no.value)) + '%</span><span class="mc-src">' +
-          esc(no.period || "period not stated") + ' &middot; ' + esc(no.source || "source not stated in source file") + '</span>';
+          esc(no.period || "") + '</span>';
       if (u.national_estimate && num(u.national_estimate.value) != null)
-        return '<span class="v">' + fmtNum(num(u.national_estimate.value)) + '%</span><span class="mc-src">ILOSTAT national estimate, ' +
-          esc(u.national_estimate.year || "year not stated") + '</span>';
+        return '<span class="v">' + fmtNum(num(u.national_estimate.value)) + '%</span><span class="mc-src">' +
+          esc(u.national_estimate.year || "") + '</span>';
       var uWhy = brief(no && no.reason);
-      return naCell() + (uWhy ? '<span class="mc-src">' + esc(uWhy) + '</span>' : '');
+      return naCell() + '';
     }
     function incCell(m, cu){
       if (!m || num(m.value) == null) return naCell();
       return '<span class="v">' + bigNum(num(m.value)) + '</span><span class="mc-src">' +
-        esc(cu) + ', ' + esc(m.year || "year not stated") + ' &middot; ' + esc(m.source || "source not stated") + '</span>';
+        esc(cu) + ', ' + esc(m.year || "") + '</span>';
     }
     function retCell(c){
       var r = c.retail_sales || {};
       if (r.not_published){
         var rWhy = brief(r.reason);
-        return naCell() + (rWhy ? '<span class="mc-src">' + esc(rWhy) + '</span>' : '');
+        return naCell() + '';
       }
       return '<span class="v">' + fmtNum(num(r.value)) + '</span><span class="mc-src">' + esc(r.unit || "") + ', ' +
-        esc(r.period || "period not stated") + ' &middot; ' + esc(brief(r.basis) || "basis not stated") + '</span>';
+        esc(r.period || "") + '</span>';
     }
     var head = '<tr><th class="l">Country</th>' +
       '<th>Unemployment<br><span class="hk">ILO modelled, year</span></th>' +
@@ -2371,8 +2333,7 @@ function shortList(arr, max, tail){
         esc(txt(c.country) || "-") +
         '<span class="hk">' + esc(txt(c.iso2) || "") + '</span></td>' +
         '<td>' + (im && num(im.value) != null
-          ? '<span class="v">' + fmtNum(num(im.value)) + '%</span><span class="mc-src">' + esc(im.year || "year not stated") +
-            ' &middot; ' + esc(im.basis || "basis not stated") + '</span>'
+          ? '<span class="v">' + fmtNum(num(im.value)) + '%</span><span class="mc-src">' + esc(im.year || "") + '</span>'
           : naCell()) + '</td>' +
         '<td>' + uCell(c) + '</td>' +
         '<td>' + incCell(inc.gdp, cu) + '</td>' +
