@@ -1,35 +1,12 @@
 <!DOCTYPE html>
 <!--
-  MUTXRI TERMINAL - PORTFOLIO panel: the paper book, drawn as a crypto-style
-  account card.
-
-  The book is read from localStorage["mx_paper_v1"], the same key the TRADE
-  panel writes, and from localStorage["mt_paper_v1"] if a build ever uses that
-  key. The panel READS the book and never writes it: no reset, no shrink, no
-  clear. Positions arrive as { <sym>: { qty, avg } } under an exchange key. This
-  panel does not invent positions and it does not invent prices: it joins what
-  the book holds against the exchange files on disk, and any position it cannot
-  price is NAMED rather than valued at zero.
-
-  Presentation is a terminal panel: one band of signed figures, then the
-  allocation ring, the positions, the book's value through history and the
-  per-position risk, all of it in view at once. Charts are inline SVG, no
-  library and no network fetch, so the panel works offline.
-
-  Honest limits stated in the panel itself:
-   * the book is browser-local, so this shows only what this browser holds;
-   * a position with no price in the exchange files is excluded from the ring
-     and the totals, and is listed as unpriced, with the count;
-   * a position with no cost basis is valued but claims no profit, and is named.
-
-  Colour: the sector colour map is owned by a sibling workstream on this panel.
-  Every sector colour in this file resolves through the single sectorColour()
-  function below, which consumes a sibling map (window.MT_SECTOR_COLOURS or
-  window.mtSectorColour) when present and otherwise falls back to a stable
-  palette. One edit to that function restyles ring, legend and rows together.
+  MUTXRI TERMINAL - PORTFOLIO: what you own, what it is worth, and how that has
+  moved. Shares, bonds, derivatives, funds and cash. Placing an order and
+  following it belongs to TRADE and is not repeated here (owner, 2026-12-26).
+  Read only: accounts come from mx_paper_v1 (TRADE) and mx_held_v1 (IMPORT).
 -->
 <html lang="en">
-<head><script>(function(){var V='20261225060709';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261225060709';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261226185352';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261226185352';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - Portfolio</title>
@@ -40,9 +17,9 @@
   html{color-scheme:dark;scrollbar-width:none;}
   ::-webkit-scrollbar{width:0;height:0;}
   :root{
-    --bg:#121212; --bg2:#121212; --bg3:#191919; --pill:#191919;
-    --line:#2c2c30; --line2:#2c2c30;
-    --tx:#eaeaeb; --tx2:#b5b6b8; --tx3:#999999;
+    --bg:#0e0e0e; --bg2:#0e0e0e; --bg3:#191919; --pill:#191919;
+    --line:#2c2c30; --line2:#4a4a4a;
+    --tx:#f5f5f5; --tx2:#d1d2d4; --tx3:#aeafb2;
     --up:#33e29a; --down:#EB4D5C; --acc:#33e29a;
     --mono:'Oxygen Mono', ui-monospace, monospace; --ui:'Inter', system-ui, sans-serif;
   }
@@ -67,7 +44,7 @@
   .bar .asof .v{font-size:11px;color:var(--tx2);}
 
   /* links and buttons: flat, bordered, square */
-  .btn{display:inline-flex;align-items:center;gap:8px;border-radius:2px;padding:6px 12px;
+  .btn{display:inline-flex;align-items:center;gap:8px;border-radius:0;padding:6px 12px;
        font-family:var(--mono);font-size:11px;letter-spacing:.4px;text-decoration:none;cursor:pointer;
        background:none;border:1px solid var(--line);color:var(--tx2);}
   .btn:hover{border-color:var(--acc);color:var(--acc);}
@@ -125,17 +102,39 @@
   .grid{stroke:var(--line);stroke-width:1;}
   .lbl{fill:var(--tx);font-family:var(--mono);font-size:10px;}
   svg{display:block;}
+  .accs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px;}
+  .accs button,.rng button{background:none;border:0;color:var(--tx2);font-family:var(--mono);font-size:11px;padding:4px 8px;cursor:pointer;}
+  .accs button:hover,.rng button:hover{color:var(--tx);background:#2a2a2d;}
+  .accs button.on,.rng button.on{background:var(--tx);color:#000;}
+  .worth .k{color:var(--tx3);font-size:11px;}
+  .worth .big{font-size:24px;line-height:1.25;color:var(--tx);font-variant-numeric:tabular-nums;}
+  .worth .chg{font-size:13px;margin:2px 0 12px;}
+  .bar .sub{font-size:11px;}
+  .scroll{overflow-x:auto;}
+  .hold{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;}
+  .hold th{color:var(--tx3);font-size:11px;font-weight:400;text-align:right;padding:4px 8px;border-bottom:1px solid var(--line2);}
+  .hold td{text-align:right;padding:3px 8px;color:var(--tx2);}
+  .hold th:first-child,.hold td:first-child{text-align:left;}
+  .hold tbody tr:nth-child(even){background:var(--bg3);}
+  .hold tbody tr:hover{background:#2a2a2d;}
+  .hold td b{color:var(--tx);font-weight:700;} .hold td i{color:var(--down);font-style:normal;font-size:10px;}
+  .hold td.w{color:var(--tx);} .hold td.up{color:var(--up);} .hold td.down{color:var(--down);}
+  .hold .co{color:var(--tx3);display:inline-block;max-width:200px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;}
+  .hold tr.grp td{color:var(--tx);font-size:11px;padding-top:9px;border-bottom:1px solid var(--line);background:var(--bg);}
+  .foot{display:flex;flex-wrap:wrap;gap:4px 22px;color:var(--tx3);font-size:11px;padding-top:4px;} .foot b{font-weight:400;color:var(--tx);} .foot b.up{color:var(--up);} .foot b.down{color:var(--down);}
+  .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:0 24px;}
+  .none{padding:28px 0;color:var(--tx2);font-size:12px;line-height:1.7;} .none b{display:block;color:var(--tx);font-size:14px;font-weight:400;}
   svg.ring,svg.chart{width:100%;height:auto;}
 </style>
 </head>
 <body>
 <div class="pf">
-  <div id="pfTop"><div class="empty">Loading the book&hellip;</div></div>
+  <div id="pfTop"><div class="empty">Loading</div></div>
   <div id="pfMore"></div>
-  <div id="pfNotes"></div>
+  
 </div>
 
-<script src="_fresh.js?v=20261225060709"></script>
+<script src="_fresh.js?v=20261226185352"></script>
 <script>
 /* ---- SECTOR COLOUR MAP (owned by the colour / sector-mapping workstream) ----
    Every sector colour in this panel resolves through sectorColour() in the
@@ -271,73 +270,6 @@ window.mtSectorColour = function(sec){
     return MON[m - 1] + " " + d + ", " + y;
   }
 
-  // ---- real holdings, imported from a statement (READ ONLY) -------------
-  function readHeld(){
-    var raw = null;
-    try { raw = localStorage.getItem(HELD_KEY); } catch(e){ return null; }
-    if (!raw) return null;
-    var all = null;
-    try { all = JSON.parse(raw); } catch(e){ return null; }
-    if (!all || typeof all !== "object") return null;
-    var out = [], meta = [];
-    Object.keys(all).forEach(function(ex){
-      var b = all[ex] || {}, pos = (b && b.positions) || {}, n = 0;
-      Object.keys(pos).forEach(function(sym){
-        var q = num(pos[sym] && pos[sym].qty), a = num(pos[sym] && pos[sym].avg);
-        if (q === null || q === 0) return;
-        out.push({ sym: String(sym), qty: q, avg: a, book: ex, ex: ex, held: true });
-        n++;
-      });
-      if (n) meta.push({ ex: ex, source: b.source || "a broker statement",
-                         date: b.statementDate || "", n: n });
-    });
-    return out.length ? { positions: out, meta: meta } : null;
-  }
-
-  // ---- the book (READ ONLY) --------------------------------------------
-  function readBook(){
-    var raw = null, src = BOOK_KEY;
-    try {
-      raw = localStorage.getItem(BOOK_KEY);
-      if (!raw){ raw = localStorage.getItem(ALT_KEY); if (raw) src = ALT_KEY; }
-    } catch(e){ return { err:"unreadable" }; }
-    if (!raw) return { empty:true, src:src };
-    var all = null;
-    try { all = JSON.parse(raw); } catch(e){ return { err:"corrupt" }; }
-    if (!all || typeof all !== "object") return { empty:true, src:src };
-
-    // The book is keyed by EXCHANGE (NSE, JSE, ...), each entry holding cash,
-    // positions, orders and an equity history. Older variants keyed it by
-    // account email, so both shapes are accepted. Every entry contributes:
-    // a portfolio spanning two exchanges must not be counted once.
-    var out = [], books = [], cash = 0, realised = 0, equity = [], hasCash = false, hasReal = false;
-    var keys = Object.keys(all);
-    keys.forEach(function(k){
-      var b = all[k];
-      if (!b || typeof b !== "object") return;
-      var isBook = b.positions || b.cash !== undefined || b.orders;
-      if (!isBook){
-        // an account-keyed wrapper: {email:{positions:{...}}}
-        if (b.positions === undefined) return;
-      }
-      var ex = /^[A-Z]{2,4}$/.test(k) ? k : null;
-      if (num(b.cash) !== null){ cash += num(b.cash); hasCash = true; }
-      if (num(b.realised) !== null){ realised += num(b.realised); hasReal = true; }
-      if (b.equity && b.equity.length) equity.push({ ex: ex, series: b.equity });
-      var pos = b.positions || {};
-      Object.keys(pos).forEach(function(sym){
-        var p = pos[sym] || {};
-        var q = num(p.qty), a = num(p.avg);
-        if (q === null || q === 0) return;               // an empty slot is not a position
-        out.push({ sym: String(sym), qty: q, avg: a, book: k, ex: ex });
-      });
-      books.push({ key: k, ex: ex, cash: num(b.cash), realised: num(b.realised),
-                   positions: Object.keys(pos).length, orders: (b.orders || []).length });
-    });
-    return { positions: out, books: books, cash: hasCash ? cash : null,
-             realised: hasReal ? realised : null, equity: equity, accountCount: keys.length, src: src };
-  }
-
   // ---- price index over every exchange --------------------------------
   function loadMarkets(){
     return Promise.all(EXES.map(function(ex){
@@ -366,7 +298,7 @@ window.mtSectorColour = function(sec){
           ex: m.ex, sym: String(sym), ticker: String(s.ticker || sym),
           name: s.name || s.company || String(sym),
           sector: s.sector || s.industry || null,
-          price: num(s.price) !== null ? num(s.price) : num(s.last),
+          price: [s.ltp, s.price, s.todayClose, s.last, s.prevClose].map(num).filter(function(v){ return v !== null; })[0],
           prevClose: num(s.prevClose) !== null ? num(s.prevClose) : num(s.previousClose),
           asOf: s.asOf || null,
           cur: s.currency || (m.ex === "NSE" ? "KES" : m.ex === "NGX" ? "NGN" : m.ex === "JSE" ? "ZAc" : "EGP")
@@ -518,6 +450,7 @@ window.mtSectorColour = function(sec){
     }).join("") + '</div>';
   }
 
+  function tickDay(d){ return Number(d.slice(8)) + " " + MON[Number(d.slice(5, 7)) - 1].slice(0, 3); }
   function lineChart(series){
     var pts = series.points, W = 900, H = 220, L = 68, R = 60, T = 12, B = 24;
     var iw = W - L - R, ih = H - T - B;
@@ -537,310 +470,275 @@ window.mtSectorColour = function(sec){
     var step = Math.max(1, Math.floor(pts.length / 6));
     pts.forEach(function(p, i){
       if (i % step && i !== pts.length - 1) return;
-      out.push('<text class="ax" x="' + x(i).toFixed(1) + '" y="' + (H - 7) + '" text-anchor="middle">' + esc(p.d) + '</text>');
+      out.push('<text class="ax" x="' + x(i).toFixed(1) + '" y="' + (H - 7) + '" text-anchor="middle">' + esc(tickDay(p.d)) + '</text>');
     });
-    out.push('<polyline fill="none" stroke="var(--acc)" stroke-width="1.8" points="' +
+    out.push('<polyline fill="none" stroke="var(--' + (series.up ? "up" : "down") + ')" stroke-width="1.8" stroke-linejoin="round" points="' +
       pts.map(function(p, i){ return x(i).toFixed(1) + "," + y(p.v).toFixed(1); }).join(" ") + '"/>');
     var last = pts[pts.length - 1];
-    out.push('<text class="lbl" x="' + (W - R + 8) + '" y="' + (y(last.v) + 3).toFixed(1) + '" fill="var(--acc)">' + money(last.v, "") + '</text>');
+    out.push('<text class="lbl" x="' + (W - R + 8) + '" y="' + (y(last.v) + 3).toFixed(1) + '" >' + money(last.v, "") + '</text>');
     out.push('</svg>');
     return out.join("");
   }
 
-  // ---- risk from real closes ------------------------------------------
-  function riskOf(closes){
-    if (!closes || closes.length < 30) return null;
-    var rets = [];
-    for (var i = 1; i < closes.length; i++){
-      if (closes[i - 1] > 0) rets.push(closes[i] / closes[i - 1] - 1);
-    }
-    var n = rets.length, mean = 0;
-    rets.forEach(function(r){ mean += r; }); mean /= n;
-    var v = 0; rets.forEach(function(r){ v += (r - mean) * (r - mean); });
-    var sd = Math.sqrt(v / Math.max(1, n - 1));
-    var peak = -Infinity, mdd = 0;
-    closes.forEach(function(c){ if (c > peak) peak = c; if (peak > 0) mdd = Math.min(mdd, c / peak - 1); });
-    return { vol: sd * Math.sqrt(252) * 100, mdd: mdd * 100 };
+  // ---- the accounts (READ ONLY) ----------------------------------------
+  // One account is one exchange in one currency, and a simulated account is
+  // never added to a real one. Nothing here is summed across accounts: a
+  // shilling and a naira have no total. JSE prices arrive in cents and are
+  // shown in rand.
+  var CUR = { NSE:"KES", NGX:"NGN", JSE:"ZAR", EGX:"EGP" };
+  var DIV = { NSE:1, NGX:1, JSE:100, EGX:1 };
+  var CLASS_NAME = { EQ:"Stocks", BOND:"Bonds", DERIV:"Derivatives", FUND:"Funds", OTHER:"Other", CASH:"Cash" };
+  var CLASS_COL  = { EQ:"#33e29a", BOND:"#5aa9f8", DERIV:"#c48bf7", FUND:"#4dd4e8", OTHER:"#aeafb2", CASH:"#8a8a8a" };
+  var CLASS_ORDER = ["EQ","BOND","DERIV","FUND","OTHER"];
+  var PICK_KEY = "mx_pf_account", RANGE_KEY = "mx_pf_range";
+  var RANGES = [["1M",31],["3M",92],["6M",183],["1Y",366],["ALL",0]];
+  var ACCS = [], IX = null, INST = {}, drawn = 0;
+
+  function readJSON(k){
+    try { var r = localStorage.getItem(k); return r ? JSON.parse(r) : null; } catch(e){ return null; }
+  }
+  function readAccounts(){
+    var out = [], paper = readJSON(BOOK_KEY) || readJSON(ALT_KEY) || {}, held = readJSON(HELD_KEY) || {};
+    EXES.forEach(function(ex){
+      var h = held[ex], p = paper[ex];
+      if (h && h.positions && Object.keys(h.positions).length)
+        out.push({ id:ex + ":held", ex:ex, real:true, positions:h.positions, cash:null, realised:null,
+                   orders:[], equity:[], date:h.statementDate || "" });
+      if (p && (Object.keys(p.positions || {}).length || (p.orders || []).length || (p.working || []).length))
+        out.push({ id:ex + ":paper", ex:ex, real:false, positions:p.positions || {}, cash:num(p.cash),
+                   realised:num(p.realised), orders:p.orders || [], equity:p.equity || [] });
+    });
+    return out;
   }
 
-  // ---- render ----------------------------------------------------------
-  function render(book, markets){
-    var top = document.getElementById("pfTop");
-    var more = document.getElementById("pfMore");
-    var notes = document.getElementById("pfNotes");
-    more.innerHTML = ""; notes.innerHTML = "";
-
-    if (book.err === "unreadable"){
-      top.innerHTML = '<div class="warn">This browser blocks local storage, so the paper book cannot be read. No figure is shown rather than a guessed one.</div>';
-      return;
+  // Bonds and derivatives live in their own files. A bond that publishes a
+  // yield and no price is priced from its own yield, coupon and maturity, the
+  // same sum the TRADE and FIXED INCOME panels do, so the three agree.
+  function first(o, ks){ for (var i = 0; i < ks.length; i++){ var v = o[ks[i]]; if (v !== undefined && v !== null && v !== "") return v; } return null; }
+  function n2(v){ var n = parseFloat(v); return isFinite(n) ? n : null; }
+  function day10(v){ var s = String(v == null ? "" : v).slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ""; }
+  function bondPrice(r, ex){
+    var y = n2(first(r, ["yield","ytm","redemptionYield","redemption_yield","redemption","avgYield","averageYield"]));
+    var m = day10(first(r, ["maturity","maturityDate","maturity_date","redemptionDate","redemption_date"]));
+    if (y === null || !m) return null;
+    var S = Date.now(), M = Date.parse(m), yrs = (M - S) / 31557600000, yf = Math.abs(y) > 1 ? y / 100 : y;
+    if (!(yrs > 0) || !(yf > 0)) return null;
+    var c = n2(first(r, ["coupon","couponRate","coupon_rate","couponPct"]));
+    if (!c) return 100 / (1 + yf * yrs);
+    var cp = Math.abs(c) > 1 ? c : c * 100, L = [], d = M, k = 0;
+    while (d > S && k < 200){ L.push(d); k++;
+      if (ex === "NSE") d = M - k * 182 * 864e5;
+      else { var x = new Date(M); x.setUTCMonth(x.getUTCMonth() - 6 * k); d = +x; } }
+    var w = (L[L.length - 1] - S) / (L[L.length - 1] - d), v = 1 / (1 + yf / 2), px = 0, n = L.length;
+    for (k = 0; k < n; k++) px += cp / 2 * Math.pow(v, k + w);
+    px += 100 * Math.pow(v, n - 1 + w) - cp / 2 * (1 - w);
+    return isFinite(px) && px > 0 ? px : null;
+  }
+  function loadInstruments(){
+    function get(f){ return fetch("../../static_data/" + f + "?t=" + Math.floor(Date.now() / 300000))
+      .then(function(r){ return r.ok ? r.json() : null; })["catch"](function(){ return null; }); }
+    var ISO = { KE:"NSE", NG:"NGX", ZA:"JSE", EG:"EGX" };
+    function put(r, clsName, px){
+      var e = String(first(r, ["exchange","ex","market","board"]) || "").toUpperCase(); e = EXES.indexOf(e) >= 0 ? e : ISO[e];
+      if (!e) return;
+      if (px === undefined) px = bondPrice(r, e);
+      var nm = String(first(r, clsName === "BOND" ? ["instrument","name","security"] : ["underlying","instrument","name","asset","symbol","ticker","code"]) || "");
+      var ks = [r.symbol, r.ticker, r.code, r.contract, r.contract_code, r.id, r.isin].filter(Boolean); if (clsName === "DERIV" || !ks.length) ks.push(nm);
+      if (clsName === "DERIV") nm = [r.underlying_name || nm, day10(r.expiry)].filter(Boolean).join(" ");
+      ks.forEach(function(k){ k = e + "|" + String(k).toUpperCase();
+        if (!INST[k] || (INST[k].price === null && px !== null)) INST[k] = { cls:clsName, name:nm, price:px, prev:null, asOf:day10(first(r, ["asOf","as_of","date"])), sector:null }; });
     }
-    if (!book.positions || !book.positions.length){
-      var cashLine = (book.cash !== null && book.cash !== undefined)
-        ? 'This book holds ' + money(book.cash, "") + ' in cash and no open positions, so there is nothing to allocate or value yet.'
-        : 'This book holds no open positions, so there is nothing to allocate or value yet.';
-      top.innerHTML = '<div class="empty">No positions in this browser. Paper trades appear here, and so do real holdings once you import a broker statement from the IMPORT panel.<br>' + esc(cashLine) + '</div>' +
-        '<a class="btn" href="mx_trade.html">PLACE A PAPER TRADE</a>';
-      return;
-    }
-
-    var ix = indexOf(markets);
-    var rows = [], unpriced = [], noCost = [];
-    book.positions.forEach(function(p){
-      var rec = lookup(ix, p);
-      var cost = num(p.avg) !== null ? p.qty * p.avg : null;
-      var last = rec ? rec.price : null;
-      var value = (rec && last !== null) ? p.qty * last : null;
-      var pl = (value !== null && cost !== null) ? value - cost : null;
-      var day = (rec && last !== null && rec.prevClose !== null) ? p.qty * (last - rec.prevClose) : null;
-      var row = { sym:p.sym, qty:p.qty, avg:p.avg, rec:rec, held: !!p.held,
-                  name: rec ? rec.name : p.sym,
-                  sector: rec ? (rec.sector || "Unclassified (sector unknown)") : "Unclassified (sector unknown)",
-                  ex: rec ? rec.ex : (p.ex || "?"),
-                  last:last, prevClose: rec ? rec.prevClose : null,
-                  value:value, cost:cost, pl:pl,
-                  plpc:(pl !== null && cost) ? (pl / Math.abs(cost)) * 100 : null,
-                  day:day, asOf: rec ? rec.asOf : null };
-      rows.push(row);
-      if (value === null) unpriced.push(p.sym);
-      else if (cost === null) noCost.push(p.sym);
+    return Promise.all([get("bonds.json"), get("derivatives.json")]).then(function(a){
+      ((a[0] && a[0].rows) || (Array.isArray(a[0]) ? a[0] : [])).forEach(function(r){
+        var px = n2(first(r, ["price","cleanPrice","clean_price","last","close","bid","px"]));
+        put(r, "BOND", px === null ? undefined : px);
+      });
+      ((a[1] && (a[1].contracts || a[1].rows)) || (Array.isArray(a[1]) ? a[1] : [])).slice().sort(function(x, y){ return String(x.expiry || "") < String(y.expiry || "") ? -1 : 1; }).forEach(function(r){
+        put(r, "DERIV", n2(first(r, ["price","last","close","close_price","last_price","base_price","open_price","px","settlement","settle","settlementPrice","settlement_price"])));
+      });
     });
+  }
+  function recordOf(ex, sym){
+    var r = lookup(IX, { sym:sym, ex:ex });
+    if (r && r.ex === ex){
+      var f = /etf|fund|structured/i.test(String(r.sector || ""));
+      return { cls:f ? "FUND" : "EQ", name:r.name, price:r.price, prev:r.prevClose, asOf:r.asOf, sector:r.sector, hist:histKey(r) };
+    }
+    var i = INST[ex + "|" + String(sym).toUpperCase()];
+    return i || null;
+  }
 
-    var cur = (rows[0] && rows[0].rec) ? rows[0].rec.cur : "";
-    var mixed = rows.some(function(r){ return r.rec && r.rec.cur !== cur; });
-    var uni = mixed ? "" : cur;                       // currency label only when single-currency
+  // ---- what each account holds ----------------------------------------
+  function holdings(acc){
+    var d = DIV[acc.ex], rows = [];
+    Object.keys(acc.positions).forEach(function(sym){
+      var p = acc.positions[sym] || {}, q = num(p.qty), a = num(p.avg);
+      if (!q) return;
+      var rec = recordOf(acc.ex, sym), last = rec ? num(rec.price) : null, prev = rec ? num(rec.prev) : null;
+      // a broker statement may print a JSE cost in rand while the market quotes cents
+      if (acc.real && d === 100 && a !== null && last && last / a > 20) a = a * 100;
+      var val = last === null ? null : q * last / d, cost = a === null ? null : q * a / d;
+      var from = p.lastBuy && rec && rec.asOf && p.lastBuy >= String(rec.asOf).slice(0, 10) ? a : prev;
+      rows.push({ sym:sym, name:rec ? rec.name : "", cls:rec ? rec.cls : "OTHER", sector:(rec && rec.sector) || "Unclassified",
+                  qty:q, avg:a === null ? null : a / d, last:last === null ? null : last / d, value:val, cost:cost,
+                  gain:val === null || cost === null ? null : val - cost,
+                  day:last === null || from === null ? null : q * (last - from) / d,
+                  asOf:rec && rec.asOf ? String(rec.asOf).slice(0, 10) : "", hist:rec ? rec.hist : null });
+    });
+    return rows.sort(function(x, y){ return Math.abs(y.value || 0) - Math.abs(x.value || 0); });
+  }
 
-    var tVal = 0, tCost = 0, tPL = 0, tDay = 0, priced = 0, plBase = 0;
+  // ---- the money through time -----------------------------------------
+  // Cash plus every holding at that session's published close, for each
+  // session since the first purchase. A day this browser recorded itself wins
+  // over the rebuilt one, and a session with a missing close is left out.
+  function barsOf(sym, ex){
+    var r = recordOf(ex, sym);
+    if (!r || !r.hist) return Promise.resolve([]);
+    return fetch("../../static_data/history/" + encodeURIComponent(r.hist) + ".json?t=" + Math.floor(Date.now() / 3600000))
+      .then(function(x){ return x.ok ? x.json() : null; })
+      .then(function(j){ return ((j && j.bars) || []).map(function(b){
+        return { d:typeof b.t === "number" ? new Date((b.t + 43200) * 1000).toISOString().slice(0, 10) : String(b.t).slice(0, 10), c:num(b.c) }; })
+        .filter(function(b){ return b.c !== null; }); })
+      ["catch"](function(){ return []; });
+  }
+  function moneyLine(acc, rows){
+    var d = DIV[acc.ex], fills = acc.orders.filter(function(o){ return o.status === "FILLED" && num(o.px) !== null && (o.close || o.session); })
+      .map(function(o){ var v = o.qty * o.px, f = o.fees || 0;
+        return { sym:o.sym, d:o.close || o.session, q:o.side === "BUY" ? o.qty : -o.qty, cash:o.side === "BUY" ? -(v + f) : v - f }; });
+    var syms = {}; fills.forEach(function(f){ syms[f.sym] = 1; }); rows.forEach(function(r){ syms[r.sym] = 1; });
+    var ks = Object.keys(syms);
+    if (!ks.length) return Promise.resolve([]);
+    return Promise.all(ks.map(function(s){ return barsOf(s, acc.ex); })).then(function(all){
+      var close = {}, cal = {}, by = {};
+      ks.forEach(function(s, i){ close[s] = {}; all[i].forEach(function(b){ close[s][b.d] = b.c; cal[b.d] = 1; }); });
+      var start = fills.map(function(f){ return f.d; }).sort()[0] || day10(acc.date) || "";
+      if (!start) return [];
+      Object.keys(cal).forEach(function(D){
+        if (D < start) return;
+        var v = acc.cash || 0, ok = true;
+        fills.forEach(function(f){ if (f.d > D) v -= f.cash; });
+        ks.forEach(function(s){
+          var q = num((acc.positions[s] || {}).qty) || 0;
+          fills.forEach(function(f){ if (f.sym === s && f.d > D) q -= f.q; });
+          if (!q) return;
+          if (close[s][D] === undefined) ok = false; else v += q * close[s][D];
+        });
+        if (ok) by[D] = v / d;
+      });
+      acc.equity.forEach(function(p){ if (p && day10(p.d) && num(p.v) !== null) by[p.d] = p.v / d; });
+      return Object.keys(by).sort().map(function(D){ return { d:D, v:by[D] }; });
+    });
+  }
+
+  // ---- screen ----------------------------------------------------------
+  function full(v, dp){ return num(v) === null ? "-" : v.toLocaleString("en-GB", { minimumFractionDigits:dp === undefined ? 2 : dp, maximumFractionDigits:dp === undefined ? 2 : dp }); }
+  function plus(v){ return num(v) === null ? "-" : (v > 0 ? "+" : "") + full(v); }
+  function stat(k, v, c, sub){
+    return '<div class="stat"><div class="k">' + k + '</div><div class="v ' + (c || "") + '">' + v +
+      (sub ? ' <span class="sub">' + sub + '</span>' : '') + '</div></div>';
+  }
+  function accName(a){ return a.ex + " " + (a.real ? "REAL" : "PAPER"); }
+  function render(){
+    var top = document.getElementById("pfTop"), more = document.getElementById("pfMore");
+    var turn = ++drawn;
+    if (!ACCS.length){
+      top.innerHTML = '<div class="none"><b>No holdings yet</b>Shares, bonds, derivatives and funds you own appear here with what they are worth.</div>';
+      more.innerHTML = ""; return;
+    }
+    var want = null; try { want = localStorage.getItem(PICK_KEY); } catch(e){}
+    var q = (new URLSearchParams(location.search).get("ex") || "").toUpperCase();
+    var acc = ACCS.filter(function(a){ return a.id === want; })[0] || ACCS.filter(function(a){ return a.ex === q; })[0] || ACCS[0];
+    var cur = CUR[acc.ex], rows = holdings(acc), cash = acc.cash === null ? null : acc.cash / DIV[acc.ex];
+    var val = 0, cost = 0, gain = 0, dayP = 0, anyDay = false, asOf = "", missing = [];
     rows.forEach(function(r){
-      if (r.value !== null){ tVal += r.value; priced++; }
-      if (r.cost !== null) tCost += r.cost;
-      if (r.pl !== null){ tPL += r.pl; plBase += Math.abs(r.cost); }
-      if (r.day !== null) tDay += r.day;
+      if (r.value === null){ missing.push(r.sym); return; }
+      val += r.value;
+      if (r.gain !== null){ gain += r.gain; cost += Math.abs(r.cost); }
+      if (r.day !== null){ dayP += r.day; anyDay = true; }
+      if (r.asOf > asOf) asOf = r.asOf;
     });
-    var tPLpc = plBase ? (tPL / plBase) * 100 : null;
-    var cash = book.cash;
+    var total = val + (cash || 0), dayBase = total - dayP;
 
-    var asOf = "";
-    rows.forEach(function(r){ if (r.value !== null && r.asOf && String(r.asOf).slice(0,10) > asOf) asOf = String(r.asOf).slice(0,10); });
-    var dateTxt = niceDate(asOf);
+    var h = "";
+    if (ACCS.length > 1) h += '<div class="accs" role="tablist" aria-label="Account">' + ACCS.map(function(a){
+      return '<button type="button" role="tab" data-acc="' + a.id + '" aria-selected="' + (a === acc) + '" class="' + (a === acc ? "on" : "") + '">' + accName(a) + '</button>'; }).join("") + '</div>';
+    h += '<div class="worth"><div class="k">' + (ACCS.length > 1 ? "" : accName(acc) + " ") + 'PORTFOLIO VALUE</div><div class="big">' + cur + ' ' + full(total) + '</div>' +
+      (anyDay ? '<div class="chg ' + cls(dayP) + '">' + plus(dayP) + ' (' + pct(dayBase ? dayP / dayBase * 100 : 0) + ') <span class="mut">last session' + (asOf ? ", " + esc(niceDate(asOf)) : "") + '</span></div>' : '') + '</div>';
+    h += '<div class="bar">' + stat("HOLDINGS", full(val)) + (cash === null ? "" : stat("CASH", full(cash))) + stat("COST", full(cost)) +
+      stat("GAIN OR LOSS", plus(gain), cls(gain), cost ? pct(gain / cost * 100) : "") +
+      (num(acc.realised) === null ? "" : stat("FROM SALES", plus(acc.realised / DIV[acc.ex]), cls(acc.realised))) + '</div>';
+    top.innerHTML = h;
 
-    // ---- the figures, in one band ----
-    function stat(k, v, c){
-      return '<div class="stat"><div class="k">' + k + '</div><div class="v ' + (c || "") + '">' + v + '</div></div>';
+    var det = '<div class="sec"><div class="sec-h"><span class="sec-t">Value over time</span><span class="rng">' + RANGES.map(function(r){
+      return '<button type="button" data-rng="' + r[0] + '">' + r[0] + '</button>'; }).join("") + '</span></div><div id="pfLine"><span class="ax">Loading</span></div></div>';
+
+    det += '<div class="sec"><div class="sec-h"><span class="sec-t">Holdings</span><span class="sec-s">' + rows.length + ' held, ' + cur + '</span></div>';
+    if (!rows.length) det += '<div class="empty">Nothing held. The account is all cash.</div>';
+    else {
+      det += '<div class="scroll"><table class="hold"><thead><tr><th>HOLDING</th><th>QTY</th><th>AVG COST</th><th>LAST</th><th>VALUE</th><th>TODAY</th><th>GAIN OR LOSS</th><th>%</th><th>WEIGHT</th></tr></thead><tbody>';
+      CLASS_ORDER.forEach(function(c){
+        var g = rows.filter(function(r){ return r.cls === c; }); if (!g.length) return;
+        var gv = 0; g.forEach(function(r){ gv += r.value || 0; });
+        det += '<tr class="grp"><td colspan="4">' + CLASS_NAME[c].toUpperCase() + '</td><td>' + full(gv) + '</td><td colspan="4"></td></tr>';
+        g.forEach(function(r){
+          det += '<tr><td><b>' + esc(r.cls === "BOND" ? r.name || r.sym : r.sym) + '</b>' + (r.qty < 0 ? ' <i>SHORT</i>' : '') + ' <span class="co">' + esc(r.cls === "BOND" ? "" : r.name) + '</span></td><td>' + qtyFmt(r.qty) + '</td><td>' + full(r.avg) + '</td><td>' + full(r.last) +
+            '</td><td class="w">' + (r.value === null ? "no price" : full(r.value)) + '</td><td class="' + cls(r.day) + '">' + plus(r.day) + '</td><td class="' + cls(r.gain) + '">' + plus(r.gain) +
+            '</td><td class="' + cls(r.gain) + '">' + (r.gain === null || !r.cost ? "-" : pct(r.gain / Math.abs(r.cost) * 100)) + '</td><td>' + (r.value === null || !total ? "-" : (r.value / total * 100).toFixed(1) + "%") + '</td></tr>';
+        });
+      });
+      det += '</tbody></table></div>';
     }
-    var html = '<div class="bar">';
-    html += stat("MARKET VALUE", money(tVal, uni));
-    html += stat("DAY P&amp;L", signed(tDay, uni), cls(tDay));
-    html += stat("UNREALISED", signed(tPL, uni) + (tPLpc !== null ? ' <span class="ar">' + pct(tPLpc) + '</span>' : ''), cls(tPL));
-    if (num(book.realised) !== null) html += stat("REALISED", signed(book.realised, uni), cls(book.realised));
-    html += stat("COST", money(tCost, uni));
-    if (cash !== null) html += stat("CASH", money(cash, uni));
-    html += '<div class="stat asof"><div class="k">AT CLOSE</div><div class="v">' +
-      (dateTxt ? esc(dateTxt) : "last published close") + '</div></div>';
-    html += '</div>';
-    html += '<a class="btn" href="mx_trade.html">PLACE A PAPER TRADE</a>';
+    if (missing.length) det += '<div class="note">No current price, so not in the total: ' + missing.map(esc).join(", ") + '</div>';
+    if (acc.real && acc.date) det += '<div class="note">Holdings as at the statement dated ' + esc(niceDate(acc.date)) + '.</div>';
+    det += '</div>';
 
-    top.innerHTML = html;
-
-    // ---- the book itself ----
-    var det = "";
-
-    // sector breakdown (gross exposure), colours via the single sectorColour() source
-    var bySec = {}, sectNames = [];
-    rows.forEach(function(r){
-      if (r.value === null) return;
-      var k = r.sector || "Unclassified";
-      if (!(k in bySec)){ bySec[k] = 0; sectNames.push(k); }
-      bySec[k] += Math.abs(r.value);
-    });
-    sectNames.sort();
-    var sectIdx = {}; sectNames.forEach(function(s, i){ sectIdx[s] = i; });
-    var secItems = sectNames.map(function(k){
-      return { label:k, value:bySec[k], colour:sectorColour(k, sectIdx[k]), txt:money(bySec[k], uni) };
-    }).sort(function(a, b){ return b.value - a.value; });
-    det += ringSection("ALLOCATION BY SECTOR", secItems.length + " sectors, gross exposure, shorts included",
-                       secItems, "SECTORS", uni);
-
-    // exchange breakdown. A second ring that drew one segment for the one
-    // exchange almost every book holds was a picture of a single number; it is
-    // a bar list now, and only when the book spans more than one exchange.
-    var byEx = {}, exNames = [];
-    rows.forEach(function(r){
-      if (r.value === null) return;
-      var k = r.ex || "?";
-      if (!(k in byEx)){ byEx[k] = 0; exNames.push(k); }
-      byEx[k] += Math.abs(r.value);
-    });
-    exNames.sort();
-    var exItems = exNames.map(function(k){
-      return { label:k, value:byEx[k], colour:exColour(k), txt:money(byEx[k], "") };
-    }).sort(function(a, b){ return b.value - a.value; });
-    if (exItems.length > 1){
-      det += '<div class="sec"><div class="sec-h"><span class="sec-t">EXPOSURE BY EXCHANGE</span>' +
-        '<span class="sec-s">gross, not converted</span></div>' +
-        barRows(exItems, function(i){ return exColour(i.label); }) + '</div>';
-    }
-
-    // per-position table
-    det += '<div class="sec"><div class="sec-h"><span class="sec-t">POSITIONS</span><span class="sec-s">' +
-      rows.length + ' held &middot; colour is sector</span></div><div class="ptab">' +
-      '<div class="prow head"><span class="sw"></span><span class="id">POSITION</span>' +
-      '<span class="q">QTY</span><span class="v">VALUE</span><span class="p">P&amp;L</span></div>';
-    rows.slice().sort(function(a, b){ return Math.abs((b.value || 0)) - Math.abs((a.value || 0)); }).forEach(function(r){
-      var c = sectorColour(r.sector, sectIdx[r.sector]);
-      var valTxt = r.value === null ? '<span class="tag">unpriced</span>' : money(r.value, uni);
-      var pTxt;
-      if (r.pl !== null) pTxt = '<span class="' + cls(r.pl) + '">' + signed(r.pl, uni) + ' <span class="ar">' + arrow(r.pl) + '</span></span>';
-      else if (r.value === null) pTxt = '<span class="tag">no price</span>';
-      else pTxt = '<span class="tag">no cost basis</span>';
-      det += '<div class="prow"><span class="sw" style="background:' + (r.value === null ? "var(--line2)" : c) + '"></span>' +
-        '<span class="id"><span class="tk">' + esc(r.sym) + (r.held ? ' <span class="tag" title="imported from a broker statement">held</span>' : '') + '</span><span class="co">' + esc(r.name) +
-          (r.ex && r.ex !== "?" ? " &middot; " + esc(r.ex) : "") + ' &middot; ' + esc(r.sector) + '</span></span>' +
-        '<span class="q">' + qtyFmt(r.qty) + '</span>' +
-        '<span class="v">' + valTxt + '</span>' +
-        '<span class="p">' + pTxt + '</span></div>';
-    });
-    det += '</div></div>';
-
-    // excluded / not claimed, named with reasons
-    if (unpriced.length){
-      det += '<div class="note excl">Excluded from the ring and the totals: <b>' + unpriced.length + '</b> position' +
-        (unpriced.length === 1 ? '' : 's') + ' with no current price in the exchange files, so they cannot be valued: ' +
-        unpriced.map(esc).join(", ") + '. An unpriced holding is not worth zero, so it is named here rather than drawn.</div>';
-    }
-    if (noCost.length){
-      det += '<div class="note excl">Valued in the ring but kept out of the profit and loss total: <b>' + noCost.length +
-        '</b> position' + (noCost.length === 1 ? '' : 's') + ' with no cost basis, so no profit can be measured: ' +
-        noCost.map(esc).join(", ") + '.</div>';
-    }
-    // honest limits
-    // The gross-exposure method paragraph was removed (owner, 2026-10-13): it explained
-    // how the ring is sized, which is the panel describing itself rather than market
-    // data. The mixed-currency caveat below is KEPT - it tells the reader the money
-    // figures are not converted, which changes how the totals should be read.
-    var limits = '';
-    if (mixed) limits += '<div class="note">More than one currency in this book (positions in ' + exNames.join(", ") +
-      '); the money figures are not converted.</div>';
-    det += limits;
-
-    // A holding report is true as at a date and stale after it, so the book says
-    // which statement it came from and which date it speaks for. Without that a
-    // reader cannot tell a figure from this morning from one from last quarter.
-    if (book.heldMeta && book.heldMeta.length){
-      det += '<div class="note excl">' + book.heldMeta.map(function(x){
-        return '<b>' + x.n + '</b> holding' + (x.n === 1 ? '' : 's') + ' marked held '
-             + 'were imported from ' + esc(x.source) + ' and are true as at '
-             + esc(x.date || "a date the statement did not give")
-             + '. They are not a live feed: re-import after you trade.';
-      }).join(" ") + '</div>';
-    }
+    var types = CLASS_ORDER.map(function(c){ var v = 0; rows.forEach(function(r){ if (r.cls === c) v += Math.abs(r.value || 0); });
+      return { label:CLASS_NAME[c], value:v, colour:CLASS_COL[c] }; }).filter(function(i){ return i.value > 0; });
+    if (cash > 0) types.push({ label:"Cash", value:cash, colour:CLASS_COL.CASH });
+    var by = {}; rows.forEach(function(r){ if (r.value !== null && r.cls === "EQ") by[r.sector] = (by[r.sector] || 0) + Math.abs(r.value); });
+    var secs = Object.keys(by).map(function(k, i){ return { label:k, value:by[k], colour:sectorColour(k, i) }; }).sort(function(a, b){ return b.value - a.value; });
+    [types, secs].forEach(function(l){ l.forEach(function(i){ i.txt = money(i.value, cur); }); });
+    det += '<div class="two">' + ringSection("What you own", "by type", types, "TOTAL", cur) + (secs.length ? ringSection("Stocks", "by sector", secs, "STOCKS", cur) : "") + '</div>';
     more.innerHTML = det;
+    var w = more.querySelectorAll("[data-ring]");
+    if (types.length && w[0]) wireRing(w[0], types, cur, "TOTAL", money(ringTotal(types), cur));
+    if (secs.length && w[types.length ? 1 : 0]) wireRing(w[types.length ? 1 : 0], secs, cur, "STOCKS", money(ringTotal(secs), cur));
 
-    // THE BOOK IS NOT HIDDEN BEHIND A BUTTON ANY MORE. Everything this panel
-    // knows was folded under SHOW MORE, so the panel opened on a decorative
-    // card and nothing else. It opens on the figures and the positions now.
-    var wraps = more.querySelectorAll("[data-ring]");
-    if (wraps[0]) wireRing(wraps[0], secItems, uni, "SECTORS", money(ringTotal(secItems), uni));
-
-    // ---- value curve + risk need the price history; appended when it arrives ----
-    var wanted = rows.filter(function(r){ return r.rec && r.qty; });
-    if (!wanted.length) return;
-
-    Promise.all(wanted.map(function(r){
-      return fetch("../../static_data/history/" + histKey(r.rec) + ".json?t=" + Math.floor(Date.now() / 3600000))
-        .then(function(x){ return x.ok ? x.json() : null; })
-        .then(function(d){ return { r:r, bars:(d && d.bars) || [] }; })
-        .catch(function(){ return { r:r, bars:[] }; });
-    })).then(function(got){
-      var ok = got.filter(function(g){ return g.bars.length > 1; });
-
-      var risk = {};
-      got.forEach(function(g){
-        var cl = g.bars.map(function(b){ return b.c; });
-        var m = riskOf(cl);
-        if (m) risk[g.r.sym] = m;
-      });
-
-      var dates = {};
-      ok.forEach(function(g){
-        g.bars.slice(-320).forEach(function(b){ if (b && b.t) dates[String(b.t).slice(0, 10)] = 1; });
-      });
-      var ds = Object.keys(dates).sort();
-      var curve = [];
-      if (ds.length > 1){
-        ok.forEach(function(g){
-          g.bars.sort(function(a, b){ return String(a.t) < String(b.t) ? -1 : 1; });
-        });
-        ds.forEach(function(d){
-          var v = 0, any = false;
-          ok.forEach(function(g){
-            var lastc = null;
-            for (var i = 0; i < g.bars.length; i++){
-              if (String(g.bars[i].t).slice(0, 10) <= d) lastc = g.bars[i].c; else break;
-            }
-            if (lastc !== null && isFinite(lastc)){ v += g.r.qty * lastc; any = true; }
-          });
-          if (any) curve.push({ d: d.slice(5), v: v });
-        });
+    moneyLine(acc, rows).then(function(pts){
+      if (turn !== drawn) return;
+      function draw(k){
+        var days = (RANGES.filter(function(r){ return r[0] === k; })[0] || RANGES[4])[1], use = pts;
+        if (days && pts.length){ var cut = new Date(Date.parse(pts[pts.length - 1].d) - days * 864e5).toISOString().slice(0, 10); use = pts.filter(function(p){ return p.d >= cut; }); }
+        Array.prototype.forEach.call(more.querySelectorAll("[data-rng]"), function(b){ b.classList.toggle("on", b.getAttribute("data-rng") === k); });
+        var box = document.getElementById("pfLine");
+        if (use.length < 2){ box.innerHTML = '<div class="empty">The line starts once two sessions have closed since the first purchase.</div>'; return; }
+        var a = use[0], z = use[use.length - 1], ch = z.v - a.v, hi = use.reduce(function(m, p){ return p.v > m.v ? p : m; }, a), lo = use.reduce(function(m, p){ return p.v < m.v ? p : m; }, a);
+        box.innerHTML = lineChart({ points:use, label:"Portfolio value over time", up:ch >= 0 }) +
+          '<div class="foot"><span>Since ' + esc(niceDate(a.d)) + ' <b class="' + cls(ch) + '">' + plus(ch) + ' (' + pct(a.v ? ch / a.v * 100 : 0) + ')</b></span><span>High <b>' + full(hi.v) + '</b> ' + esc(niceDate(hi.d)) + '</span><span>Low <b>' + full(lo.v) + '</b> ' + esc(niceDate(lo.d)) + '</span></div>';
       }
-      if (curve.length > 1) curve = curve.filter(function(_, i){ return i % Math.max(1, Math.floor(curve.length / 240)) === 0 || i === curve.length - 1; });
-
-      var extra = "";
-      if (curve.length > 1){
-        extra += '<div class="sec"><div class="sec-h"><span class="sec-t">BOOK VALUE OVER TIME</span>' +
-          '<span class="sec-s">quantity held today, at each historic close</span></div>' +
-          lineChart({ points:curve, label:"Book value over time" }) +
-          '</div>';
-      } else {
-        extra += '<div class="sec"><div class="sec-h"><span class="sec-t">BOOK VALUE OVER TIME</span></div>' +
-          '<span class="ax">Not enough price history to draw a curve. The gap is shown rather than filled.</span></div>';
-      }
-
-      var rk = Object.keys(risk);
-      if (rk.length){
-        var ritems = rk.map(function(s){ return { k:s, v:risk[s] }; }).sort(function(a, b){ return b.v.vol - a.v.vol; });
-        extra += '<div class="sec"><div class="sec-h"><span class="sec-t">RISK PER POSITION</span>' +
-          '<span class="sec-s">annualised volatility from daily closes, and worst peak-to-trough</span></div>' +
-          barRows(ritems.map(function(i){
-            return { label:i.k, value:i.v.vol, text:"vol " + i.v.vol.toFixed(1) + "%  dd " + i.v.mdd.toFixed(1) + "%" };
-          }), "var(--down)") + '</div>';
-      }
-
-      more.insertAdjacentHTML("beforeend", extra);
+      var k = "ALL"; try { k = localStorage.getItem(RANGE_KEY) || "ALL"; } catch(e){}
+      draw(k);
+      Array.prototype.forEach.call(more.querySelectorAll("[data-rng]"), function(b){ b.onclick = function(){
+        try { localStorage.setItem(RANGE_KEY, b.getAttribute("data-rng")); } catch(e){} draw(b.getAttribute("data-rng")); }; });
     });
+    Array.prototype.forEach.call(top.querySelectorAll("[data-acc]"), function(b){ b.onclick = function(){
+      try { localStorage.setItem(PICK_KEY, b.getAttribute("data-acc")); } catch(e){} render(); }; });
   }
 
   function go(){
-    var book = readBook();
-    // Real holdings sit beside the paper ones in one view, each row saying which
-    // it is. They are merged here and nowhere else, so the paper book on disk is
-    // never altered by an import.
-    var held = readHeld();
-    if (held){
-      if (!book || book.err) book = { positions: [], books: [], cash: null,
-                                      realised: null, equity: [], accountCount: 0 };
-      book.positions = (book.positions || []).concat(held.positions);
-      book.heldMeta = held.meta;
-      book.empty = false;
-    }
-    loadMarkets().then(function(markets){ render(book, markets); })
-      .catch(function(){
-        document.getElementById("pfTop").innerHTML =
-          '<div class="warn">The exchange files could not be loaded, so positions cannot be priced. Nothing is shown rather than an invented value.</div>';
-      });
+    return Promise.all([loadMarkets(), loadInstruments()]).then(function(a){
+      IX = indexOf(a[0]); ACCS = readAccounts(); render();
+    })["catch"](function(){
+      document.getElementById("pfTop").innerHTML = '<div class="none"><b>Prices did not load</b>Your holdings are safe. This panel tries again in a few minutes.</div>';
+    });
   }
   go();
-  // IMPORT posts this when a statement is saved or cleared, so the book on screen
-  // matches the book on disk without the reader reloading the panel.
-  window.addEventListener("message", function(ev){
-    if (ev && ev.data && ev.data.mx === "held-updated") go();
-  });
-  // AUTO-REVALUE (2026-09-28): re-run this panel's own cycle on a timer, so the
-  // portfolio follows published prices without a manual reload. go() re-reads the book
-  // and re-fetches the snapshots, and the cache buster inside loadMarkets() is what
-  // lets that re-fetch see new data instead of repainting a cached copy.
-  // THE TIMER IS SET ONCE, HERE. It used to be set INSIDE go(), so every tick
-  // registered another timer and the panel doubled its own refresh rate every
-  // five minutes until the browser tab crawled.
+  // IMPORT says when a statement is saved, and TRADE writes the account when an
+  // order fills in another window: both show here at once.
+  window.addEventListener("message", function(ev){ if (ev && ev.data && ev.data.mx === "held-updated") go(); });
+  window.addEventListener("storage", function(ev){
+    if (IX && ev && (ev.key === BOOK_KEY || ev.key === HELD_KEY)){ ACCS = readAccounts(); render(); } });
   setInterval(go, 300000);
 })();
 </script>
