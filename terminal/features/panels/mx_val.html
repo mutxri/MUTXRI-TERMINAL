@@ -91,7 +91,7 @@ select:focus{outline:1px solid var(--tx);outline-offset:1px}
 .hud.warn{border-color:rgba(245,197,66,.35)}
 .lbl{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.4px;
   text-transform:uppercase;color:var(--tx3);margin:0 0 6px}
-.lbl .id{color:var(--acc)}
+.lbl .id{display:none}
 .lbl .ln{flex:1;height:1px;background:var(--line)}
 .up{color:var(--acc)}.down{color:var(--down)}.warn{color:var(--warn)}
 .dim{color:var(--tx3)}.tx2{color:var(--tx2)}
@@ -187,7 +187,7 @@ svg text{font-family:var(--mono)}
 }
 </style></head>
 <body><div id="wrap">
-  <div class="class"><span><b>MUTXRI</b> // VALUATION INTELLIGENCE</span><span class="dim hide-s">MODEL OUTPUT // NOT PERSONAL ADVICE</span><span class="sp"></span><span id="clock" class="dim"></span><span id="plan">PLAN: -</span></div>
+  <div class="class" hidden style="display:none"><span><b>MUTXRI</b> // VALUATION INTELLIGENCE</span><span class="dim hide-s">MODEL OUTPUT // NOT PERSONAL ADVICE</span><span class="sp"></span><span id="clock" class="dim"></span><span id="plan">PLAN: -</span></div>
   <div class="cmd">
     <span class="t">VAL</span><span class="chip">PRO</span>
     <div class="tabs"><button id="tD" class="on">Dossier</button><button id="tB">Board</button></div>
@@ -197,7 +197,7 @@ svg text{font-family:var(--mono)}
     <button id="go">Run</button>
   </div>
   <div class="body" id="out"><div class="empty">Acquiring</div></div>
-  <div class="foot">Model signal built only from the company's published income statement, balance sheet and cash flow statement and the dated closing price. It is a model output, not personal investment advice: it does not know your goals, holdings or risk. Every input is listed; check it before acting.</div>
+  <div class="foot">Model output, not personal advice.</div>
 </div>
 <script>
 (function(){
@@ -248,7 +248,7 @@ function load(){
     if(d && d.available === false && /\.(JO|CA)$/.test(sym)) return one(sym.replace(/\.(JO|CA)$/, ''));
     return d;
   }).then(render).catch(function(e){
-    out.innerHTML = '<div class="empty">Link down: valuation service unreachable</div>';
+    out.innerHTML = '<div class="empty">Valuations did not load. Try again in a minute.</div>';
   });
 }
 
@@ -263,7 +263,7 @@ function render(d){
   // ---- header: signal + entity + readouts
   var sigBlock = '<div class="sig bg-' + sc + '"><div class="w s-' + sc + '">' + esc(d.signal || 'NOT RATED') + '</div>' +
     '<div class="sub">' + (rated ? 'Confidence ' + esc((d.confidence || '-').toUpperCase()) : 'Held for review') + '</div></div>';
-  var ent = '<div class="ent"><h1>' + esc(d.name || d.ticker) + '</h1><div class="meta">' + esc(d.exchange + ':' + d.ticker) + ' // ' + esc(d.sector || 'sector n/a') + ' // close ' + esc(d.price && d.price.as_of || '-') + '</div>';
+  var ent = '<div class="ent"><h1>' + esc(d.name || d.ticker) + '</h1><div class="meta">' + esc(d.exchange + ':' + d.ticker) + ' · ' + esc(d.sector || '') + ' · close ' + esc(d.price && d.price.as_of || '-') + '</div>';
   if(d.fair_value != null){
     var disc = d.premium_discount === 'discount';
     ent += '<div class="line">Trading at a <span class="' + (disc ? 'up' : 'down') + '">' + (d.upside_extreme ? 'large ' : d.premium_discount_pct.toFixed(0) + '% ') + d.premium_discount + '</span> to a model fair value of about ' + cur + ' ' + sig3(d.fair_value) + ' (range ' + sig3(d.fair_value_range[0]) + ' to ' + sig3(d.fair_value_range[1]) + ', ' + d.models_used + ' models).</div>';
@@ -284,10 +284,10 @@ function render(d){
     (d.trend ? '<div class="c"><div class="k">6M trend</div><div class="v">' + pct(d.trend.return_pct, true) + '</div><div class="s">' + (d.trend.vs_market_pct > 0 ? '+' : '') + d.trend.vs_market_pct.toFixed(1) + ' pts vs ' + esc(d.exchange) + '</div></div>' : '') +
     '<div class="c"><div class="k">Inputs</div><div class="v">' + checkBadge(d.input_check) + '</div><div class="s">vs company filing</div></div>' +
     '</div>';
-  h += '<div class="grid g-head">' + hud(lbl('01', 'Signal') + sigBlock) + hud(lbl('02', 'Target') + ent + kv) + '</div>';
+  h += '<div class="grid g-head">' + hud(lbl('01', 'Signal') + sigBlock) + hud(lbl('02', 'Company') + ent + kv) + '</div>';
 
   // ---- valuation scope
-  if(d.fair_value != null && d.price && d.price.value) h += '<div style="height:10px"></div>' + hud(lbl('03', 'Valuation scope // price vs model values') + gauge(d, cur));
+  if(d.fair_value != null && d.price && d.price.value) h += '<div style="height:10px"></div>' + hud(lbl('03', 'Price against each model') + gauge(d, cur));
 
   // ---- models + estimates
   var m = '';
@@ -319,13 +319,13 @@ function render(d){
   }
   h += '<div style="height:10px"></div><div class="grid g-w">' + hud(lbl('04', 'Models') + (m || '<div class="dim">No models ran.</div>')       // A held security still shows what each model found. Say plainly that no
        // fair value was taken from them, so no row reads as a target.
-       + (m && !rated ? '<div class="note dim">No fair value is taken from these while the security is held: they are shown for what each model found and where it stopped.</div>' : '')) + hud(lbl('05', 'Estimates // model, not company forecast') + (es || '<div class="dim">No estimates: ' + esc((d.reasons || [''])[0]) + '</div>')) + '</div>';
+       + (m && !rated ? '<div class="note dim">No fair value is taken from these while the security is held: they are shown for what each model found and where it stopped.</div>' : '')) + hud(lbl('05', 'Estimates') + (es || '<div class="dim">No estimates: ' + esc((d.reasons || [''])[0]) + '</div>')) + '</div>';
 
   // ---- intel row
-  h += '<div style="height:10px"></div><div class="grid g-3">' + hud(lbl('06', 'Company guidance') + guidance(d, e)) + hud(lbl('07', 'Fact check') + factCheck(d.input_check), d.input_check && d.input_check.status === 'mismatch' && !d.input_check.net_profit ? 'warn' : '') + hud(lbl('08', 'Quality // trend') + quality(d)) + '</div>';
+  h += '<div style="height:10px"></div><div class="grid g-3">' + hud(lbl('06', 'Company guidance') + guidance(d, e)) + hud(lbl('07', 'Fact check') + factCheck(d.input_check), d.input_check && d.input_check.status === 'mismatch' && !d.input_check.net_profit ? 'warn' : '') + hud(lbl('08', 'Quality and trend') + quality(d)) + '</div>';
 
   // ---- assumptions + track record
-  h += '<div style="height:10px"></div><div class="grid g-2">' + hud(lbl('09', 'Assumptions') + assumptions(d, e)) + hud(lbl('10', 'Track record // backtest') + trackRecord(d.track_record)) + '</div>';
+  h += '<div style="height:10px"></div><div class="grid g-2">' + hud(lbl('09', 'Assumptions') + assumptions(d, e)) + hud(lbl('10', 'Track record') + trackRecord(d.track_record)) + '</div>';
   out.innerHTML = h;
 }
 
@@ -364,7 +364,7 @@ function gauge(d, cur){
   });
   g += '<div class="px" style="left:' + X(d.price.value) + '"></div><div class="pl" style="left:' + X(d.price.value) + '">PRICE ' + px(d.price.value) + '</div>';
   g += '<div class="fv" style="left:' + X(d.fair_value) + '"></div><div class="fl" style="left:' + X(d.fair_value) + '">FAIR ~' + sig3(d.fair_value) + '</div></div>';
-  return g + '<div class="note dim">Hatched band: the range the models span. Diamonds: each model. Bright line: the median used as fair value. Currency ' + esc(cur) + '.</div>';
+  return g + '';
 }
 
 function estChart(e){
@@ -381,33 +381,33 @@ function estChart(e){
     if(r.f){ var cx = x + w / 2; s += '<line x1="' + cx + '" x2="' + cx + '" y1="' + y(r.hi) + '" y2="' + y(r.lo) + '" stroke="#f5c542"/><line x1="' + (cx - 5) + '" x2="' + (cx + 5) + '" y1="' + y(r.hi) + '" y2="' + y(r.hi) + '" stroke="#f5c542"/><line x1="' + (cx - 5) + '" x2="' + (cx + 5) + '" y1="' + y(r.lo) + '" y2="' + y(r.lo) + '" stroke="#f5c542"/>'; }
     s += '<text x="' + (x + w / 2) + '" y="' + (H - 6) + '" fill="' + (r.f ? '#1ecfb0' : '#999999') + '" font-size="10" text-anchor="middle">' + r.p + (r.f ? 'E' : '') + '</text>';
   });
-  return s + '</svg><div class="note dim" style="margin:0 0 6px">Solid: reported revenue. Hatched: model estimate. Amber whisker: low to high case.</div>';
+  return s + '</svg>';
 }
 
 function guidance(d, e){
   var g = d.guidance;
-  if(!g) return '<div class="dim">No company guidance on file for ' + esc(d.ticker) + '. Estimates are the model alone, built from the company\'s own reported history.</div>';
+  if(!g) return '<div class="dim">The company has given no guidance.</div>';
   var h = '';
   if(g.revenue_growth_pct != null && e && e.assumptions.guidance_used) h += '<div class="note up" style="margin:0 0 8px">First forecast year uses the company\'s own revenue growth of ' + g.revenue_growth_pct.toFixed(1) + '% (hand-confirmed).</div>';
   (g.statements || []).forEach(function(s){
-    h += '<div class="q">&ldquo;' + esc(s.quote) + '&rdquo;<span class="src">' + esc(String(s.document || '').split('/').pop()) + ' // page ' + esc(s.page) + ' // ' + esc(s.doc_year || '') + '</span></div>';
+    h += '<div class="q">&ldquo;' + esc(s.quote) + '&rdquo;<span class="src">' + esc(s.doc_year || '') + '</span></div>';
   });
-  return h + '<div class="note dim">' + esc(g.note || '') + '</div>';
+  return h;
 }
 
 function factCheck(c){
   if(!c) return '<div class="dim">Not yet checked against a filing.</div>';
-  var f = c.figures || {}, doc = function(x){ return esc(String(x.document || '').split('/').pop()) + ' p.' + esc(x.page); };
-  if(c.status === 'verified') return '<div class="stat up" style="margin-bottom:8px"><span class="dot"></span>Matched to filing</div><ul class="l"><li>' + esc(c.fy) + ' revenue ' + big(f.revenue) + '<br><span class="dim">' + doc(c.revenue) + '</span></li><li>' + esc(c.fy) + ' net profit ' + big(f.net_profit) + '<br><span class="dim">' + doc(c.net_profit) + '</span></li></ul>';
+  var f = c.figures || {};
+  if(c.status === 'verified') return '<div class="stat up" style="margin-bottom:8px"><span class="dot"></span>Matched to filing</div><ul class="l"><li>' + esc(c.fy) + ' revenue ' + big(f.revenue) + '</li><li>' + esc(c.fy) + ' net profit ' + big(f.net_profit) + '</li></ul>';
   if(c.status === 'mismatch'){
     var h = c.net_profit
       ? '<div class="stat dim" style="margin-bottom:8px"><span class="dot"></span>Net profit matched; revenue on a different basis</div><ul class="l">'
       : '<div class="stat warn" style="margin-bottom:8px"><span class="dot warn"></span>Differs from filing</div><ul class="l">';
-    h += c.net_profit ? '<li>Net profit ' + big(f.net_profit) + ' matched<br><span class="dim">' + doc(c.net_profit) + '</span></li>' : '<li class="warn">Net profit ' + big(f.net_profit) + ' not printed in ' + esc(String((c.documents || [''])[0]).split('/').pop()) + '. Signal held until checked.</li>';
-    h += c.revenue ? '<li>Revenue ' + big(f.revenue) + ' matched<br><span class="dim">' + doc(c.revenue) + '</span></li>' : '<li class="warn">Revenue line (' + big(f.revenue) + ') is defined differently from the filing\'s headline figure; read revenue estimates with care.</li>';
+    h += c.net_profit ? '<li>Net profit ' + big(f.net_profit) + ' matched</li>' : '<li class="warn">Net profit ' + big(f.net_profit) + ' is not in the filing. Signal held.</li>';
+    h += c.revenue ? '<li>Revenue ' + big(f.revenue) + ' matched</li>' : '<li class="warn">Revenue line (' + big(f.revenue) + ') uses a different definition from the filing.</li>';
     return h + '</ul>';
   }
-  return '<div class="stat dim" style="margin-bottom:8px"><span class="dot dim"></span>Unchecked</div><div class="dim">' + (c.unchecked_why ? esc(c.unchecked_why.charAt(0).toUpperCase() + c.unchecked_why.slice(1)) + '.' : 'No readable full-year filing for ' + esc(c.fy) + ' is on file, so these inputs are not yet matched to the company\'s own document.') + '</div>';
+  return '<div class="stat dim" style="margin-bottom:8px"><span class="dot dim"></span>Unchecked</div><div class="dim">' + (c.unchecked_why ? esc(c.unchecked_why.charAt(0).toUpperCase() + c.unchecked_why.slice(1)) + '.' : 'Not yet matched to the ' + esc(c.fy) + ' filing.') + '</div>';
 }
 
 function quality(d){
@@ -423,10 +423,9 @@ function quality(d){
 function assumptions(d, e){
   if(!d.discount_rate) return '<div class="dim">No assumptions: the security was not valued.</div>';
   var dr = d.discount_rate, rf = dr.risk_free || {}, h = '<ul class="l">';
-  h += '<li>Discount rate ' + dr.pct.toFixed(1) + '% = ' + esc(rf.name) + ' ' + rf.yield + '% (' + esc(rf.source) + ', ' + esc(rf.as_of) + ') + equity premium ' + dr.equity_risk_premium_pct + '%</li>';
-  h += '<li' + (/floor|held at/.test(dr.premium_basis) ? ' class="warn"' : '') + '>Premium basis: ' + esc(dr.premium_basis) + '</li>';
+  h += '<li>Discount rate ' + dr.pct.toFixed(1) + '% = ' + esc(rf.name) + ' ' + rf.yield + '% + equity premium ' + dr.equity_risk_premium_pct + '%</li>';
   if(e) h += '<li>Long-run growth ' + e.assumptions.long_run_growth_pct.toFixed(1) + '%; low/high one standard deviation (' + e.assumptions.range_pct.toFixed(1) + ' pts)</li>';
-  h += '<li>Bands on upside: 40%+ BUY (only at high confidence), 15 to 40% ACCUMULATE, within 15% HOLD, 15 to 40% below SELL, beyond 40% below SHORT; the 6-month trend moves it one step at the extremes; beyond +/-100% is held inside SELL to ACCUMULATE.</li>';
+  h += '<li>Bands on upside: 40%+ BUY (only at high confidence), 15 to 40% ACCUMULATE, within 15% HOLD, 15 to 40% below SELL, beyond 40% below SHORT; a strong or weak 6-month trend moves it one step.</li>';
   return h + '</ul>';
 }
 
@@ -438,24 +437,24 @@ function trackRecord(t){
     h += r ? '<tr><td class="l s-' + s + '">' + s + '</td><td>' + r.n + '</td><td>' + pct(r.median_excess_pct, true) + '</td><td>' + r.beat_market_pct + '%</td></tr>'
            : '<tr><td class="l s-' + s + '">' + s + '</td><td class="dim">0</td><td class="dim" colspan="2">no history yet</td></tr>';
   });
-  return h + '</table></div><div class="note dim">' + esc((t.windows || []).map(function(w){ return w[0] + ' to ' + w[1]; }).join(', ') + '. ' + (t.method || '')) + ' Past results do not promise future ones.</div>';
+  return h + '</table></div><div class="note dim">' + (Math.abs(t.rank_corr_upside || 0) < 0.1 ? '<b>Over past years these calls did not reliably beat the market.</b> ' : '') + 'One-year price moves against the market, tested from ' + esc((t.windows || []).map(function(w){ return w[0]; }).join(', ')) + '.</div>';
 }
 
 function renderNotRated(d){
   out.innerHTML = '<div class="grid g-head">' + hud(lbl('01', 'Signal') + '<div class="sig"><div class="w s-NOT">NOT RATED</div><div class="sub">Held for review</div></div>') +
-    hud(lbl('02', 'Target') + '<div class="ent"><h1>' + esc(d.name || d.ticker) + '</h1><div class="meta">' + esc((d.exchange || '') + ':' + d.ticker) + '</div><div class="notes">' +
+    hud(lbl('02', 'Company') + '<div class="ent"><h1>' + esc(d.name || d.ticker) + '</h1><div class="meta">' + esc((d.exchange || '') + ':' + d.ticker) + '</div><div class="notes">' +
     (d.reasons || ['no valuation built for this security']).map(function(n){ return '<div>' + esc(n) + '</div>'; }).join('') + '</div><div class="note dim">A signal is only issued when the statements and price behind it can be checked.</div></div>') + '</div>';
 }
 
 function renderLocked(d){
   var signed = d.plan === 'free';
-  var h = '<div class="lock">' + hud(lbl('XX', 'Access restricted // Pro clearance required') +
+  var h = '<div class="lock">' + hud(lbl('XX', 'Pro') +
     '<div class="ent"><h1>' + esc(d.name || d.ticker || 'Signals board') + '</h1><div class="meta">' + esc((d.exchange ? d.exchange + ':' : '') + (d.ticker || 'all securities')) + (d.price ? ' // last close ' + esc(d.price.currency) + ' ' + px(d.price.value) + ' // ' + esc(d.price.as_of) : '') + '</div></div>' +
     '<div class="grid g-2" style="margin-top:12px"><div><div class="lbl">Signal</div><div class="redact s"></div><div class="lbl" style="margin-top:10px">Fair value</div><div class="redact m"></div></div><div><div class="lbl">Upside</div><div class="redact s"></div><div class="lbl" style="margin-top:10px">Estimates</div><div class="redact l"></div><div class="redact m"></div></div></div>' +
     '<div class="note" style="margin-top:12px">Pro answers "premium or discount?" from the company\'s own income statement, balance sheet and cash flow statement:</div><ul class="l">' +
     (d.features || []).map(function(f){ return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' +
     '<div class="cta"><button id="up">' + (signed ? 'Upgrade to Pro' : 'Sign in') + '</button><span class="dim">' + (signed ? 'Account on the free plan.' : 'Sign in, then upgrade.') + '</span></div>') +
-    '<div style="height:10px"></div>' + hud(lbl('TR', 'Track record // public') + trackRecord(d.track_record)) + '</div>';
+    '<div style="height:10px"></div>' + hud(lbl('TR', 'Track record') + trackRecord(d.track_record)) + '</div>';
   out.innerHTML = h;
   document.getElementById('up').onclick = function(){ try{ parent.postMessage({type:'mx-upgrade', ticker:d.ticker}, location.origin); }catch(e){} };
 }
@@ -467,7 +466,7 @@ function loadBoard(){
     document.getElementById('plan').textContent = 'PLAN: ' + String(d && d.plan || '-').toUpperCase();
     if(d.locked) return renderLocked({plan:d.plan, features:d.features, track_record:d.track_record, name:'Signals board'});
     boardRows = d.securities || []; drawBoard(d.built);
-  }).catch(function(){ out.innerHTML = '<div class="empty">Link down: valuation service unreachable</div>'; });
+  }).catch(function(){ out.innerHTML = '<div class="empty">Valuations did not load. Try again in a minute.</div>'; });
 }
 function drawBoard(built){
   var ord = {BUY:0, ACCUMULATE:1, HOLD:2, SELL:3, SHORT:4, 'NOT RATED':5};
@@ -491,8 +490,8 @@ function drawBoard(built){
     t += '<tr class="click" data-t="' + esc(r.ticker) + '"><td class="l">' + esc(r.ticker) + '</td><td class="l tx2">' + esc((r.name || '').slice(0, 34)) + '</td><td class="l s-' + sc + '">' + esc(r.signal) + (r.trend_step ? ' <span class="dim" title="moved one step by the 6-month price trend">' + (r.trend_step > 0 ? '&#9650;' : '&#9660;') + 'T</span>' : '') + '</td><td>' + (r.signal === 'NOT RATED' ? '<span class="dim">-</span>' : upsideTxt(r)) + '</td><td>' + (r.price != null ? px(r.price) : '-') + '</td><td>' + (r.fair_value != null ? sig3(r.fair_value) : '-') + '</td><td class="l">' + esc(r.confidence || '-') + '</td><td class="l">' + checkBadge({status:r.check}) + '</td><td>' + (r.models_used || '-') + '</td></tr>';
   });
   if(!rows.length) t += '<tr><td class="l dim" colspan="9">Nothing in this filter.</td></tr>';
-  t += '</table></div><div class="note dim">Upsides beyond +/-100% are listed last: past that size a model value is usually a one-off profit or a unit problem, so treat those rows as leads to check, not targets. &#9650;T / &#9660;T: the 6-month price trend moved the signal one step from what valuation alone gives. Confidence and input checks are per row.</div>';
-  out.innerHTML = hud(lbl('BD', 'Signals board // ' + exS.value + ' // built ' + esc(built || '-')) + f + t);
+  t += '</table></div><div class="note dim">&#9650;T and &#9660;T: the 6-month price trend moved the signal one step.</div>';
+  out.innerHTML = hud(lbl('BD', 'Signals · ' + exS.value + ' · ' + esc(built || '-')) + f + t);
   out.querySelectorAll('.fbar button').forEach(function(b){ b.onclick = function(){ boardSig = b.getAttribute('data-s'); drawBoard(built); }; });
   document.getElementById('bsort').onchange = function(){ boardSort = this.value; drawBoard(built); };
   out.querySelectorAll('tr.click').forEach(function(tr){ tr.onclick = function(){ symI.value = tr.getAttribute('data-t'); setView('dossier'); }; });

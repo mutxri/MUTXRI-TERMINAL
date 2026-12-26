@@ -51,7 +51,7 @@
   licence and a real execution venue, nothing here may look like a live order.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261226185352';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261226185352';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261226224334';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261226224334';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - TRADE (PAPER)</title>
@@ -497,7 +497,7 @@
   </section>
 </div>
 
-<script src="_fresh.js?v=20261226185352"></script>
+<script src="_fresh.js?v=20261226224334"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
@@ -625,7 +625,8 @@
     if (!nm) return;
     var syms = [r.symbol, r.ticker, r.code, r.contract, r.contract_code, r.id].filter(Boolean);
     syms.push(nm);
-    regRec(syms, {cls: "DERIV", name: nm, ccy: ccy, eod: lvl, live: lvl, price: lvl,
+    regRec(syms, {cls: "DERIV", code: String(r.contract_code || r.symbol || nm).toUpperCase(), mult: num(r.multiplier),
+                  idx: r.contract_type === "index_future", name: r.underlying_name || nm, ccy: ccy, eod: lvl, live: lvl, price: lvl,
                   prev: null, high: null, low: null, open: null,
                   date: d10(pickK(r, ["asOf", "as_of", "date"])),
                   expiry: d10(pickK(r, ["expiry", "expiryDate", "expiry_date", "expiration", "maturity"])),
@@ -795,8 +796,58 @@
           tiers: [ {upTo: Infinity, commission: 0.000625} ],
           levies: [ {label: "CDSC levy", rate: 0.00002} ]}
   };
+  // Futures. The exchange's own schedule, charged on the full value of the
+  // contract: 0.14% on an index, 0.17% on a share (nse.co.ke/derivatives).
+  function futFees(label, com){ return {label: label, currency: "KES", tiers: [{upTo: Infinity, commission: com}],
+    levies: [{label: "Investor protection levy", rate: 0.0001}, {label: "CMA fee", rate: 0.0001}]}; }
+  var FUTFEES = {NSE: {index: futFees("NSE index futures", 0.0012), stock: futFees("NSE share futures", 0.0015)}};
+  // WHAT A FUTURE COSTS TO HOLD. A buyer does not pay for the contract, they put
+  // up margin, and gain or lose on the whole value. This account holds 20% of the
+  // value, above every rate the three exchanges have published (about 6% to 16%).
+  // Quantities are stored in units of the underlying (contracts x size), so every
+  // sum already in this panel and in PORTFOLIO, cash plus quantity x price, holds.
+  var FUT_MARGIN = 0.20;
+  // A future also answers to its share's ticker, so a share that is on the board is
+  // that share: SCOM was being charged the futures fee, 0.17% in place of 2.10%.
+  function instOf(sym){ var s = String(sym || "").toUpperCase(), i = INST[s];
+    return i && !(i.cls === "DERIV" && i.code !== s && (quotes[s] || quotes[s.split(".")[0]])) ? i : null; }
+  function isFut(sym, pos){ var i = instOf(sym); return !!((i && i.cls === "DERIV") || (pos && pos.cls === "DERIV")); }
+  function freeCash(a){
+    return Object.keys(a.positions).reduce(function(v, t){
+      var p = a.positions[t]; if(!isFut(t, p)) return v;
+      var px = lastOf(t); if(px == null) px = p.mark != null ? p.mark : p.avg;
+      return v + p.qty * px - Math.abs(p.qty) * px * FUT_MARGIN;
+    }, a.cash);
+  }
+  var FUTH = null;
+  function futHistory(sym){
+    if(!FUTH) FUTH = fetch("../../static_data/derivative_history.json?t=" + Math.floor(Date.now() / 3600000))
+      .then(function(r){ return r.ok ? r.json() : {}; }).catch(function(){ FUTH = null; return {}; });
+    return FUTH.then(function(d){
+      var h = (d && d[EX]) || {}, k = Object.keys(h).filter(function(c){ return c.toUpperCase() === String(sym).toUpperCase(); })[0];
+      return (k ? h[k] : []).map(function(b){ return {date: b[0], open: null, high: null, low: null, price: num(b[1])}; });
+    });
+  }
+  // A future that has run out is paid off at the last price the exchange printed
+  // for it. The board drops an expired contract, so the price comes from history.
+  function settleFutures(a, notes){
+    var today = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+    var due = Object.keys(a.positions).filter(function(t){ var e = a.positions[t].exp; return e && e < today; });
+    return Promise.all(due.map(function(t){
+      return futHistory(t).then(function(h){
+        var p = a.positions[t], last = h.filter(function(b){ return b.date <= p.exp && b.price != null; }).pop();
+        if(!p || !last) return;
+        if(last.date < p.exp && (Date.parse(today) - Date.parse(p.exp)) < 4 * 864e5) return;   // the final price may still be on its way
+        var o = {id: ++a.seq, t: Date.now(), side: p.qty > 0 ? "SELL" : "BUY", sym: t, qty: Math.abs(p.qty), type: "MKT", tif: "DAY",
+                 lmt: null, stp: null, session: p.exp, cls: "DERIV", ct: Math.abs(p.qty) / (p.mult || 1), note: "settled at expiry"};
+        if(!fill(a, o, last.price, p.exp)) notes.push(t + " expired and was settled at " + fmt(last.price));
+      });
+    })).then(function(){ return notes; });
+  }
   function isBond(sym){ var i = INST[String(sym || "").toUpperCase()]; return !!(i && i.cls === "BOND"); }
-  function feeBook(ex, sym){ return (isBond(sym) ? BONDFEES : FEEBOOK)[ex]; }
+  function feeBook(ex, sym){ var fi = instOf(sym);
+    if(isFut(sym)) return FUTFEES[ex] ? FUTFEES[ex][fi && fi.idx ? "index" : "stock"] : null;
+    return (isBond(sym) ? BONDFEES : FEEBOOK)[ex]; }
   function rateOn(l, day){
     day = /^\d{4}-\d\d-\d\d/.test(String(day || "")) ? String(day).slice(0, 10)
         : new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
@@ -815,6 +866,11 @@
   }
   function feeLine(ex, sym){
     var f = feeBook(ex, sym);
+    if(isFut(sym)){
+      var fi = instOf(sym) || {}, sz = fi.mult ? "One contract is " + (fi.idx ? CUR_OF[ex].replace("ZAc", "ZAR") + " " + fmt(fi.mult, 0) + " a point" : fmt(fi.mult, 0) + " shares") + ". " : "";
+      return sz + "This account holds 20% of the contract's value as margin; your broker's figure may be lower. " +
+        (f ? "Fees " + ((f.tiers[0].commission + 0.0002) * 100).toFixed(2) + "% of the value. " : "Fees are not modelled for " + ex + " yet. ") + "Settled in cash" + (fi.expiry ? " on " + fi.expiry : "") + ".";
+    }
     if(isBond(sym)){
       var unit = "One unit is " + (ex === "JSE" ? "R1" : (CUR_OF[ex] + " 100")) + " of face value. Interest built up since the last coupon is not added to the price here. ";
       return unit + (f ? "Typical bond cost " + (f.tiers[0].commission * 100).toFixed(4) + "% commission plus a " + (f.levies[0].rate * 100).toFixed(3) + "% levy. Your broker sets the actual rate." : "Fees are not modelled for " + ex + " yet.");
@@ -1072,6 +1128,7 @@
   // Daily bars, for sessions the page was not open to see (JSE and EGX have them).
   var HIST = {};
   function historyOf(t){
+    if(isFut(t) || / \d\d-[A-Z]{3}-\d\d$/i.test(String(t))) return futHistory(t);
     var r = quote(t);
     if(!r) return Promise.resolve(null);
     // END OF DAY MARK (2026-09-28). Archive keys are per exchange AND per
@@ -1149,9 +1206,15 @@
     // all pay the same schedule. A side that skipped this would debit NaN.
     var fee = feesFor(EX, val, date, o.sym), feeTot = fee ? fee.total : 0;
     o.fees = fee ? fee.total : null; o.feeDetail = fee || null; o.feeCurrency = cur || "";
+    var fut = o.cls === "DERIV", inst = fut ? instOf(o.sym) : null, free = freeCash(a);
+    if(fut && (o.side === "SHORT" || o.side === "BUY")){
+      // only the part that opens a position needs margin; closing one never does
+      var opens = o.side === "BUY" ? Math.max(0, n - Math.max(0, -q)) : n, put = opens * px * FUT_MARGIN + feeTot;
+      if(opens > 0 && put > free + 1e-9) return "not enough cash: " + money(put) + " needed for margin and fees, " + money(free) + " free";
+    }
     if(o.side === "BUY"){
       var need = val + feeTot;
-      if(need > a.cash + 1e-9) return "not enough cash: " + money(need) + " needed including " + money(feeTot) + " in fees, " + money(a.cash) + " available";
+      if(!fut && need > free + 1e-9) return "not enough cash: " + money(need) + " needed including " + money(feeTot) + " in fees, " + money(free) + " available";
       a.cash -= need;
       if(q < 0){                                  // buying back a short (buy to cover)
         var cover = Math.min(n, -q);
@@ -1187,6 +1250,10 @@
       pos.qty = q - n;
       pos.lastBuy = date;
       a.positions[o.sym] = pos;
+    }
+    if(fut && a.positions[o.sym]){
+      var fp = a.positions[o.sym]; fp.cls = "DERIV"; fp.mark = px;
+      if(inst){ fp.mult = o.mult || inst.mult; fp.exp = inst.expiry; fp.name = inst.name; }
     }
     o.status = "FILLED"; o.px = px; o.close = date; o.done = Date.now();
     a.orders.unshift(o);
@@ -1416,7 +1483,7 @@
   function render(all){
     all = all || load();
     var a = all[EX], went = a.orders.filter(function(o){ return o.status === "FILLED"; }).length;
-    $("vBp").textContent = (cur ? cur + " " : "") + fmt(a.cash - reservedCash(a));
+    $("vBp").textContent = (cur ? cur + " " : "") + fmt(freeCash(a) - reservedCash(a));
     $("nWork").textContent = a.working.length;
     $("nDone").textContent = went;
     $("nNot").textContent = a.orders.length - went;
@@ -1428,7 +1495,7 @@
         a.working.map(function(o){
           return "<tr><td>" + esc(new Date(o.t).toLocaleString()) + "</td>" +
                  "<td class='" + (o.side === "BUY" ? "up" : "down") + "'>" + o.side + "</td>" +
-                 "<td>" + esc(o.sym) + (o.cls && o.cls !== "EQ" ? " <span class='tag'>" + esc(o.cls) + "</span>" : "") + "</td><td>" + fmt(o.qty, 0) + "</td><td>" + typeName(o) + "</td>" +
+                 "<td>" + esc(o.sym) + (o.cls && o.cls !== "EQ" ? " <span class='tag'>" + (o.cls === "DERIV" ? "FUTURE" : esc(o.cls)) + "</span>" : "") + "</td><td>" + fmt(o.ct || o.qty, 0) + "</td><td>" + typeName(o) + "</td>" +
                  "<td>" + (o.type === "STP" || o.type === "STPLMT" ? fmt(o.stp) : "-") + "</td>" +
                  "<td>" + (o.type === "LMT" || o.type === "STPLMT" ? fmt(o.lmt) : "-") + "</td>" +
                  "<td>" + esc(o.tif) + "</td><td>" + fmt(lastOf(o.sym)) + "</td>" +
@@ -1454,12 +1521,12 @@
           var filled = o.status === "FILLED";
           return "<tr><td>" + esc(new Date(o.done || o.t).toLocaleString()) + "</td>" +
                  "<td class='" + (o.side === "BUY" ? "up" : "down") + "'>" + o.side + "</td>" +
-                 "<td>" + esc(o.sym) + (o.cls && o.cls !== "EQ" ? " <span class='tag'>" + esc(o.cls) + "</span>" : "") + "</td><td>" + fmt(o.qty, 0) + "</td><td>" + typeName(o) + "</td>" +
+                 "<td>" + esc(o.sym) + (o.cls && o.cls !== "EQ" ? " <span class='tag'>" + (o.cls === "DERIV" ? "FUTURE" : esc(o.cls)) + "</span>" : "") + "</td><td>" + fmt(o.ct || o.qty, 0) + "</td><td>" + typeName(o) + "</td>" +
                  "<td><span class='tag " + esc(o.status) + "'>" + ({FILLED: "WENT THROUGH", REJECTED: "REJECTED", EXPIRED: "EXPIRED", CANCELLED: "CANCELLED"}[o.status] || esc(o.status)) + "</span></td>" +
                  "<td>" + (filled ? fmt(o.px) : "-") + "</td><td>" + (filled ? fmt(o.qty * o.px) : "-") + "</td>" +
                  "<td>" + (filled ? (o.fees != null ? fmt(o.fees) : "<span class='dim'>n/a</span>") : "-") + "</td>" +
                  "<td class='dim'>" + esc(o.close || "") + "</td>" +
-                 "<td>" + esc(filled ? "" : (o.reason || {EXPIRED: "price not reached that day", CANCELLED: "cancelled by you"}[o.status] || "")) + "</td></tr>";
+                 "<td>" + esc(filled ? (o.note || "") : (o.reason || {EXPIRED: "price not reached that day", CANCELLED: "cancelled by you"}[o.status] || "")) + "</td></tr>";
         }).join("") + "</table></div>"
       : "<div class='empty'>No orders yet.</div>";
 
@@ -1899,7 +1966,7 @@
   // Which costs apply depends on what is in the ticket, so this follows the symbol, not the quantity.
   function feeNote(){
     var t = $("sym").value.trim();
-    try{ $("feeNote").innerHTML = (isBond(t) ? "<b>BOND.</b> " : "<b>COSTS SHOWN ARE MAXIMUM PUBLISHED RATES.</b> ") + esc(feeLine(EX, t)); }catch(e){}
+    try{ $("feeNote").innerHTML = (isFut(t) ? "<b>FUTURE.</b> " : isBond(t) ? "<b>BOND.</b> " : "<b>COSTS SHOWN ARE MAXIMUM PUBLISHED RATES.</b> ") + esc(feeLine(EX, t)); }catch(e){}
   }
   function estimate(){
     feeNote();
@@ -1917,7 +1984,8 @@
     if(!quote(t)){ $("est").textContent = ""; return; }
     if(px == null){ $("est").textContent = t + " has no price in the latest data"; return; }
     var dt = sessionOf(t), last = " · last " + fmt(px);
-    if(type === "MKT") txt = side + " " + fmt(n, 0) + " " + t + " at " + fmt(px) + (dt ? " (" + dt + ")" : "") + " = " + money(n * px);
+    var iq = quote(t), fq = iq && iq.cls === "DERIV", cts = n; if(fq) n = n * (iq.mult || 1);
+    if(type === "MKT") txt = side + " " + (fq ? fmt(cts, 0) + (cts === 1 ? " contract of " : " contracts of ") + iq.code : fmt(n, 0) + " " + t) + " at " + fmt(px) + (dt ? " (" + dt + ")" : "") + " = " + money(n * px);
     else if(type === "LMT") txt = lmt == null ? "Set a limit price" + last
                                               : side + " " + fmt(n, 0) + " " + t + " at " + fmt(lmt) + " or better = " + money(n * lmt) + last;
     else if(type === "STP") txt = stp == null ? "Set a stop price" + last
@@ -1929,7 +1997,8 @@
       var gross = n * basis;
       var fe = feesFor(EX, gross, null, t);
       txt += fe
-        ? " | fees " + (fe.schedule.typical ? (fe.rate * 100).toFixed(4) : fmt(fe.rate * 100)) + "% = " + money(fe.total) + " | all-in " + money(gross + fe.total)
+        ? " | fees " + (fe.schedule.typical ? (fe.rate * 100).toFixed(4) : fmt(fe.rate * 100)) + "% = " + money(fe.total) + (fq ? " | margin held " + money(gross * FUT_MARGIN) : (side === "BUY" ? " | you pay " + money(gross + fe.total) : " | you receive " + money(gross - fe.total)))
+        : fq ? " | margin held " + money(gross * FUT_MARGIN)
         : " | fees not modelled for " + EX;
     }
     $("est").textContent = txt;
@@ -2008,6 +2077,8 @@
     var lmt = num($("lmt").value), stp = num($("stp").value);
     if(!t) return say("Enter a ticker.", true);
     if(!quote(t)) return say(t + " is not listed on " + EX + ".", true);
+    // "KCBG" on its own means the nearest contract; from here on it carries its full code
+    if(quote(t).cls === "DERIV" && quote(t).code){ t = quote(t).code; $("sym").value = t; }
     if(!n || n <= 0) return say("Quantity must be a whole number above zero.", true);
     // ROUTED TO A CONNECTED BROKER: the order leaves this browser for the
     // broker through the backend, and nothing is written to the paper book.
@@ -2027,6 +2098,8 @@
       var ic = String(q.ccy || "").toUpperCase();
       if(ic && cur && ic !== cur.toUpperCase())
         return say(t + " is quoted in " + ic + "; this account is in " + cur + ".", true);
+      if(cls === "DERIV" && !(q.mult > 0)) return say(t + " has no contract size on file, so it cannot trade.", true);
+      if(cls === "DERIV" && q.expiry && q.expiry < new Date().toISOString().slice(0, 10)) return say(t + " has expired.", true);
       if(type !== "MKT")
         return say("Bonds and derivatives are placed as MARKET orders here: the data carries no daily high or low for a limit or stop to rest against.", true);
     }
@@ -2041,25 +2114,32 @@
     // stale session and report a P&L that never happened.
     if(!sessionOpen()) return say(EX + " is closed. " + sessionText() +
       ".", true);
-    var all = load(), a = all[EX], date = sessionOf(t);
-    var o = {id: ++a.seq, t: Date.now(), side: side, sym: t, qty: n, type: type, tif: tif,
-             lmt: (type === "LMT" || type === "STPLMT") ? lmt : null,
+    var all = load(), a = all[EX], date = sessionOf(t), lots = n, word = fmt(n, 0) + " " + t, act = side;
+    if(cls === "DERIV"){
+      // the ticket is in contracts, the book is in units of the underlying. A
+      // position opened before contract sizes existed here is closed one for one.
+      var had = ((a.positions[t] || {}).qty || 0), mul = had && had % q.mult ? 1 : q.mult;
+      n = n * mul; word = fmt(lots, 0) + (lots === 1 ? " contract of " : " contracts of ") + t;
+      if(act === "SELL" && had <= 0) act = "SHORT";          // selling a future you do not hold opens a short
+    }
+    var o = {id: ++a.seq, t: Date.now(), side: act, sym: t, qty: n, type: type, tif: tif,
+             ct: cls === "DERIV" ? lots : undefined, mult: cls === "DERIV" ? mul : undefined, lmt: (type === "LMT" || type === "STPLMT") ? lmt : null,
              stp: (type === "STP" || type === "STPLMT") ? stp : null, session: date, cls: cls};
-    if(side === "SELL"){
+    if(act === "SELL"){
       var free = ((a.positions[t] || {}).qty || 0) - reservedQty(a, t);
-      if(free < n) return say("You have " + fmt(Math.max(free, 0), 0) + " " + t + " free to sell" +
+      if(free < n) return say("You have " + fmt(Math.max(free, 0) / (mul || 1), 0) + " " + t + " free to sell" +
                               (reservedQty(a, t) ? " (" + fmt(reservedQty(a, t), 0) + " already on working sell orders)" : "") + ".", true);
     }
-    if(side === "SHORT"){
+    if(act === "SHORT"){
       var held = ((a.positions[t] || {}).qty || 0);
-      if(held > 0) return say("You are long " + fmt(held, 0) + " " + t + ".", true);
+      if(held > 0) return say("You are long " + fmt(held / (mul || 1), 0) + " " + t + ".", true);
     }
     function now(p){
       var err = fill(a, o, p, date);
       if(err){ o.status = "REJECTED"; o.reason = err; o.close = date; o.done = Date.now(); a.orders.unshift(o); save(all); render(all);
         return say("Rejected: " + err + ".", true); }
       recordEquity(a); save(all);
-      say(side + " " + fmt(n, 0) + " " + t + " filled at " + fmt(p) + " (" + money(n * p) + ", " + date + " prices).", false);
+      say(act + " " + word + " filled at " + fmt(p) + " (" + money(n * p) + ", " + date + " prices).", false);
       $("qty").value = ""; render(all);
     }
     var limitNow = o.lmt != null && (side === "BUY" ? px <= o.lmt : px >= o.lmt);
@@ -2072,7 +2152,7 @@
       o.type = "LMT"; o.note = "stop already reached, working as a limit";
     }
     if(side === "BUY"){
-      var need = n * (o.lmt != null ? o.lmt : o.stp), room = a.cash - reservedCash(a);
+      var need = n * (o.lmt != null ? o.lmt : o.stp), room = freeCash(a) - reservedCash(a);
       if(need > room + 1e-9) return say("Not enough buying power: " + money(need) + " needed, " + money(room) + " free.", true);
     }
     a.working.push(o);
@@ -2086,7 +2166,7 @@
     busy = true;
     return fetchData().then(function(){
       var all = load();
-      return evaluate(all).then(function(notes){
+      return evaluate(all).then(function(notes){ return settleFutures(all[EX], notes); }).then(function(notes){
         recordEquity(all[EX]);
         // then rebuild the whole curve from the daily archives and merge the recorded
         // points back on top, so a session this browser was not open for is no longer

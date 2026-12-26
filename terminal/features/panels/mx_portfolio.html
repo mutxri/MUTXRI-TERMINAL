@@ -6,7 +6,7 @@
   Read only: accounts come from mx_paper_v1 (TRADE) and mx_held_v1 (IMPORT).
 -->
 <html lang="en">
-<head><script>(function(){var V='20261226185352';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261226185352';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261226224334';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261226224334';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - Portfolio</title>
@@ -134,7 +134,7 @@
   
 </div>
 
-<script src="_fresh.js?v=20261226185352"></script>
+<script src="_fresh.js?v=20261226224334"></script>
 <script>
 /* ---- SECTOR COLOUR MAP (owned by the colour / sector-mapping workstream) ----
    Every sector colour in this panel resolves through sectorColour() in the
@@ -546,7 +546,7 @@ window.mtSectorColour = function(sec){
       var ks = [r.symbol, r.ticker, r.code, r.contract, r.contract_code, r.id, r.isin].filter(Boolean); if (clsName === "DERIV" || !ks.length) ks.push(nm);
       if (clsName === "DERIV") nm = [r.underlying_name || nm, day10(r.expiry)].filter(Boolean).join(" ");
       ks.forEach(function(k){ k = e + "|" + String(k).toUpperCase();
-        if (!INST[k] || (INST[k].price === null && px !== null)) INST[k] = { cls:clsName, name:nm, price:px, prev:null, asOf:day10(first(r, ["asOf","as_of","date"])), sector:null }; });
+        if (!INST[k] || (INST[k].price === null && px !== null)) INST[k] = { cls:clsName, name:nm, mult:n2(r.multiplier), fut:clsName === "DERIV" ? e + "|" + String(r.contract_code || "") : null, price:px, prev:clsName === "DERIV" ? n2(r.previous_settlement) : null, asOf:day10(first(r, ["asOf","as_of","date"])), sector:null }; });
     }
     return Promise.all([get("bonds.json"), get("derivatives.json")]).then(function(a){
       ((a[0] && a[0].rows) || (Array.isArray(a[0]) ? a[0] : [])).forEach(function(r){
@@ -578,22 +578,39 @@ window.mtSectorColour = function(sec){
       // a broker statement may print a JSE cost in rand while the market quotes cents
       if (acc.real && d === 100 && a !== null && last && last / a > 20) a = a * 100;
       var val = last === null ? null : q * last / d, cost = a === null ? null : q * a / d;
+      // A future is not paid for, it is margined: what it is worth to the holder is
+      // the gain or loss so far. The cash the TRADE book set against the full value
+      // is put back by futCash, so cash plus holdings still comes to the same total.
+      var fut = (rec && rec.cls === "DERIV") || p.cls === "DERIV";
+      if (fut) val = val === null || cost === null ? null : val - cost;
       var from = p.lastBuy && rec && rec.asOf && p.lastBuy >= String(rec.asOf).slice(0, 10) ? a : prev;
-      rows.push({ sym:sym, name:rec ? rec.name : "", cls:rec ? rec.cls : "OTHER", sector:(rec && rec.sector) || "Unclassified",
+      rows.push({ sym:sym, name:rec ? rec.name : (p.name || ""), cls:rec ? rec.cls : fut ? "DERIV" : "OTHER", lots:fut ? q / (num(p.mult) || (rec && rec.mult) || 1) : null, sector:(rec && rec.sector) || "Unclassified",
                   qty:q, avg:a === null ? null : a / d, last:last === null ? null : last / d, value:val, cost:cost,
-                  gain:val === null || cost === null ? null : val - cost,
+                  gain:val === null || cost === null ? null : fut ? val : val - cost,
                   day:last === null || from === null ? null : q * (last - from) / d,
                   asOf:rec && rec.asOf ? String(rec.asOf).slice(0, 10) : "", hist:rec ? rec.hist : null });
     });
     return rows.sort(function(x, y){ return Math.abs(y.value || 0) - Math.abs(x.value || 0); });
   }
 
+  function futCash(acc){
+    return Object.keys(acc.positions).reduce(function(v, s){
+      var p = acc.positions[s] || {}, r = recordOf(acc.ex, s);
+      return (r && r.cls === "DERIV") || p.cls === "DERIV" ? v + (num(p.qty) || 0) * (num(p.avg) || 0) : v; }, 0);
+  }
+
   // ---- the money through time -----------------------------------------
   // Cash plus every holding at that session's published close, for each
   // session since the first purchase. A day this browser recorded itself wins
   // over the rebuilt one, and a session with a missing close is left out.
+  var FUTH = null;
   function barsOf(sym, ex){
     var r = recordOf(ex, sym);
+    if ((r && r.cls === "DERIV") || / \d\d-[A-Z]{3}-\d\d$/i.test(sym)){
+      if (!FUTH) FUTH = fetch("../../static_data/derivative_history.json?t=" + Math.floor(Date.now() / 3600000)).then(function(x){ return x.ok ? x.json() : {}; })["catch"](function(){ return {}; });
+      return FUTH.then(function(d){ var h = d[ex] || {}, k = Object.keys(h).filter(function(c){ return c.toUpperCase() === sym.toUpperCase(); })[0];
+        return (k ? h[k] : []).map(function(b){ return { d:b[0], c:num(b[1]) }; }); });
+    }
     if (!r || !r.hist) return Promise.resolve([]);
     return fetch("../../static_data/history/" + encodeURIComponent(r.hist) + ".json?t=" + Math.floor(Date.now() / 3600000))
       .then(function(x){ return x.ok ? x.json() : null; })
@@ -649,7 +666,7 @@ window.mtSectorColour = function(sec){
     var want = null; try { want = localStorage.getItem(PICK_KEY); } catch(e){}
     var q = (new URLSearchParams(location.search).get("ex") || "").toUpperCase();
     var acc = ACCS.filter(function(a){ return a.id === want; })[0] || ACCS.filter(function(a){ return a.ex === q; })[0] || ACCS[0];
-    var cur = CUR[acc.ex], rows = holdings(acc), cash = acc.cash === null ? null : acc.cash / DIV[acc.ex];
+    var cur = CUR[acc.ex], rows = holdings(acc), cash = acc.cash === null ? null : (acc.cash + futCash(acc)) / DIV[acc.ex];
     var val = 0, cost = 0, gain = 0, dayP = 0, anyDay = false, asOf = "", missing = [];
     rows.forEach(function(r){
       if (r.value === null){ missing.push(r.sym); return; }
@@ -682,7 +699,7 @@ window.mtSectorColour = function(sec){
         var gv = 0; g.forEach(function(r){ gv += r.value || 0; });
         det += '<tr class="grp"><td colspan="4">' + CLASS_NAME[c].toUpperCase() + '</td><td>' + full(gv) + '</td><td colspan="4"></td></tr>';
         g.forEach(function(r){
-          det += '<tr><td><b>' + esc(r.cls === "BOND" ? r.name || r.sym : r.sym) + '</b>' + (r.qty < 0 ? ' <i>SHORT</i>' : '') + ' <span class="co">' + esc(r.cls === "BOND" ? "" : r.name) + '</span></td><td>' + qtyFmt(r.qty) + '</td><td>' + full(r.avg) + '</td><td>' + full(r.last) +
+          det += '<tr><td><b>' + esc(r.cls === "BOND" ? r.name || r.sym : r.sym) + '</b>' + (r.qty < 0 ? ' <i>SHORT</i>' : '') + ' <span class="co">' + esc(r.cls === "BOND" ? "" : r.name) + '</span></td><td>' + qtyFmt(r.lots === null ? r.qty : r.lots) + '</td><td>' + full(r.avg) + '</td><td>' + full(r.last) +
             '</td><td class="w">' + (r.value === null ? "no price" : full(r.value)) + '</td><td class="' + cls(r.day) + '">' + plus(r.day) + '</td><td class="' + cls(r.gain) + '">' + plus(r.gain) +
             '</td><td class="' + cls(r.gain) + '">' + (r.gain === null || !r.cost ? "-" : pct(r.gain / Math.abs(r.cost) * 100)) + '</td><td>' + (r.value === null || !total ? "-" : (r.value / total * 100).toFixed(1) + "%") + '</td></tr>';
         });
