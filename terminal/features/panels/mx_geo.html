@@ -1,451 +1,318 @@
 <!DOCTYPE html>
 <!--
-  MUTXRI TERMINAL - GEO panel: the land a company's revenue is grown on.
+  MUTXRI TERMINAL - GEO: the weather and the land at a company's own sites.
 
-  WHY THIS PANEL EXISTS. Every other panel treats a security as a set of
-  numbers. For an agricultural counter the numbers are grown somewhere, and the
-  weather over that somewhere is the first input to the result. This panel puts
-  the place on screen: where the estates are, what the land temperature does
-  there across the seasons, how much rain actually fell, and the revenue that
-  rain became.
+  One site is always selected. The map shows it from above and can be played
+  through the last year (crop health, soil moisture, land heat, rain, cloud,
+  fires). The column beside it holds what the ground there is doing: the week
+  ahead, rain and soil against the ten years before, the newest clear photo,
+  hazards close by, and, for the growers, revenue under the rain that fell in
+  that company's own financial year.
 
-  WHAT IT CLAIMS, AND WHAT IT WILL NOT.
-
-   * Rainfall is MEASURED: ERA5 daily reanalysis at the growing areas, summed
-     over THAT COMPANY'S OWN financial year. The year ends differ and it
-     matters. Williamson and Kapchorua close on 31 March, Sasini on 30
-     September, Kakuzi and Limuru on 31 December. Reading a March-year
-     company's revenue against calendar rainfall offsets the cause from the
-     effect by nine months.
-
-   * The thermal images are a real satellite product, MODIS Aqua land surface
-     temperature from NASA GIBS, not a heat map drawn here. Their dark patches
-     are cloud and missing data. Over a tea belt that is cloudy by nature those
-     gaps are part of the picture and are NOT filled in.
-
-   * NO CORRELATION COEFFICIENT IS SHOWN. Each company has about five annual
-     revenue figures on file, and at n=5 a coefficient of 0.9 falls out of
-     random numbers about one time in twenty five. The two series are drawn
-     against each other and the point count is stated. The reader judges.
-
-   * The coordinates are town or growing-area centroids, not estate boundaries
-     published by anyone, and each location says how it was established: from
-     the company's own material, or from a third party where the company's own
-     source could not be reached.
-
-  AND THE RESULT IS NOT THE INTUITIVE ONE. More rain does mean more leaf, but
-  when rain is good across the whole country every estate plucks at once, the
-  auction price falls, and revenue can fall with it. Williamson and Kapchorua
-  both had their wettest year on file and their weakest revenue in the same
-  year. The panel says this where the data shows it rather than leaving the
-  reader with a chain that points the wrong way.
-
-  A security with no growing areas on file says so and offers the ones that do.
+  Sites come from static_data/sites_<EX>.json (build_sites.py). Measurements are
+  read live: NASA POWER, NASA GIBS, MET Norway, USGS. Nothing is estimated here.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261226232057';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261226232057';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>MUTXRI TERMINAL - GEO</title>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GEO</title>
 <meta name="robots" content="noindex, nofollow">
-<link rel="canonical" href="https://mutxriterminal.com/">
+<link rel="stylesheet" href="../../vendor/maplibre-gl.css">
 <style>
-  html{color-scheme:dark;scrollbar-width:none;}
-  ::-webkit-scrollbar{width:0;height:0;}
-  :root{
-    --bg:#0e0e0e;--bg2:#0e0e0e;--bg3:#191919;--bg4:#1f1f1f;
-    --line:#2c2c30;--line2:#4a4a4a;
-    --tx:#f5f5f5;--tx2:#d1d2d4;--tx3:#aeafb2;
-    --up:#33e29a;--down:#f87171;--acc:#33e29a;--gold:#f5f5f5;--blue:#5aa9f8;
-    --violet:#b07cf0;
-    --mono:'Oxygen Mono',ui-monospace,monospace;--ui:'Inter',system-ui,sans-serif;
-  }
-  *{box-sizing:border-box}
-  body{margin:0;background:transparent;color:var(--tx);font-family:var(--ui);font-size:13px}
-  /* ---- the ontology workspace -------------------------------------------
-     Three columns, because that is the shape of the work: what this object
-     links to, the object itself, and the evidence for every claim on screen.
-     The right column is the point. A panel that cannot show its sources is a
-     picture; the provenance is what makes it usable. */
-  .trail{display:flex;align-items:center;gap:6px;padding:6px 2px 10px;flex-wrap:wrap}
-  .crumb{font-family:var(--mono);font-size:10px;color:var(--tx3);border:1px solid var(--line2);
-         border-radius:0;padding:3px 8px;white-space:nowrap;cursor:pointer;background:var(--bg)}
-  .crumb:hover{border-color:#3a3a3a;color:var(--tx2)}
-  .crumb.on{color:var(--acc);border-color:#2a5d4a;background:#0d1a15;cursor:default}
-  .crumb .sep{color:#3a3a3a}
-  .ws{display:grid;grid-template-columns:190px minmax(0,1fr) 300px;gap:12px;align-items:start}
-  @media(max-width:1000px){.ws{grid-template-columns:170px minmax(0,1fr)}
-                           .ws .col3{grid-column:1/-1}}
-  @media(max-width:700px){.ws{grid-template-columns:1fr}}
-  .col{min-width:0}
-  .ch{font-family:var(--mono);font-size:10px;letter-spacing:1.7px;color:var(--tx3);
-      margin:0 0 8px;padding-left:2px}
-  .card{border:1px solid var(--line);background:var(--bg);border-radius:0;
-        padding:12px 14px;margin-bottom:12px}
-  /* left rail: what this object links to */
-  .lk{padding:7px 8px;border-bottom:1px solid var(--line);cursor:pointer;line-height:1.35}
-  .lk:last-child{border-bottom:0}
-  .lk:hover{background:#171717}
-  .lk .nm{font-size:11.5px;color:var(--tx)}
-  .lk .rel{font-family:var(--mono);font-size:10px;color:var(--tx3);margin-top:2px}
-  .lk.on{background:#16101d}
-  .lk.on .nm{color:var(--violet)}
-  .kindrow{display:flex;justify-content:space-between;padding:5px 8px;font-size:11px}
-  .kindrow .n{font-family:var(--mono);font-size:10px;color:var(--tx3)}
-  .dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:7px}
-  /* right rail: evidence, one card per fact, each with its source */
-  .ev{border:1px solid #171717;background:var(--bg);border-radius:0;padding:9px 11px;
-      margin-bottom:8px}
-  .ev .k{font-family:var(--mono);font-size:10px;letter-spacing:1.2px;color:var(--tx3)}
-  .ev .v{font-size:14px;margin-top:3px;font-family:var(--mono)}
-  .ev .s{font-family:var(--mono);font-size:10px;color:#aeafb2;margin-top:6px;line-height:1.5;
-         border-top:1px solid #171717;padding-top:5px}
-  .badge{font-family:var(--mono);font-size:10px;border:1px solid;border-radius:0;
-         padding:1px 4px;margin-left:5px;vertical-align:middle}
-  .badge.meas{color:var(--acc);border-color:#2a5d4a}
-  .badge.stat{color:var(--tx3);border-color:#333}
-  .badge.obs{color:var(--gold);border-color:#5d4a1f}
-  .hero{font-size:17px;font-weight:700;letter-spacing:.3px}
-  .herosub{font-family:var(--mono);font-size:10px;color:var(--tx3);margin-top:3px}
-  .tile{border:1px solid var(--line2);border-radius:0;overflow:hidden;background:var(--bg);
-        margin-bottom:9px}
-  .tile img{width:100%;display:block}
-  .tile .cap{padding:6px 9px 8px}
-  .tile .cap b{font-size:10.5px;letter-spacing:.3px}
-  .tile .cap div{font-family:var(--mono);font-size:10px;color:var(--tx3);margin-top:3px}
-  .note{font-family:var(--mono);font-size:10px;color:var(--tx3);line-height:1.6;margin-top:8px}
-  .warn{color:var(--down)}
-  .empty{font-family:var(--mono);font-size:10.5px;color:var(--tx3);line-height:1.8;padding:8px 2px}
-  .chip{font-family:var(--mono);font-size:10px;border:1px solid var(--line2);border-radius:0;
-        padding:4px 9px;color:var(--tx2);cursor:pointer;background:var(--bg);display:inline-block;
-        margin:0 6px 6px 0}
-  .chip:hover{border-color:#3a3a3a}
-  svg{display:block}
+  :root{--bg:#0e0e0e;--line:#1f1f22;--line2:#2c2c30;--tx:#eaeaeb;--tx2:#b5b6b8;--tx3:#8b8c90;
+        --acc:#33e29a;--dn:#f87171;--rain:#5aa9f8;--soil:#c9a26a;--mono:"Oxygen Mono",ui-monospace,Consolas,monospace}
+  *{box-sizing:border-box;border-radius:0}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--tx);font-family:var(--mono);font-size:11px}
+  .gl{height:100%;display:flex;flex-direction:column}
+  .bar{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--line2);flex-wrap:wrap}
+  .tkr{font-weight:700;font-size:12px}.ex{color:var(--tx3);font-size:10px}
+  select{background:var(--bg);color:var(--tx);border:1px solid var(--line2);font-family:var(--mono);font-size:10.5px;height:22px;padding:0 6px;outline:0;flex:1 1 170px;min-width:120px;max-width:360px}
+  select:focus{border-color:var(--acc)}
+  .btn{background:var(--bg);color:var(--tx2);border:1px solid var(--line2);font-family:var(--mono);font-size:10px;letter-spacing:.04em;height:22px;padding:0 8px;cursor:pointer;white-space:nowrap}
+  .btn:hover{color:var(--tx);border-color:var(--tx3)}.btn.on{color:#000;background:var(--acc);border-color:var(--acc)}
+  .body{flex:1 1 auto;min-height:0;display:flex}
+  .left{flex:1 1 58%;min-width:0;display:flex;flex-direction:column}
+  .lay{display:flex;flex-wrap:wrap;gap:4px;padding:5px 8px;border-bottom:1px solid var(--line2)}
+  .frame{position:relative;flex:1 1 auto;min-height:0;background:#000}
+  #map{position:absolute;inset:0;background:#000}
+  .stamp{position:absolute;left:0;top:0;padding:5px 9px;font-size:12px;font-weight:700;color:#fff;background:#0e0e0e;pointer-events:none}.stamp:empty{display:none}
+  .leg{position:absolute;right:0;top:0;padding:7px 9px 5px;width:150px;font-size:10px;color:#fff;background:#0e0e0e;pointer-events:none}.leg:empty{display:none}.leg i{font-style:normal}
+  .leg b{display:block;height:7px;margin-bottom:3px}.leg span{display:flex;justify-content:space-between}
+  .time{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:5px 8px;border-top:1px solid var(--line2)}
+  .time input{flex:1 1 auto;min-width:60px;accent-color:var(--acc);height:14px}
+  .time.off{display:none}
+  .right{flex:0 0 42%;max-width:470px;min-width:270px;border-left:1px solid var(--line2);overflow-y:auto;scrollbar-width:thin;scrollbar-color:#2c2c30 transparent}
+  .cd{padding:8px 10px 10px;border-bottom:1px solid var(--line2)}
+  .cd h4{margin:0 0 7px;font-size:10px;font-weight:400;letter-spacing:.06em;color:var(--tx3);display:flex;justify-content:space-between;gap:8px;text-transform:uppercase}
+  .cd h4 b{color:var(--tx);font-weight:400;text-transform:none;letter-spacing:0}
+  .big{display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}.big div{font-size:10px;color:var(--tx3)}
+  .big b{display:block;font-size:18px;font-weight:700;color:var(--tx);line-height:1.25}
+  .up{color:var(--acc)!important}.dn{color:var(--dn)!important}.rn{color:var(--rain)!important}.so{color:var(--soil)!important}
+  .ph{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .ph figure{margin:0;border:1px solid var(--line2);cursor:pointer;position:relative;background:#000;aspect-ratio:1}
+  .ph canvas{width:100%;height:100%;display:block}.ph figcaption{position:absolute;left:5px;bottom:4px;font-size:10px;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000}
+  .ph figure:hover{border-color:var(--acc)}
+  .row{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:10.5px;color:var(--tx2)}.row b{font-weight:400;color:var(--tx);text-align:right}
+  .row.go{cursor:pointer}.row.go:hover{color:var(--tx)}
+  svg{display:block;width:100%;overflow:visible}svg text{font-family:var(--mono);font-size:9px;fill:#8b8c90}
+  .foot{flex:0 0 auto;border-top:1px solid var(--line2);padding:3px 9px;font-size:9.5px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .none{padding:26px 14px;color:var(--tx2);text-align:center}
+  .maplibregl-ctrl-attrib,.maplibregl-ctrl-logo{display:none!important}
+  .maplibregl-canvas-container.maplibregl-interactive{cursor:crosshair}
+  @media(max-width:720px){.body{flex-direction:column;overflow-y:auto}.left{flex:0 0 340px}.right{flex:0 0 auto;max-width:none;border-left:0;border-top:1px solid var(--line2);overflow:visible}}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="trail" id="trail"></div>
-  <div class="ws">
-    <div class="col col1">
-      <div class="card" style="padding:9px 6px">
-        <div class="ch" style="padding-left:8px">OBJECT TYPES</div>
-        <div id="kinds"></div>
-      </div>
-      <div class="card" style="padding:9px 6px">
-        <div class="ch" style="padding-left:8px">LINKS FROM HERE</div>
-        <div id="links"></div>
-      </div>
+<div class="gl">
+  <div class="bar"><span class="tkr" id="tkr">GEO</span><span class="ex" id="ex"></span>
+    <select id="site" aria-label="Choose a site"></select>
+    <button class="btn" id="near" type="button">CLOSE</button><button class="btn" id="wide" type="button">REGION</button><button class="btn" id="open" type="button">GLOBE</button></div>
+  <div class="body">
+    <div class="left">
+      <div class="lay" id="lay"></div>
+      <div class="frame"><div id="map"></div><div class="stamp" id="stamp"></div><div class="leg" id="leg"></div></div>
+      <div class="time off" id="time"><button class="btn" id="play" type="button">PLAY</button><input id="t" type="range" min="0" max="10" value="10" aria-label="Date"><span id="d0" style="color:var(--tx2);min-width:78px;text-align:right"></span></div>
     </div>
-    <div class="col col2" id="centre"></div>
-    <div class="col col3">
-      <div class="card">
-        <div class="hero" id="hero"></div>
-        <div class="herosub" id="herosub"></div>
-      </div>
-      <div class="ch">EVIDENCE</div>
-      <div id="facts"></div>
-    </div>
+    <div class="right" id="right"></div>
   </div>
+  <div class="foot">&copy; OpenStreetMap contributors &middot; Sentinel-2 cloudless by EOX, modified Copernicus Sentinel data 2016-2017 &middot; NASA &middot; UCSB CHIRPS &middot; MET Norway &middot; USGS</div>
 </div>
-
-<script src="_fresh.js?v=20261226232057"></script>
+<script src="_fresh.js"></script>
+<script src="../../vendor/maplibre-gl.js"></script>
 <script>
 (function(){
   "use strict";
-  var Q  = new URLSearchParams(location.search);
-  var EX  = (Q.get("ex")  || "NSE").toUpperCase();
-  var SYM = (Q.get("sym") || "").toUpperCase();
-  var D = null, area = null;
+  var Q = new URLSearchParams(location.search), $ = function(i){ return document.getElementById(i); };
+  var EX = (Q.get('ex') || 'NSE').toUpperCase(), SYM = clean(Q.get('sym') || Q.get('ticker') || '');
+  var SD = '../../static_data/', DATA = {}, RAIN = {}, MAP = null, READY = false, S = [], CUR = null, RUN = 0;
+  var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], DAY = 864e5;
+  var KIND = {fa:'Farms and estates', mi:'Mines', pl:'Plants and factories', pw:'Power', de:'Depots and stations', ho:'Hotels', pr:'Properties', hq:'Head office', me:'Hospitals and clinics', ed:'Schools', of:'Offices', st:'Shops', br:'Branches', fu:'Fuel stations'};
+  var MID = {NSE:'KES', NGX:'NGN', JSE:'ZAR', EGX:'EGP'};
 
-  function $(id){ return document.getElementById(id); }
-  function esc(s){
-    return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
-      return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+  function clean(s){ s = String(s).toUpperCase().split('.')[0]; return /^(NSE|NGX|JSE|EGX)$/.test(s) ? '' : s; }
+  function esc(t){ return String(t == null ? '' : t).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function get(u){ return fetch(u).then(function(r){ return r.ok ? r.json() : null; })['catch'](function(){ return null; }); }
+  function iso(t){ return new Date(t).toISOString().slice(0, 10); }
+  function nice(s){ return +s.slice(8) + ' ' + MON[+s.slice(5, 7) - 1] + ' ' + s.slice(0, 4); }
+  function km(a, b){ var r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) / 2 * r), y = (b.lat - a.lat) * r; return Math.sqrt(x * x + y * y) * 6371; }
+  function money(v){ return v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : Math.round(v / 1e6) + 'M'; }
+
+  /* ---- layers that move through time ---- */
+  var G = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/';
+  function url(L, d){ return G + L.l + '/default/' + d + '/GoogleMapsCompatible_Level' + L.z + '/{z}/{y}/{x}.' + (L.f || 'png'); }
+  function daily(n, step, lag){ var a = []; for(var i = n - 1; i >= 0; i--) a.push(iso(Date.now() - (lag + i * step) * DAY)); return a; }
+  function comp(step, lag){          /* composites start on fixed days of the year */
+    var a = [], end = Date.now() - lag * DAY, y = new Date(end).getUTCFullYear();
+    for(var yy = y - 1; yy <= y; yy++) for(var d = 1; d <= 365; d += step){ var t = Date.UTC(yy, 0, d); if(t <= end && t > end - 372 * DAY) a.push(iso(t)); }
+    return a;
+  }
+  var LAY = {
+    photo:{n:'SATELLITE'},
+    green:{n:'CROP HEALTH', l:'MODIS_Terra_L3_NDVI_16Day', z:9, d:function(){ return comp(16, 36); }, o:.82, g:['linear-gradient(90deg,rgb(241,236,236),rgb(223,206,194),rgb(176,155,138),rgb(150,90,71),rgb(120,173,1),rgb(62,138,1),rgb(8,103,1),rgb(0,24,1))','bare','dense'], zoom:9.2},
+    soil:{n:'SOIL MOISTURE', l:'SMAP_L4_Analyzed_Root_Zone_Soil_Moisture', z:6, d:function(){ return daily(25, 15, 5); }, o:.72, g:['linear-gradient(90deg,rgb(255,162,0),rgb(255,248,0),rgb(77,166,0),rgb(0,199,143),rgb(0,154,255),rgb(0,0,219),rgb(6,6,100))','dry','wet'], zoom:6},
+    rain:{n:'RAIN', l:'IMERG_Precipitation_Rate', z:6, d:function(){ return daily(30, 1, 2); }, o:.85, g:['linear-gradient(90deg,rgb(0,118,78),rgb(132,221,237),rgb(104,203,0),rgb(72,95,203),rgb(80,53,222),rgb(243,0,0),rgb(118,7,141),rgb(58,3,48))','light','heavy'], zoom:5.2},
+    heat:{n:'LAND HEAT', l:'MODIS_Aqua_L3_Land_Surface_Temp_8Day_Day', z:7, d:function(){ return comp(16, 18); }, o:.75, g:['linear-gradient(90deg,rgb(164,255,0),rgb(204,255,0),rgb(244,255,0),rgb(255,235,0),rgb(255,202,0),rgb(255,172,0),rgb(255,136,0),rgb(255,103,0))','cold','hot'], zoom:7},
+    cloud:{n:'CLOUD', l:'VIIRS_NOAA20_CorrectedReflectance_TrueColor', z:9, f:'jpg', d:function(){ return daily(21, 1, 1); }, o:1, zoom:5.6},
+    fire:{n:'FIRES'}
+  }, ON = 'photo', FR = [], AT = 0, SIDE = 0, TIMER = 0;
+
+  function style(){
+    var halo = {'text-color':'#ffffff','text-halo-color':'#000000','text-halo-width':1.3}, name = ['coalesce',['get','name:en'],['get','name']], blank = {type:'geojson', data:{type:'FeatureCollection', features:[]}};
+    var px = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    function tm(){ return {type:'raster', tileSize:256, maxzoom:6, tiles:[px]}; }
+    return {version:8, glyphs:'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+      sources:{sat:{type:'raster', tileSize:256, maxzoom:14, tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg']},
+        osm:{type:'vector', url:'https://tiles.openfreemap.org/planet'}, mine:blank, me:blank, quake:blank},
+      layers:[{id:'bg', type:'background', paint:{'background-color':'#05070a'}},
+        {id:'sat', type:'raster', source:'sat', paint:{'raster-brightness-min':.07}},
+        {id:'road', type:'line', source:'osm', 'source-layer':'transportation', minzoom:11, filter:['in',['get','class'],['literal',['motorway','trunk','primary','secondary','tertiary','minor']]], paint:{'line-color':'#ffffff','line-opacity':.3,'line-width':['match',['get','class'],['motorway','trunk','primary'],1.6,.7]}},
+        {id:'border', type:'line', source:'osm', 'source-layer':'boundary', filter:['all',['==',['get','admin_level'],2],['!=',['get','maritime'],1]], paint:{'line-color':'#ffffff','line-opacity':.45,'line-width':.9}},
+        {id:'l-place', type:'symbol', source:'osm', 'source-layer':'place', minzoom:4, filter:['all',['in',['get','class'],['literal',['city','town','village']]],['<=',['coalesce',['get','rank'],99],['step',['zoom'],7,6,9,7.5,11,9,14,10.5,999]]],
+          layout:{'text-font':['Noto Sans Regular'],'text-field':name,'text-size':['match',['get','class'],'city',13,11],'text-max-width':8}, paint:halo},
+        {id:'l-land', type:'symbol', source:'osm', 'source-layer':'place', maxzoom:6.5, filter:['==',['get','class'],'country'], layout:{'text-font':['Noto Sans Regular'],'text-field':name,'text-size':11,'text-transform':'uppercase'}, paint:halo},
+        {id:'quake', type:'circle', source:'quake', paint:{'circle-radius':['*',2,['get','m']],'circle-color':'#f5b04c','circle-opacity':.35,'circle-stroke-color':'#f5b04c','circle-stroke-width':1}},
+        {id:'mine', type:'circle', source:'mine', paint:{'circle-radius':['interpolate',['linear'],['zoom'],4,3,12,6],'circle-color':'#a9d2ff','circle-stroke-color':'#0b1420','circle-stroke-width':1}},
+        {id:'me', type:'circle', source:'me', paint:{'circle-radius':9,'circle-color':'rgba(0,0,0,0)','circle-stroke-color':'#33e29a','circle-stroke-width':2.2}},
+        {id:'l-me', type:'symbol', source:'me', layout:{'text-font':['Noto Sans Bold'],'text-field':['get','n'],'text-size':12,'text-offset':[0,1.2],'text-anchor':'top','text-max-width':14}, paint:halo}]};
+  }
+  function boot(){
+    if(!window.maplibregl) return;
+    try{ MAP = new maplibregl.Map({container:'map', style:style(), center:CUR ? [CUR.lon, CUR.lat] : [37, 0], zoom:CUR ? 11 : 4, maxZoom:16, attributionControl:false, fadeDuration:0, dragRotate:false}); }
+    catch(e){ return; }
+    window.__geo = MAP;
+    MAP.on('load', function(){ READY = true; pins(); fly(); if(Q.get('layer') && LAY[Q.get('layer')]) show(Q.get('layer')); });
+    MAP.on('click', 'mine', function(e){ var i = e.features[0].properties.i; $('site').value = i; choose(+i); });
+    MAP.on('mouseenter', 'mine', function(){ MAP.getCanvas().style.cursor = 'pointer'; }); MAP.on('mouseleave', 'mine', function(){ MAP.getCanvas().style.cursor = ''; });
+  }
+  function pt(p, i){ return {type:'Feature', geometry:{type:'Point', coordinates:[p.lon, p.lat]}, properties:{i:i, n:p.n}}; }
+  function pins(){ if(!READY) return; MAP.getSource('mine').setData({type:'FeatureCollection', features:S.map(pt)}); MAP.getSource('me').setData({type:'FeatureCollection', features:CUR ? [pt(CUR, 0)] : []}); }
+  function home(){ return !CUR ? 5 : ON === 'photo' ? ({fa:12.6, mi:12, pl:14, pw:13}[CUR.k] || 14) : ON === 'fire' ? 7.6 : LAY[ON].zoom; }
+  function fly(z){ if(READY && CUR) MAP.flyTo({center:[CUR.lon, CUR.lat], zoom:z || home(), duration:1300, essential:true}); }
+
+  /* Two copies of the moving layer: the next date loads out of sight and is swapped in whole. */
+  function drop(){ ['tm0','tm1','fire'].forEach(function(i){ if(MAP.getLayer(i)) MAP.removeLayer(i); if(MAP.getSource(i)) MAP.removeSource(i); }); }
+  function show(k){
+    stop(); ON = k; Array.prototype.forEach.call($('lay').children, function(b){ b.classList.toggle('on', b.dataset.k === k); });
+    if(!READY) return; drop(); var L = LAY[k]; $('leg').innerHTML = L.g ? '<b style="background:' + L.g[0] + '"></b><span><i>' + L.g[1] + '</i><i>' + L.g[2] + '</i></span>' : ''; $('stamp').textContent = '';
+    if(k === 'fire'){ fires(); fly(); $('time').classList.add('off'); return; }
+    if(!L.l){ $('time').classList.add('off'); fly(); return; }
+    FR = L.d(); AT = FR.length - 1; $('time').classList.remove('off'); $('t').max = AT; fly();
+    newest(L, function(){ $('t').max = FR.length - 1; $('t').value = AT = FR.length - 1; frame(AT); });
+  }
+  function newest(L, done){     /* the last dates may not be out yet */
+    var tries = 0; (function t(){ if(!FR.length || tries++ > 4) return done(); fetch(url(L, FR[FR.length - 1]).replace('{z}', 0).replace('{y}', 0).replace('{x}', 0)).then(function(r){ if(r.ok) done(); else { FR.pop(); t(); } })['catch'](done); })();
+  }
+  function frame(i, then){
+    var L = LAY[ON], me = 'tm' + SIDE, old = 'tm' + (1 - SIDE), run = RUN; if(!L.l || !FR[i]) return; AT = i; $('t').value = i;
+    if(MAP.getLayer(me)) MAP.removeLayer(me); if(MAP.getSource(me)) MAP.removeSource(me);
+    MAP.addSource(me, {type:'raster', tileSize:256, maxzoom:L.z, tiles:[url(L, FR[i])]});
+    MAP.addLayer({id:me, type:'raster', source:me, paint:{'raster-opacity':.01,'raster-fade-duration':0}}, 'road'); SIDE = 1 - SIDE;
+    var t0 = Date.now(); (function wait(){
+      if(!MAP.getLayer(me) || LAY[ON] !== L) return;
+      if(!MAP.isSourceLoaded(me) && Date.now() - t0 < 5000) return setTimeout(wait, 60);
+      MAP.setPaintProperty(me, 'raster-opacity', L.o); if(MAP.getLayer(old)) MAP.setPaintProperty(old, 'raster-opacity', 0);
+      $('stamp').textContent = nice(FR[i]); $('d0').textContent = nice(FR[i]); if(then && run === RUN) then();
+    })();
+  }
+  function stop(){ RUN++; clearTimeout(TIMER); $('play').classList.remove('on'); $('play').textContent = 'PLAY'; }
+  $('play').onclick = function(){
+    if(this.classList.contains('on')) return stop();
+    this.classList.add('on'); this.textContent = 'STOP'; if(AT >= FR.length - 1) AT = -1;
+    (function next(){ if(AT + 1 >= FR.length) return stop(); frame(AT + 1, function(){ TIMER = setTimeout(next, 380); }); })();
+  };
+  $('t').oninput = function(){ stop(); var v = +this.value; clearTimeout(TIMER); $('d0').textContent = nice(FR[v]); TIMER = setTimeout(function(){ frame(v); }, 140); };
+  function fires(){
+    var d = iso(Date.now() - DAY); $('stamp').textContent = nice(d);
+    MAP.addSource('fire', {type:'vector', maxzoom:8, tiles:[G + 'VIIRS_NOAA20_Thermal_Anomalies_375m_All/default/' + d + '/GoogleMapsCompatible_Level8/{z}/{y}/{x}.mvt']});
+    MAP.addLayer({id:'fire', type:'circle', source:'fire', 'source-layer':'VIIRS_NOAA20_Thermal_Anomalies_375m_All', paint:{'circle-radius':['interpolate',['linear'],['zoom'],4,1.6,10,5],'circle-color':'#ff6a3d','circle-opacity':.9}}, 'l-place');
+  }
+
+  /* ---- the site list ---- */
+  function load(){
+    $('tkr').textContent = SYM || 'GEO'; $('ex').textContent = EX; var ex = EX;
+    return Promise.all([DATA[ex] || get(SD + 'sites_' + ex + '.json'), RAIN[ex] || get(SD + 'rain_' + ex + '.json')]).then(function(r){
+      if(ex !== EX) return; DATA[ex] = r[0] || {s:{}}; RAIN[ex] = r[1] || {c:{}};
+      var D = DATA[ex].s, me = D[SYM], ord = Object.keys(KIND);
+      S = me ? me.p.filter(function(p){ return KIND[p[2]]; }).map(function(p){ return {t:SYM, co:me.n, lat:p[0], lon:p[1], k:p[2], n:p[3] || me.n, w:p[4] || '', o:p[5]}; }) : [];
+      S.sort(function(a, b){ return ord.indexOf(a.k) - ord.indexOf(b.k) || (a.n + a.w < b.n + b.w ? -1 : 1); });
+      var g = '', h = ''; S.forEach(function(p, i){ if(p.k !== g){ h += (g ? '</optgroup>' : '') + '<optgroup label="' + KIND[p.k] + '">'; g = p.k; } h += '<option value="' + i + '">' + esc((p.k === 'hq' ? p.co + ' head office' : p.n) + (p.w ? ', ' + p.w : '')) + '</option>'; });
+      $('site').innerHTML = h + (g ? '</optgroup>' : ''); $('site').style.visibility = S.length ? '' : 'hidden';
+      if(!S.length){ CUR = null; var t = Object.keys(D).filter(function(k){ return D[k].p.some(function(p){ return /fa|mi|pl|pw/.test(p[2]); }); }).sort(), few = t.length < 8; if(few) t = Object.keys(D).sort();
+        $('right').innerHTML = '<div class="cd"><h4>' + esc(EX) + (few ? ' companies' : ' farms, mines and plants') + '</h4>' + t.map(function(k){ return '<div class="row go" data-go="' + esc(k) + '"><span>' + esc(k) + '</span><b>' + esc(D[k].n) + '</b></div>'; }).join('') + '</div>'; pins(); return; }
+      choose(0);
     });
   }
-  function sd(p){ return "../../static_data/" + p; }
-  function fmt(n, dp){
-    if(n == null || isNaN(n)) return "-";
-    return Number(n).toLocaleString(undefined, {minimumFractionDigits: dp||0,
-                                                maximumFractionDigits: dp||0});
-  }
-  function money(v){
-    if(v == null) return "-";
-    return v >= 1e9 ? (v/1e9).toFixed(2) + "B" : Math.round(v/1e6) + "M";
-  }
+  $('right').addEventListener('click', function(e){ var b = e.target.closest('[data-go]'), f = e.target.closest('[data-photo]'); if(f) return pin(f); if(!b) return; SYM = b.dataset.go; load().then(fly);
+    try{ window.parent.postMessage({__mt:'mt:sym', type:'mt:sym', sym:SYM, ex:EX}, location.origin); }catch(x){} });
+  function choose(i){ CUR = S[i]; stop(); pins(); if(PIC && MAP.getLayer('pic')){ MAP.removeLayer('pic'); MAP.removeSource('pic'); PIC = ''; } fly(); if(ON !== 'photo' && READY && ON !== 'fire') frame(AT); cards(); }
+  $('site').onchange = function(){ choose(+this.value); };
+  $('near').onclick = function(){ fly(LAY[ON].l ? LAY[ON].z + 1.5 : 14.5); }; $('wide').onclick = function(){ fly(6.4); };
+  $('open').onclick = function(){ try{ var M = window.parent.MTPanelWins; if(M && M.open) return M.open('globe'); }catch(e){} location.href = 'mx_globe.html?ex=' + EX + '&sym=' + SYM; };
 
-  fetch(sd("geo_KE.json")).then(function(r){
-    if(!r.ok) throw new Error("geo_KE.json " + r.status);
-    return r.json();
-  }).then(function(j){ D = j; draw(); })
-    .catch(function(e){
-      $("body").innerHTML = '<div class="empty">The geography file could not be read ('
-        + esc(e.message) + '). </div>';
+  /* ---- the readings ---- */
+  function cd(id, t, b){ return '<div class="cd" id="' + id + '"><h4><span>' + t + '</span><b>' + (b || '') + '</b></h4><div class="in"></div></div>'; }
+  function put(id, h, note){ var c = $(id); if(!c) return; if(!h){ c.remove(); return; } c.querySelector('.in').innerHTML = h; if(note != null) c.querySelector('h4 b').textContent = note; }
+  function cards(){
+    var p = CUR, key = p.lat + ',' + p.lon, R = RAIN[EX], co = (R.fy || {})[SYM], rc = R.c[Math.floor((p.lon + 20) / .05 + 1e-6) + '_' + Math.floor((40 - p.lat) / .05 + 1e-6)];
+    function live(){ return CUR && CUR.lat + ',' + CUR.lon === key; }
+    $('right').innerHTML = cd('c1', 'Now and next 7 days') + (co ? cd('c6', 'Rain and revenue by financial year', 'KES') : '') + cd('c2', 'Rain this year') + cd('c3', 'Soil moisture at the roots') + cd('c4', 'Photographs from orbit') + cd('c5', 'Close by');
+    if(co) put('c6', agri(co)); put('c2', rc && rainyear(rc, R.to), rc ? 'to ' + MON[+R.to.slice(5) - 1] + ' ' + R.to.slice(0, 4) : '');
+    get('https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=' + p.lat.toFixed(3) + '&lon=' + p.lon.toFixed(3)).then(function(d){ if(live()) put('c1', d && ahead(d.properties.timeseries)); });
+    var y = new Date().getUTCFullYear(), P = 'https://power.larc.nasa.gov/api/temporal/', a = '&community=AG&longitude=' + p.lon.toFixed(3) + '&latitude=' + p.lat.toFixed(3) + '&format=JSON';
+    Promise.all([get(P + 'monthly/point?parameters=GWETROOT&start=' + (y - 11) + '&end=' + (y - 1) + a), get(P + 'daily/point?parameters=GWETROOT&start=' + (y - 1) + '0101&end=' + iso(Date.now()).replace(/-/g, '') + a)]).then(function(r){
+      if(!live()) return; if(!r[0] || !r[1]) return put('c3', ''); year(r[0].properties.parameter, r[1].properties.parameter, y);
     });
-
-  /* ---- the rainfall-against-revenue chart ------------------------------
-     Two series on one frame with independent scales, which is honest only
-     because neither is being multiplied by the other: the shapes are being
-     compared, not a ratio computed. Point count is printed beneath. */
-  function chart(years, w){
-    if(!years || years.length < 2) return "";
-    var H = 150, PL = 44, PR = 46, PT = 14, PB = 26;
-    var iw = w - PL - PR, ih = H - PT - PB;
-    var rr = years.map(function(y){ return y.rain_mm; });
-    var vv = years.map(function(y){ return y.revenue; });
-    var r0 = Math.min.apply(null, rr) * 0.86, r1 = Math.max.apply(null, rr) * 1.06;
-    var v0 = Math.min.apply(null, vv) * 0.82, v1 = Math.max.apply(null, vv) * 1.1;
-    var n = years.length, step = iw / n;
-    var o = "";
-    years.forEach(function(y, i){
-      var bh = (y.rain_mm - r0) / (r1 - r0) * ih;
-      var bx = PL + i * step + step * 0.24;
-      o += '<rect x="' + bx.toFixed(1) + '" y="' + (PT + ih - bh).toFixed(1)
-         + '" width="' + (step * 0.52).toFixed(1) + '" height="' + Math.max(2, bh).toFixed(1)
-         + '" fill="#23506e"/>';
-      o += '<text x="' + (bx + step * 0.26).toFixed(1) + '" y="' + (PT + ih - bh - 4).toFixed(1)
-         + '" text-anchor="middle" font-family="var(--mono)" font-size="9" fill="#5aa9f8">'
-         + fmt(y.rain_mm) + '</text>';
-    });
-    var pts = years.map(function(y, i){
-      return [PL + i * step + step / 2, PT + ih - (y.revenue - v0) / (v1 - v0) * ih];
-    });
-    o += '<path d="' + pts.map(function(p, i){
-      return (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1); }).join("")
-      + '" fill="none" stroke="#33e29a" stroke-width="2.4"/>';
-    pts.forEach(function(p, i){
-      var worst = years[i].revenue === Math.min.apply(null, vv);
-      o += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="4.6" fill="'
-         + (worst ? "#f87171" : "#33e29a") + '" stroke="#0d0d0d" stroke-width="2"/>';
-      o += '<text x="' + p[0].toFixed(1) + '" y="' + (p[1] - 10).toFixed(1)
-         + '" text-anchor="middle" font-family="var(--mono)" font-size="9.5" fill="'
-         + (worst ? "#f87171" : "#33e29a") + '">' + money(years[i].revenue) + '</text>';
-    });
-    years.forEach(function(y, i){
-      o += '<text x="' + (PL + i * step + step / 2).toFixed(1) + '" y="' + (H - 8)
-         + '" text-anchor="middle" font-family="var(--mono)" font-size="9" fill="#aeafb2">FY'
-         + String(y.fy).slice(2) + '</text>';
-    });
-    o += '<text x="4" y="' + (PT + 8) + '" font-family="var(--mono)" font-size="9" fill="#5aa9f8">mm</text>';
-    o += '<text x="' + (w - 40) + '" y="' + (PT + 8)
-       + '" font-family="var(--mono)" font-size="9" fill="#33e29a">revenue</text>';
-    return '<svg width="' + w + '" height="' + H + '">' + o + '</svg>';
+    photos(p, live); around(p, live);
   }
-
-  /* monthly rainfall bars for one growing area */
-  function rainBars(monthly, w){
-    if(!monthly || monthly.length < 12) return "";
-    var last = monthly.slice(-36), H = 72, bw = (w - 8) / last.length;
-    var mx = Math.max.apply(null, last.map(function(r){ return r.rain_mm; })) || 1;
-    var o = "";
-    last.forEach(function(r, i){
-      var bh = Math.max(1, r.rain_mm / mx * (H - 18));
-      var mo = r.m.slice(5);
-      var wet = (mo === "04" || mo === "05");
-      o += '<rect x="' + (4 + i * bw).toFixed(1) + '" y="' + (H - 14 - bh).toFixed(1)
-         + '" width="' + Math.max(1, bw - 1.3).toFixed(1) + '" height="' + bh.toFixed(1)
-         + '" fill="' + (wet ? "#5aa9f8" : "#2f6f93") + '"/>';
-      if(mo === "01")
-        o += '<text x="' + (4 + i * bw - 7).toFixed(1) + '" y="' + (H - 2)
-           + '" font-family="var(--mono)" font-size="8.5" fill="#aeafb2">' + r.m.slice(0,4) + '</text>';
-    });
-    return '<svg width="' + w + '" height="' + H + '">' + o + '</svg>';
+  function ahead(ts){
+    var now = ts[0].data.instant.details, D = {}, o = [], off = Math.round(CUR.lon / 15) * 36e5, sum24 = 0;
+    ts.forEach(function(x, i){ var t = Date.parse(x.time), d = iso(t + off), q = D[d] || (D[d] = {r:0, hi:-99, lo:99}), v = x.data.instant.details.air_temperature, n1 = x.data.next_1_hours, n6 = x.data.next_6_hours;
+      var r = n1 ? n1.details.precipitation_amount : n6 ? n6.details.precipitation_amount : 0; q.r += r; q.hi = Math.max(q.hi, v); q.lo = Math.min(q.lo, v); if(i < 24) sum24 += r; });
+    var all = Object.keys(D); if(ts.filter(function(x){ return iso(Date.parse(x.time) + off) === all[0]; }).length < 6) all.shift();
+    var k = all.slice(0, 7), mx = Math.max.apply(null, k.map(function(d){ return D[d].r; }).concat(8)), W = 380, st = W / k.length;
+    k.forEach(function(d, i){ var q = D[d], h = q.r / mx * 34, x = i * st, wd = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(d).getUTCDay()];
+      o.push('<text x="' + (x + st / 2) + '" y="9" text-anchor="middle" style="fill:#eaeaeb">' + Math.round(q.hi) + '\u00b0 <tspan style="fill:#8b8c90">' + Math.round(q.lo) + '\u00b0</tspan></text><rect x="' + (x + st * .22) + '" y="' + (58 - h) + '" width="' + st * .56 + '" height="' + Math.max(h, .8) + '" fill="#5aa9f8"/>'
+        + (q.r >= .1 ? '<text x="' + (x + st / 2) + '" y="' + (55 - h) + '" text-anchor="middle" style="fill:#5aa9f8">' + q.r.toFixed(q.r < 10 ? 1 : 0) + '</text>' : '') + '<text x="' + (x + st / 2) + '" y="69" text-anchor="middle">' + wd + '</text>'); });
+    var tot = k.reduce(function(s, d){ return s + D[d].r; }, 0);
+    return '<div class="big"><div><b>' + Math.round(now.air_temperature) + '\u00b0C</b>temperature</div><div><b class="rn">' + tot.toFixed(0) + ' mm</b>rain in 7 days</div><div><b>' + Math.round(now.relative_humidity) + '%</b>humidity</div><div><b>' + Math.round(now.wind_speed * 3.6) + ' km/h</b>wind</div></div><svg viewBox="0 0 380 72" style="margin-top:10px">' + o.join('') + '</svg>';
   }
-
-  /* ---- the workspace -----------------------------------------------------
-     Three columns filled from one object. `trail` is how you got here, which
-     matters because the panel is walked rather than read: place to company to
-     neighbour and back. Facts carry a badge saying what KIND of claim each is,
-     because "1,772 mm" and "the wettest year had the weakest revenue" are not
-     the same sort of statement and should not look alike. */
-  var TRAIL = [];
-
-  function pushTrail(kind, id, label){
-    var k = -1;
-    TRAIL.forEach(function(t, i){ if(t.kind === kind && t.id === id) k = i; });
-    if(k >= 0) TRAIL = TRAIL.slice(0, k + 1);
-    else TRAIL.push({kind: kind, id: id, label: label});
-    if(TRAIL.length > 6) TRAIL = TRAIL.slice(-6);
+  function rainyear(c, to){
+    var n = c[0], t = c[1], sT = 0, nT = 0, W = 380, H = 96, st = W / 12, mx = Math.max.apply(null, n.concat(t)) * 1.12 || 1, o = '';
+    t.forEach(function(v, i){ sT += v; nT += n[i]; }); var pc = nT ? (sT / nT - 1) * 100 : 0;
+    n.forEach(function(u, i){ var x = i * st, h = (t[i] || 0) / mx * H, k = u / mx * H;
+      if(t[i] != null) o += '<rect x="' + (x + st * .16) + '" y="' + (H - h) + '" width="' + st * .68 + '" height="' + Math.max(h, .8) + '" fill="#5aa9f8"><title>' + MON[i] + '  ' + t[i] + ' mm, usual ' + u + '</title></rect>';
+      o += '<path d="M' + (x + 2) + ' ' + (H - k) + 'h' + (st - 4) + '" stroke="#eaeaeb" stroke-width="1.6"/><text x="' + (x + st / 2) + '" y="' + (H + 12) + '" text-anchor="middle">' + MON[i] + '</text>'; });
+    return '<div class="big"><div><b class="rn">' + sT.toLocaleString() + ' mm</b>so far</div><div><b>' + nT.toLocaleString() + ' mm</b>usual by now</div>' + (nT >= 60 ? '<div><b class="' + (pc < 0 ? 'dn' : 'up') + '">' + (pc > 0 ? '+' : '') + pc.toFixed(0) + '%</b>against usual</div>' : '') + '</div><svg viewBox="0 0 380 110" style="margin-top:12px">' + o + '</svg>';
   }
-
-  function drawTrail(){
-    $("trail").innerHTML = TRAIL.map(function(t, i){
-      var on = i === TRAIL.length - 1;
-      return (i ? '<span class="sep">&rsaquo;</span>' : "")
-        + '<span class="crumb' + (on ? " on" : "") + '" data-tk="' + esc(t.kind)
-        + '" data-ti="' + esc(t.id) + '">' + esc(t.label) + '</span>';
-    }).join("");
-    Array.prototype.forEach.call($("trail").querySelectorAll(".crumb"), function(b){
-      b.addEventListener("click", function(){
-        var k = b.getAttribute("data-tk"), id = b.getAttribute("data-ti");
-        if(k === "sec"){ SYM = id; area = null; }
-        else { area = id; }
-        draw();
-      });
-    });
-  }
-
-  function ev(k, v, src, badge){
-    return '<div class="ev"><div class="k">' + esc(k)
-      + (badge ? '<span class="badge ' + badge[0] + '">' + esc(badge[1]) + '</span>' : "")
-      + '</div><div class="v">' + esc(v) + '</div>'
-      + (src ? '<div class="s">' + esc(src) + '</div>' : "") + '</div>';
-  }
-
-  function kinds(){
-    var np = Object.keys(D.places).length, nc = Object.keys(D.companies).length;
-    $("kinds").innerHTML =
-      '<div class="kindrow"><span><span class="dot" style="background:#f0f0f0"></span>security</span>'
-      + '<span class="n">' + nc + '</span></div>'
-      + '<div class="kindrow"><span><span class="dot" style="background:#b07cf0"></span>place</span>'
-      + '<span class="n">' + np + '</span></div>';
-  }
-
-  function draw(){
-    var c = D.companies[SYM];
-    kinds();
-
-    if(!c){
-      TRAIL = [];
-      drawTrail();
-      $("hero").textContent = SYM || "GEO";
-      $("herosub").textContent = EX + " / no growing areas available";
-      $("facts").innerHTML = ev("COVERAGE", Object.keys(D.companies).length + " securities",
-        "", ["stat", "stated"]);
-      $("links").innerHTML = Object.keys(D.companies).sort().map(function(t){
-        return '<div class="lk" data-go="' + esc(t) + '"><div class="nm">' + esc(t)
-             + '</div><div class="rel">' + esc(D.companies[t].crop) + '</div></div>';
-      }).join("");
-      $("centre").innerHTML = '<div class="card"><div class="empty">'
-        + 'No growing areas are available for ' + esc(SYM || "this security") + '.<br><br>'
-        + 'Pick one of the securities on the left that does have them.</div></div>';
-      wire();
-      return;
+  function year(M, D, y){
+    var days = Object.keys(D.GWETROOT).filter(function(d){ return D.GWETROOT[d] >= 0; }); if(!days.length) return put('c3', '');
+    var yr = +days[days.length - 1].slice(0, 4), use = [], W = 380, st = W / 12;
+    for(var m = 1; m <= 12; m++){
+      var k = String(m).padStart(2, '0'), g = [], gs = 0, gn = 0; for(var q = yr - 10; q < yr; q++){ var w = M.GWETROOT[q + k]; if(w >= 0) g.push(w); }
+      days.forEach(function(d){ if(d.slice(0, 6) === yr + k){ gs += D.GWETROOT[d]; gn++; } });
+      if(!g.length) return put('c3', ''); use.push({m:m, g:gn ? gs / gn : null, lo:Math.min.apply(null, g), hi:Math.max.apply(null, g), ga:g.reduce(function(a, b){ return a + b; }, 0) / g.length});
     }
-
-    if(!area || c.areas.indexOf(area) < 0) area = c.areas[0];
-    pushTrail("sec", SYM, SYM);
-    pushTrail("place", area, area);
-    drawTrail();
-
-    var yrs = c.years || [];
-    var last = yrs.length ? yrs[yrs.length - 1] : null;
-    var wettest = yrs.length ? yrs.reduce(function(a, b){
-      return b.rain_mm > a.rain_mm ? b : a; }) : null;
-    var worst = yrs.length ? yrs.reduce(function(a, b){
-      return b.revenue < a.revenue ? b : a; }) : null;
-    var counter = (wettest && worst && wettest.fy === worst.fy);
-    var p = D.places[area];
-    var ser = (p && p.monthly) || [];
-
-    /* -------- hero and evidence -------- */
-    $("hero").textContent = c.name;
-    $("herosub").textContent = EX + " / " + SYM + "  ·  " + c.crop
-      + "  ·  FY ends " + c.fy_end;
-
-    var f = "";
-    if(last){
-      f += ev("RAINFALL FY" + last.fy, fmt(last.rain_mm) + " mm",
-        D.weather_source + ". Summed over this company's own financial year, "
-        + last.window[0] + " to " + last.window[1] + ".", ["meas", "measured"]);
-      f += ev("REVENUE FY" + last.fy, "KES " + money(last.revenue),
-        "The issuer's filed statement for the year ended " + last.window[1] + ".",
-        ["stat", "stated"]);
-      f += ev("WET DAYS FY" + last.fy, fmt(last.wet_days) + " days",
-        "Days of 1 mm or more at the growing areas.", ["meas", "measured"]);
-    }
-    if(counter){
-      f += ev("WHAT THE SERIES SHOWS",
-        "wettest year, weakest revenue",
-        "FY" + wettest.fy + " was the wettest year available here and the weakest revenue of "
-        + "the " + yrs.length + ". More rain means more leaf, but when rain is good across "
-        + "the whole country every estate plucks at once and the auction price falls.",
-        ["obs", "observation"]);
-    }
-    f += ev("POINTS AVAILABLE", yrs.length + " financial years",
-      D.no_coefficient, ["stat", "stated"]);
-    if(ser.length){
-      var wet = ser.reduce(function(a, b){ return b.rain_mm > a.rain_mm ? b : a; });
-      var dry = ser.reduce(function(a, b){ return b.rain_mm < a.rain_mm ? b : a; });
-      f += ev("WETTEST MONTH AT " + area.toUpperCase(),
-        wet.m + "  " + fmt(wet.rain_mm) + " mm", D.weather_source, ["meas", "measured"]);
-      f += ev("DRIEST MONTH AT " + area.toUpperCase(),
-        dry.m + "  " + fmt(dry.rain_mm) + " mm", D.weather_source, ["meas", "measured"]);
-    }
-    f += ev("WHERE " + area.toUpperCase() + " IS",
-      p ? p.lat.toFixed(4) + ", " + p.lon.toFixed(4) : "-",
-      D.coords_basis + " " + c.location_basis, ["stat", "stated"]);
-    f += ev("OTHER DRIVERS", "not only the weather", D.other_drivers, ["stat", "stated"]);
-    $("facts").innerHTML = f;
-
-    /* -------- left rail: what this object links to -------- */
-    var alsoHere = Object.keys(D.companies).filter(function(t){
-      return t !== SYM && D.companies[t].areas.indexOf(area) >= 0;
-    }).sort();
-    var l = c.areas.map(function(a){
-      return '<div class="lk' + (a === area ? " on" : "") + '" data-a="' + esc(a) + '">'
-        + '<div class="nm">' + esc(a) + '</div><div class="rel">farms at</div></div>';
-    }).join("");
-    l += alsoHere.map(function(t){
-      return '<div class="lk" data-go="' + esc(t) + '"><div class="nm">' + esc(t)
-        + '</div><div class="rel">also farms ' + esc(area) + '</div></div>';
-    }).join("");
-    $("links").innerHTML = l;
-
-    /* -------- centre: the object itself -------- */
-    var W = Math.max(260, ($("centre").clientWidth || 520) - 30);
-    var h = '<div class="card"><div class="ch">RAIN AGAINST THE REVENUE IT BECAME</div>'
-      + chart(yrs, W)
-     ;
-    if(counter){
-      h += '<div class="note warn">FY' + wettest.fy + ' was the wettest year and the weakest revenue.</div>';
-    }
-    h += '</div>';
-
-    if(p && (p.tiles || []).length){
-      h += '<div class="card"><div class="ch">' + esc(area.toUpperCase())
-         + ' &middot; LAND SURFACE TEMPERATURE</div>'
-         + p.tiles.map(function(t){
-             return '<div class="tile"><img src="' + sd(esc(t.file)) + '" alt="'
-                  + esc(area + " " + t.caption) + '" loading="lazy"><div class="cap"><b>'
-                  + esc(t.caption.toUpperCase()) + '</b><div>' + esc(t.date)
-                  + '</div></div></div>'; }).join("")
-         + '<div class="note">' + esc(D.gaps) + '</div></div>';
-    }
-    if(ser.length){
-      h += '<div class="card"><div class="ch">' + esc(area.toUpperCase())
-         + ' &middot; RAINFALL BY MONTH, LAST 3 YEARS</div>' + rainBars(ser, W)
-         + '<div class="note">April and May picked out as the long rains.</div></div>';
-    }
-    $("centre").innerHTML = h;
-    wire();
+    var hi = Math.max.apply(null, use.map(function(u){ return Math.max(u.hi, u.g || 0); })), lo = Math.min.apply(null, use.map(function(u){ return Math.min(u.lo, u.g == null ? 1 : u.g); })), pad = (hi - lo) * .12 || .05; hi += pad; lo -= pad;
+    function Y(v){ return (78 - (v - lo) / (hi - lo) * 74).toFixed(1); } function X(i){ return ((i + .5) * st).toFixed(1); }
+    var band = 'M' + use.map(function(u, i){ return X(i) + ' ' + Y(u.hi); }).join('L') + 'L' + use.slice().reverse().map(function(u, i){ return X(11 - i) + ' ' + Y(u.lo); }).join('L') + 'Z', ln = use.filter(function(u){ return u.g != null; }), c = ln[ln.length - 1];
+    if(!c) return put('c3', ''); var gp = Math.round((c.g / c.ga - 1) * 100);
+    put('c3', '<div class="big"><div><b class="so">' + Math.round(c.g * 100) + '%</b>of full</div><div><b>' + Math.round(c.ga * 100) + '%</b>usual in ' + MON[c.m - 1] + '</div><div><b class="' + (gp < 0 ? 'dn' : 'up') + '">' + (gp > 0 ? '+' : '') + gp + '%</b>against usual</div></div><svg viewBox="0 0 380 94" style="margin-top:10px"><path d="' + band + '" fill="#26231d"/><path d="M' + use.map(function(u, i){ return X(i) + ' ' + Y(u.ga); }).join('L') + '" fill="none" stroke="#77736b" stroke-dasharray="3 3"/><path d="M'
+      + ln.map(function(u){ return X(u.m - 1) + ' ' + Y(u.g); }).join('L') + '" fill="none" stroke="#c9a26a" stroke-width="2"/>' + use.map(function(u, i){ return '<text x="' + X(i) + '" y="91" text-anchor="middle">' + MON[i] + '</text>'; }).join('') + '</svg>', '10 year range shaded');
+  }
+  function agri(ys){
+    if(!ys || !ys.length) return ''; var W = 380, st = W / ys.length, o = '', mr = Math.max.apply(null, ys.map(function(y){ return y.mm; })), mv = Math.max.apply(null, ys.map(function(y){ return y.rev; }));
+    ys.forEach(function(y, i){ var x = i * st, a = y.mm / mr * 44, b = y.rev / mv * 44, c = x + st / 2;
+      o += '<rect x="' + (x + st * .2) + '" y="' + (56 - a) + '" width="' + st * .6 + '" height="' + a + '" fill="#5aa9f8"/><text x="' + c + '" y="' + (52 - a) + '" text-anchor="middle" style="fill:#5aa9f8">' + y.mm.toLocaleString() + ' mm</text>'
+        + '<rect x="' + (x + st * .2) + '" y="' + (122 - b) + '" width="' + st * .6 + '" height="' + b + '" fill="#33e29a"/><text x="' + c + '" y="' + (118 - b) + '" text-anchor="middle" style="fill:#33e29a">' + money(y.rev) + '</text><text x="' + c + '" y="134" text-anchor="middle">FY' + y.fy + '</text>'; });
+    return '<svg viewBox="0 0 380 137">' + o + '</svg>';
   }
 
-  function wire(){
-    Array.prototype.forEach.call(document.querySelectorAll(".lk[data-a]"), function(b){
-      b.addEventListener("click", function(){ area = b.getAttribute("data-a"); draw(); });
-    });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-go]"), function(b){
-      b.addEventListener("click", function(){
-        SYM = b.getAttribute("data-go");
-        draw();
-        try{
-          window.parent.postMessage({__mt: "mt:sym", type: "mt:sym", sym: SYM, ex: EX},
-                                    location.origin);
-        }catch(e){}
-      });
+  /* ---- newest clear photograph, and the same weeks a year before ---- */
+  var PIC = '';
+  function tile(p, z){ var n = Math.pow(2, z), r = p.lat * Math.PI / 180; return [(p.lon + 180) / 360 * n, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n]; }
+  var HLS = ['HLS_S30_Nadir_BRDF_Adjusted_Reflectance', 'HLS_L30_Nadir_BRDF_Adjusted_Reflectance'];
+  function hls(l, d, z, y, x){ return G + l + '/default/' + d + '/GoogleMapsCompatible_Level12/' + z + '/' + y + '/' + x + '.png'; }
+  function img(u){ return new Promise(function(ok){ var i = new Image(); i.crossOrigin = 'anonymous'; i.onload = function(){ ok(i); }; i.onerror = function(){ ok(null); }; i.src = u; }); }
+  function view(p, l, d){       /* a 256px square centred on the site, from up to four tiles */
+    var Z = 12, t = tile(p, Z), x0 = t[0] * 256 - 128, y0 = t[1] * 256 - 128, jobs = [], c = document.createElement('canvas'); c.width = c.height = 256; var g = c.getContext('2d', {willReadFrequently:true});
+    for(var x = Math.floor(x0 / 256); x <= Math.floor((x0 + 255) / 256); x++) for(var y = Math.floor(y0 / 256); y <= Math.floor((y0 + 255) / 256); y++) (function(x, y){ jobs.push(img(hls(l, d, Z, y, x)).then(function(i){ if(i) g.drawImage(i, x * 256 - x0, y * 256 - y0); })); })(x, y);
+    return Promise.all(jobs).then(function(){ var a = g.getImageData(0, 0, 256, 256).data, seen = 0, cl = 0, n = 0; for(var i = 0; i < a.length; i += 64){ n++; if(a[i + 3] > 200 && a[i] + a[i + 1] + a[i + 2] > 6){ seen++; if(Math.min(a[i], a[i + 1], a[i + 2]) > 118) cl++; } } return {c:c, l:l, d:d, seen:seen / n, cloud:seen ? cl / seen : 1}; });
+  }
+  function best(p, end, span, live){
+    var L = []; for(var i = 0; i < span; i++) HLS.forEach(function(l){ L.push([l, iso(end - i * DAY)]); });
+    var top = null, good = null, k = 0;
+    function one(){ if(k >= L.length || good || !live()) return Promise.resolve(); var j = k++; return view(p, L[j][0], L[j][1]).then(function(v){ if(v.seen > .93){ if(v.cloud < .06 && (!good || v.d > good.d)) good = v; if(!top || v.cloud < top.cloud) top = v; } return one(); }); }
+    return Promise.all([one(), one(), one(), one(), one(), one()]).then(function(){ return good || (top && top.cloud < .45 ? top : null); });
+  }
+  function photos(p, live){
+    var now = Date.now() - 2 * DAY; put('c4', '<div class="ph"><figure id="p1"><figcaption>loading</figcaption></figure><figure id="p2"><figcaption>loading</figcaption></figure></div>', '7 km across');
+    function set(id, v){ var f = $(id); if(!f || !live()) return; if(!v){ f.remove(); if(!document.querySelector('#c4 figure')) put('c4', ''); return; } f.innerHTML = ''; f.appendChild(v.c); var c = document.createElement('figcaption'); c.textContent = nice(v.d); f.appendChild(c); f.dataset.photo = v.l + '|' + v.d; }
+    best(p, now, 45, live).then(function(v){ set('p1', v); return best(p, now - 365 * DAY, 45, live); }).then(function(v){ set('p2', v); });
+  }
+  function pin(f){
+    var a = f.dataset.photo.split('|'); if(ON !== 'photo') show('photo'); if(MAP.getLayer('pic')){ MAP.removeLayer('pic'); MAP.removeSource('pic'); } if(PIC === f.dataset.photo){ PIC = ''; $('stamp').textContent = ''; return; }
+    PIC = f.dataset.photo; MAP.addSource('pic', {type:'raster', tileSize:256, maxzoom:12, tiles:[hls(a[0], a[1], '{z}', '{y}', '{x}')]}); MAP.addLayer({id:'pic', type:'raster', source:'pic'}, 'road'); $('stamp').textContent = nice(a[1]); fly(12.4);
+  }
+
+  /* ---- what is near ---- */
+  function around(p, live){
+    var D = DATA[EX].s, n = {}; Object.keys(D).forEach(function(t){ if(t === SYM) return; D[t].p.forEach(function(q){ if(!/fa|mi|pl|pw|hq/.test(q[2])) return; var k = km(p, {lat:q[0], lon:q[1]}); if(k <= 60 && (!n[t] || k < n[t][0])) n[t] = [k, D[t].n]; }); });
+    var a = Object.keys(n).sort(function(x, y){ return n[x][0] - n[y][0]; }).slice(0, 6).map(function(t){ return '<div class="row go" data-go="' + esc(t) + '"><span>' + esc(t) + '  ' + esc(n[t][1].slice(0, 30)) + '</span><b>' + (n[t][0] < 1 ? '&lt;1' : Math.round(n[t][0])) + ' km</b></div>'; }).join('');
+    get('https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&minmagnitude=3.5&maxradiuskm=500&starttime=' + iso(Date.now() - 365 * DAY) + '&latitude=' + p.lat.toFixed(2) + '&longitude=' + p.lon.toFixed(2) + '&limit=300').then(function(d){
+      if(!live()) return; var f = d ? d.features : [], b = f.slice().sort(function(x, y){ return y.properties.mag - x.properties.mag; })[0];
+      if(READY) MAP.getSource('quake').setData({type:'FeatureCollection', features:f.map(function(x){ return {type:'Feature', geometry:{type:'Point', coordinates:x.geometry.coordinates.slice(0, 2)}, properties:{m:x.properties.mag}}; })});
+      var q = d ? '<div class="row"><span>Earthquakes in a year, 500 km</span><b>' + f.length + (b ? ', largest ' + b.properties.mag.toFixed(1) + ' at ' + Math.round(km(p, {lon:b.geometry.coordinates[0], lat:b.geometry.coordinates[1]})) + ' km' : '') + '</b></div>' : '';
+      put('c5', q + a);
     });
   }
 
-  window.addEventListener("message", function(e){
-    var d = e && e.data;
-    if(d && d.type === "mt:sym" && d.sym){
-      SYM = String(d.sym).toUpperCase();
-      if(d.ex) EX = String(d.ex).toUpperCase();
-      if(D) draw();
-    }
-  });
+  /* ---- start ---- */
+  $('lay').innerHTML = Object.keys(LAY).map(function(k){ return '<button class="btn' + (k === ON ? ' on' : '') + '" type="button" data-k="' + k + '">' + LAY[k].n + '</button>'; }).join('');
+  $('lay').onclick = function(e){ var b = e.target.closest('[data-k]'); if(b){ if(READY && PIC && MAP.getLayer('pic')){ MAP.removeLayer('pic'); MAP.removeSource('pic'); PIC = ''; } show(b.dataset.k); } };
+  window.addEventListener('message', function(e){ var d = e && e.data; if(e.origin === location.origin && d && d.type === 'mt:sym' && d.sym){ var s = clean(d.sym), x = (d.ex || EX).toUpperCase(); if(s !== SYM || x !== EX){ SYM = s; EX = x; load(); } } });
+  if(window.ResizeObserver) new ResizeObserver(function(){ if(MAP) MAP.resize(); }).observe($('map'));
+  load().then(boot);
 })();
 </script>
 </body>

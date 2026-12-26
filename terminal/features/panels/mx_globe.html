@@ -1,604 +1,302 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head><script>(function(){var V='20261226232057';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261226232057';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MUTXRI TERMINAL - GLOBE</title>
-<!--
-  GLOBE - where a company actually operates, on a map of the world.
-
-  THE APP IS NOT TRIMMED. An earlier version framed the build in its own embed
-  mode (?embed=1), which the app documents as "only the globe": no HUD, no search,
-  no data layers, no stories, no CCTV, no share link. That was a viewport, not the
-  instrument. This panel mounts the build in FULL mode, so every feature is there.
-
-  What the panel adds is the terminal's context, not a replacement for any of it:
-
-    PLACE      every site this security has on file from static_data/land_<EX>.json
-               and its main office from offices_<EX>.json, then every other
-               security on the board that has a record, so a reader can move from
-               Sasini's tea estates to KenGen's geothermal fields in one choice.
-    FIND       types into the app's own "Search any location" box and presses
-               Enter, so the app's gazetteer does the work, not a list of mine.
-    COPY LINK  the terminal URL for the view on screen, built from the app's live
-               share hash, so a reader can send someone exactly this.
-    STORIES    opens the app's own stories.
-    RECENTRE   returns to the chosen place after free panning.
-
-  The camera is seeded through the app's own share-link hash (v=2&lat&lon&alt&
-  heading&pitch&roll&style), which it restores on load. Full mode has no
-  postMessage contract, and a hash is the app's own documented way in.
-
-  Two things the app opens with are dismissed on load because they cover the globe
-  in a panel this size: the "Choose your first view" welcome and the Stories
-  popover. Both stay reachable from the app's own controls afterwards.
--->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GLOBE</title>
+<link rel="stylesheet" href="../../vendor/maplibre-gl.css">
 <style>
-/* The panel owns its chrome, so the browser's scrollbar does not appear in
-   it. The track still scrolls by wheel, trackpad and keyboard; only the bar
-   is gone. Every other panel does this, and the ones that did not showed a
-   white OS scrollbar down a black panel. */
-html{color-scheme:dark;scrollbar-width:none;}
-::-webkit-scrollbar{width:0;height:0;}
-  :root{
-    --bg:#0e0e0e; --panel:#0b0b0b; --line:#2c2c30; --line2:#4a4a4a;
-    --tx:#f5f5f5; --tx2:#d1d2d4; --tx3:#aeafb2; --acc:#33e29a; --warn:#f5c542;
-    --mono:'Oxygen Mono',ui-monospace,monospace; --ui:'Inter',system-ui,sans-serif;
-  }
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{background:var(--bg);color:var(--tx);font-family:var(--ui);height:100vh;overflow:hidden}
-  .gl{display:flex;flex-direction:column;height:100%}
-  .bar{display:flex;align-items:center;gap:8px;padding:5px 9px;background:var(--bg);
-       border-bottom:1px solid var(--line);flex:0 0 auto}
-  .tkr{font-family:var(--mono);font-size:11px;color:var(--tx);letter-spacing:.08em}
-  .ex{font-family:var(--mono);font-size:10px;color:var(--tx3);letter-spacing:.16em}
-  select,.btn,input.go{background:var(--bg);color:var(--tx2);border:1px solid var(--line2);
-        border-radius:0;font-family:var(--mono);font-size:10px;padding:3px 6px;outline:none}
-  select{max-width:290px}
-  input.go{width:150px}
-  input.go:focus{border-color:var(--acc)}
-  .btn{cursor:pointer;white-space:nowrap}
-  .btn:hover{border-color:var(--acc);color:var(--tx)}
-  .btn.on{border-color:var(--acc);color:var(--acc)}
-  .pos{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--tx3);letter-spacing:.05em;
-       white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34%}
-  .frame{position:relative;flex:1 1 auto;min-height:0;background:var(--bg)}
-  #map{position:absolute;inset:0;width:100%;height:100%;background:var(--bg);
-       cursor:grab;touch-action:none}
-  #map.drag{cursor:grabbing}
-  #map .land{fill:#141a18;stroke:#2c2c30;stroke-width:.6;vector-effect:non-scaling-stroke}
-  #map .pin{stroke:#000;stroke-width:.5;vector-effect:non-scaling-stroke;cursor:pointer}
-  #map .pin.own{fill:#33e29a}
-  #map .pin.other{fill:#5aa9f8;opacity:.72}
-  #map .pin.sel{stroke:#fff;stroke-width:1.2}
-  #map .plab{fill:#33e29a;font-weight:600;font-family:ui-monospace,monospace;pointer-events:none;
-             paint-order:stroke;stroke:#000}
-  #mxCredit{position:absolute;left:8px;bottom:4px;font-size:10px;color:#aeafb2;
-            pointer-events:none;z-index:2}
-  #mxCredit .cesium-credit-expand-link{display:none}
-  #cesium .cesium-widget-credits{display:none!important}
-  #cesium .cesium-viewer-bottom{display:none!important}
-  .empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
-         justify-content:center;gap:8px;text-align:center;padding:24px;background:var(--bg)}
-  .empty .h{font-family:var(--mono);font-size:11px;letter-spacing:.16em;color:var(--warn)}
-  .empty .b{font-family:var(--ui);font-size:12px;color:var(--tx2);max-width:500px;line-height:1.55}
-  .empty code{font-family:var(--mono);font-size:10px;color:var(--acc)}
-  .foot{flex:0 0 auto;padding:3px 9px;border-top:1px solid var(--line);font-family:var(--mono);
-        font-size:10px;color:var(--tx3);letter-spacing:.04em;display:flex;gap:12px;flex-wrap:wrap}
-  .foot b{color:var(--tx2);font-weight:400}
+  :root{--bg:#0e0e0e;--line:#1f1f22;--line2:#2c2c30;--tx:#eaeaeb;--tx2:#b5b6b8;--tx3:#8b8c90;
+        --acc:#33e29a;--site:#a9d2ff;--mono:"Oxygen Mono",ui-monospace,Consolas,monospace}
+  *{box-sizing:border-box;border-radius:0}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--tx);font-family:var(--mono);font-size:11px}
+  .gl{height:100%;display:flex;flex-direction:column}
+  .bar{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--line2);flex-wrap:wrap}
+  .tkr{font-weight:700;font-size:12px}.ex{color:var(--tx3);font-size:10px}
+  select,input{background:var(--bg);color:var(--tx);border:1px solid var(--line2);font-family:var(--mono);font-size:10.5px;height:22px;padding:0 6px;outline:0}
+  select:focus,input:focus{border-color:var(--acc)}
+  #site{flex:1 1 170px;min-width:120px;max-width:340px}#find{flex:0 1 150px;min-width:90px}
+  .btn{background:var(--bg);color:var(--tx2);border:1px solid var(--line2);font-family:var(--mono);font-size:10px;letter-spacing:.04em;height:22px;padding:0 8px;cursor:pointer}
+  .btn:hover{color:var(--tx);border-color:var(--tx3)}.btn.on{color:#000;background:var(--acc);border-color:var(--acc)}
+  .pos{margin-left:auto;color:var(--tx3);font-size:10px;white-space:nowrap}
+  .body{flex:1 1 auto;min-height:0;display:flex}
+  .frame{position:relative;flex:1 1 auto;min-width:0;background:#000}
+  #map{position:absolute;inset:0;background:#000}
+  .side{flex:0 0 186px;border-left:1px solid var(--line2);overflow-y:auto;padding:4px 0 10px;scrollbar-width:thin;scrollbar-color:#2c2c30 transparent}
+  .side.off{display:none}
+  .side h4{margin:8px 10px 4px;font-size:10px;font-weight:400;letter-spacing:.06em;color:var(--tx3);text-transform:uppercase}
+  .it{display:flex;align-items:center;gap:7px;width:100%;background:none;border:0;color:var(--tx2);font-family:var(--mono);font-size:11px;text-align:left;padding:4px 10px;cursor:pointer}
+  .it:hover{background:#17171a;color:var(--tx)}.it.on{color:var(--tx)}
+  .it u{flex:0 0 9px;height:9px;border:1px solid #55565a;text-decoration:none}.it.on u{background:var(--acc);border-color:var(--acc)}
+  .it i{margin-left:auto;font-style:normal;color:var(--tx3);font-size:10px}
+  .it s{flex:0 0 8px;height:8px;border-radius:50%;text-decoration:none}
+  .leg{margin:2px 10px 6px;font-size:10px;color:var(--tx3)}
+  .leg b{display:block;height:6px;margin-bottom:3px}.leg span{display:flex;justify-content:space-between}
+  .foot{flex:0 0 auto;border-top:1px solid var(--line2);padding:3px 9px;font-size:9.5px;color:var(--tx3);display:flex;gap:10px;white-space:nowrap;overflow:hidden}
+  .empty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--tx2);background:var(--bg)}
+  .maplibregl-ctrl-attrib,.maplibregl-ctrl-logo{display:none!important}
+  .maplibregl-canvas-container.maplibregl-interactive{cursor:crosshair}
+  .maplibregl-popup-content{background:#0e0e0e;border:1px solid #38383c;color:var(--tx);padding:0;font-family:var(--mono);box-shadow:none;min-width:210px}
+  .maplibregl-popup-tip{display:none}
+  .maplibregl-popup-close-button{color:var(--tx2);font-size:15px;line-height:20px;padding:0 7px}
+  .pc h5{margin:0;padding:6px 26px 6px 9px;border-bottom:1px solid var(--line2);font-size:11px;font-weight:700}
+  .pc div{display:flex;gap:10px;padding:4px 9px;font-size:10.5px}.pc div span{flex:0 0 62px;color:var(--tx3)}.pc div b{font-weight:400}
+  .pc .r{gap:6px;padding:6px 9px 8px}
+  .up{color:#33e29a}.dn{color:#f87171}
+  .hq{display:flex;align-items:center;gap:5px;cursor:pointer}
+  .hq img,.hq em{width:26px;height:26px;background:#fff;border:2px solid var(--acc);object-fit:contain;padding:2px;font-style:normal}
+  .hq em{background:var(--acc);width:12px;height:12px;padding:0;border-color:#0e0e0e}
+  .hq span{font-size:11px;font-weight:700;color:#fff;text-shadow:0 0 2px #000,0 0 3px #000,0 1px 2px #000;white-space:nowrap}
+  @media(max-width:620px){.side{position:absolute;right:0;top:0;bottom:0;background:var(--bg);z-index:5}.pos{display:none}}
 </style>
 </head>
 <body>
 <div class="gl">
   <div class="bar">
-    <span class="tkr" id="tkr">GLOBE</span>
-    <span class="ex" id="ex">-</span>
-    <select id="site" title="what the camera opens on"></select>
-    <input class="go" id="find" type="search" placeholder="find a place" title="searches the app's own gazetteer">
-    <button class="btn" id="reload" type="button" title="re-centre on the chosen place">RECENTRE</button>
-    <button class="btn" id="copy" type="button" title="copy this view as a terminal link">COPY LINK</button>
-    <button class="btn" id="story" type="button" title="open the app's stories">STORIES</button>
-    <button class="btn" id="open" type="button" title="open the instrument in its own window">OPEN</button>
-    <span class="pos" id="pos">-</span>
+    <span class="tkr" id="tkr">GLOBE</span><span class="ex" id="ex"></span>
+    <select id="site" aria-label="Go to a site"></select>
+    <input id="find" type="search" placeholder="find a place" aria-label="Find a place">
+    <button class="btn" id="home" type="button">SITE</button>
+    <button class="btn" id="all" type="button">ALL SITES</button>
+    <button class="btn" id="world" type="button">WORLD</button>
+    <button class="btn" id="tilt" type="button">3D</button>
+    <button class="btn" id="orbit" type="button">ORBIT</button>
+    <button class="btn" id="menu" type="button">LAYERS</button>
+    <span class="pos" id="pos"></span>
   </div>
-  <div class="frame" id="frame">
-    <svg id="map" aria-label="A map of where this company's sites are"
-       viewBox="0 0 1000 500" preserveAspectRatio="xMidYMid meet"></svg>
-    <div class="empty" id="empty" style="display:none">
-      <div class="h" id="emptyHead">THE GLOBE BUILD IS NOT REACHABLE</div>
-      <div class="b" id="emptyBody"></div>
-    </div>
+  <div class="body">
+    <div class="frame"><div id="map"></div><div class="empty" id="empty"></div></div>
+    <div class="side" id="side"></div>
   </div>
-  <div class="foot">
-    <span id="srcLine">land file</span>
-    <span id="camLine"></span>
-    <span id="hashLine"></span>
-    <span id="capLine"></span>
-  </div>
+  <div class="foot"><span id="where"></span><span id="cred" style="margin-left:auto;overflow:hidden;text-overflow:ellipsis"></span></div>
 </div>
-<script src="_fresh.js?v=20261226232057"></script>
+<script src="_fresh.js"></script>
+<script src="../../vendor/maplibre-gl.js"></script>
 <script>
 (function(){
-  var Q = new URLSearchParams(location.search);
-  var EX = (Q.get('ex') || 'NSE').toUpperCase();
-  var SYM = (Q.get('sym') || Q.get('ticker') || '').toUpperCase();
-  // The shell passes the exchange code through as the ticker when nothing is
-  // selected. That is not a security, and must not be treated as a missing one.
-  if(SYM === EX || SYM === 'NSE' || SYM === 'NGX' || SYM === 'JSE' || SYM === 'EGX') SYM = '';
-  // WHERE THE INSTRUMENT COMES FROM. The static build in globe/ draws imagery,
-  // terrain and the globe, but every data layer it offers - live ships, the public
-  // camera packs, weather, quakes, place search - is served by the app's own Node
-  // server at /api. A static host has no /api, which is why those layers came up
-  // empty. Point the panel at a running server with ?gev=https://host/ (or set
-  // window.GEV_BASE) and the same panel gets the whole instrument.
-  var GEV_BASE = Q.get('gev') || window.GEV_BASE || '../../globe/';
-  if(GEV_BASE.slice(-1) !== '/') GEV_BASE += '/';
-  var GEV_API = Q.get('gevapi') || window.GEV_API || GEV_BASE;
-  var ALT_LAND = Number(Q.get('alt') || 14000);
-  var ALT_OFFICE = Number(Q.get('altoffice') || 2600);
-  var PITCH = Number(Q.get('pitch') || -58);
+  "use strict";
+  var Q = new URLSearchParams(location.search), $ = function(i){ return document.getElementById(i); };
+  var EX = (Q.get('ex') || 'NSE').toUpperCase(), SYM = clean(Q.get('sym') || Q.get('ticker') || '');
+  var SD = '../../static_data/', DATA = {}, PX = {}, LOGO = {}, MAP = null, READY = false, SITES = [], HQM = [], POP = null, SPIN = 0;
+  var MKT = {NSE:[37.9,0.3,5.2], NGX:[8,9.2,4.8], JSE:[25,-29,4.6], EGX:[30.8,27,5]};
+  var KIND = {hq:['Head office','#33e29a'], br:['Branches','#a9d2ff'], at:['Cash machines','#5f8fc4'], st:['Shops','#a9d2ff'],
+              fu:['Fuel stations','#a9d2ff'], fa:['Farms and estates','#8fd16a'], pl:['Plants and factories','#f5b04c'],
+              mi:['Mines','#f5b04c'], pw:['Power','#f5d44c'], de:['Depots and stations','#f5b04c'], ho:['Hotels','#c79bff'],
+              me:['Hospitals and clinics','#ff9d9d'], ed:['Schools','#c79bff'], pr:['Properties','#c79bff'], of:['Offices','#a9d2ff']};
+  var OFF = {at:1}, BASE = 'sat', WX = '', REST = false;
 
-  var elTkr = document.getElementById('tkr');
-  var elEx  = document.getElementById('ex');
-  var elSel = document.getElementById('site');
-  var elPos = document.getElementById('pos');
-  var elCam = document.getElementById('camLine');
-  var elHash = document.getElementById('hashLine');
-  var elFind = document.getElementById('find');
-  // There is no frame any more. Kept as an inert stand-in so that any older
-  // code path touching it does nothing instead of throwing.
-  var frame = { src: "", contentDocument: null,
-                contentWindow: { location: { hash: "" } } };
-  var empty = document.getElementById('empty');
-  var emptyHead = document.getElementById('emptyHead');
-  var emptyBody = document.getElementById('emptyBody');
-  var srcLine = document.getElementById('srcLine');
-  var btnCopy = document.getElementById('copy');
+  function clean(s){ s = String(s).toUpperCase().split('.')[0]; return /^(NSE|NGX|JSE|EGX)$/.test(s) ? '' : s; }
+  function esc(t){ return String(t == null ? '' : t).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function get(u){ return fetch(u).then(function(r){ return r.ok ? r.json() : null; })['catch'](function(){ return null; }); }
 
-  // A view handed back through COPY LINK arrives as ?view= and is passed to the
-  // frame untouched, because the app restores its own hash natively.
-  var SEED = Q.get('view') || '';
-  var places = [], chosen = 0, mounted = false;
-  var GEV_ORIGIN = location.origin;
-  try{ GEV_ORIGIN = new URL(GEV_BASE, location.href).origin; }catch(e){}
+  /* ---- pictures of the ground ---- */
+  var G = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/';
+  function gibs(l, z, f, t){ return {type:'raster', tileSize:256, maxzoom:z, tiles:[G + l + '/default/' + (t || 'default') + '/GoogleMapsCompatible_Level' + z + '/{z}/{y}/{x}.' + (f || 'png')]}; }
+  function ago(n){ return new Date(Date.now() - n * 864e5).toISOString().slice(0, 10); }
+  var WXS = {
+    cloud:{n:'Clouds', s:function(){ return gibs('VIIRS_NOAA20_CorrectedReflectance_TrueColor', 9, 'jpg', ago(1)); }, o:.85},
+    rain:{n:'Rain', s:function(){ return gibs('IMERG_Precipitation_Rate', 6, 'png'); }, o:.8, l:['linear-gradient(90deg,#5fd35f,#e9e04a,#f08a2c,#d92b2b)','light','heavy']},
+    soil:{n:'Soil moisture', s:function(){ return gibs('SMAP_L4_Analyzed_Root_Zone_Soil_Moisture', 6, 'png'); }, o:.65, l:['linear-gradient(90deg,#8a5a2b,#e3d08a,#6fc3a0,#1f5fa8)','dry','wet']},
+    heat:{n:'Land temperature', s:function(){ return gibs('MODIS_Aqua_L3_Land_Surface_Temp_8Day_Day', 7, 'png'); }, o:.65, l:['linear-gradient(90deg,#7a2ea0,#2c7be0,#3fc46a,#e8d53a,#d9372b)','cold','hot']},
+    green:{n:'Vegetation', s:function(){ return gibs('MODIS_Terra_L3_NDVI_16Day', 9, 'png'); }, o:.7, l:['linear-gradient(90deg,#cbb48a,#b7c768,#4d9a3a,#0b4d17)','bare','dense']}
+  };
+  var CRED = {sat:'Sentinel-2 cloudless by EOX, contains modified Copernicus Sentinel data 2016-2017', dark:'', night:'NASA Black Marble'};
 
-  elTkr.textContent = SYM || 'GLOBE';
-  elEx.textContent = EX;
-
-  /* ---- the camera, expressed as the app's own share hash ------------------ */
-  function hashFor(place){
-    var alt = Math.round(place.alt || ALT_LAND);
-    return 'v=2&lat=' + Number(place.lat).toFixed(5) + '&lon=' + Number(place.lon).toFixed(5) +
-           '&alt=' + alt + '&heading=0&pitch=' + Math.round(PITCH) + '&roll=0&style=normal';
+  function style(){
+    var none = {visibility:'none'}, lab = {'text-font':['Noto Sans Regular'], 'text-field':['coalesce',['get','name:en'],['get','name']]};
+    function L(o, l){ return Object.assign({}, lab, o, l || {}); }
+    var halo = {'text-color':'#ffffff','text-halo-color':'#000000','text-halo-width':1.3};
+    var ls = [
+      {id:'bg', type:'background', paint:{'background-color':'#05070a'}},
+      {id:'blue', type:'raster', source:'blue', maxzoom:7, paint:{'raster-saturation':-.1,'raster-brightness-max':.9}},
+      {id:'sat', type:'raster', source:'sat', minzoom:4.5, paint:{'raster-opacity':['interpolate',['linear'],['zoom'],4.5,0,6,1],'raster-contrast':.05,'raster-brightness-min':.07}},
+      {id:'night', type:'raster', source:'night', layout:none},
+      {id:'d-land', type:'fill', source:'land', layout:none, paint:{'fill-color':'#15181a'}}
+    ];
+    Object.keys(WXS).forEach(function(k){ ls.push({id:'wx-' + k, type:'raster', source:'wx-' + k, layout:none, paint:{'raster-opacity':WXS[k].o}}); });
+    ls.push(
+      {id:'road', type:'line', source:'osm', 'source-layer':'transportation', minzoom:11, filter:['in',['get','class'],['literal',['motorway','trunk','primary','secondary','tertiary','minor','service']]],
+        layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#ffffff','line-opacity':['interpolate',['linear'],['zoom'],11,.18,16,.42],
+        'line-width':['interpolate',['exponential',1.6],['zoom'],11,['match',['get','class'],['motorway','trunk','primary'],1.2,.3],18,['match',['get','class'],['motorway','trunk','primary'],16,['service'],4,9]]}},
+      {id:'bld', type:'fill-extrusion', source:'osm', 'source-layer':'building', minzoom:14, paint:{'fill-extrusion-color':'#c9cdd2','fill-extrusion-opacity':.62,
+        'fill-extrusion-height':['coalesce',['get','render_height'],4],'fill-extrusion-base':['coalesce',['get','render_min_height'],0]}},
+      {id:'border', type:'line', source:'osm', 'source-layer':'boundary', filter:['all',['==',['get','admin_level'],2],['!=',['get','maritime'],1]], paint:{'line-color':'#ffffff','line-opacity':.38,'line-width':.8}},
+      {id:'farm', type:'line', source:'est', paint:{'line-color':'#8fd16a','line-width':2}},
+      {id:'l-road', type:'symbol', source:'osm', 'source-layer':'transportation_name', minzoom:14, layout:L({'symbol-placement':'line','text-size':11}), paint:halo},
+      {id:'l-poi', type:'symbol', source:'osm', 'source-layer':'poi', minzoom:16, layout:L({'text-size':10,'text-offset':[0,.6],'text-max-width':8}), paint:Object.assign({}, halo, {'text-color':'#d5d7da'})},
+      {id:'l-place', type:'symbol', source:'osm', 'source-layer':'place', minzoom:4, filter:['all',['in',['get','class'],['literal',['city','town','village','suburb']]],['<=',['coalesce',['get','rank'],99],['step',['zoom'],7,6,9,7.5,11,9,14,10.5,999]]],
+        layout:L({'text-size':['match',['get','class'],'city',13,'town',11.5,10.5],'text-max-width':8}), paint:halo},
+      {id:'l-country', type:'symbol', source:'osm', 'source-layer':'place', maxzoom:6, filter:['==',['get','class'],'country'], layout:L({'text-size':11,'text-transform':'uppercase','text-letter-spacing':.08}), paint:Object.assign({}, halo, {'text-color':'#d5d7da'})},
+      {id:'rest', type:'circle', source:'rest', layout:none, paint:{'circle-radius':['interpolate',['linear'],['zoom'],3,2,8,3.5,15,8],'circle-color':'#7d828a','circle-opacity':.85}},
+      {id:'mine', type:'circle', source:'mine', paint:{'circle-radius':['interpolate',['linear'],['zoom'],3,2.6,8,4.2,12,7,16,16],'circle-color':['get','c'],
+        'circle-opacity':['case',['==',['get','o'],1],.25,.92],'circle-stroke-color':['case',['==',['get','o'],1],['get','c'],'#0b1420'],'circle-stroke-width':['case',['==',['get','o'],1],1.4,.7]}},
+      {id:'l-mine', type:'symbol', source:'mine', minzoom:12.5, layout:{'text-font':['Noto Sans Bold'],'text-field':['get','n'],'text-size':11,'text-offset':[0,1.5],'text-anchor':'top','text-max-width':12}, paint:halo}
+    );
+    var none0 = {type:'geojson', data:{type:'FeatureCollection', features:[]}};
+    var src = {
+      blue:gibs('BlueMarble_ShadedRelief_Bathymetry', 8, 'jpeg'),
+      sat:{type:'raster', tileSize:256, maxzoom:14, tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg']},
+      night:gibs('VIIRS_Black_Marble', 8, 'png'), osm:{type:'vector', url:'https://tiles.openfreemap.org/planet'},
+      land:none0, rest:none0, mine:none0, est:none0
+    };
+    Object.keys(WXS).forEach(function(k){ src['wx-' + k] = WXS[k].s(); });
+    return {version:8, projection:{type:'globe'}, glyphs:'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', sources:src, layers:ls,
+            sky:{'atmosphere-blend':['interpolate',['linear'],['zoom'],0,.55,5,.3,7,0]}};
   }
 
-  /* ---- mounting ---------------------------------------------------------- */
-  /* THE GLOBE IS OURS NOW.
-     This panel used to be a window onto a separate application that drew the
-     world for us. That application expects a server of its own and a key for
-     photorealistic tiles, and a static site has neither, so it got as far as
-     "Initializing photorealistic world" and then died on its own internals.
-     The reader saw an error where the company's sites should be.
-     The outline the terminal already draws is used instead, so the map is
-     now drawn here directly, from the same land and office records, with the
-     map everyone can serve. Nothing to install, nothing to authorise, and no
-     part of the panel depends on a program we cannot fix. */
-  /* A MAP THAT ACTUALLY DRAWS.
-     Two attempts at a three dimensional globe failed here for reasons outside
-     this panel: the application that used to be framed needs a server and a
-     tile key a static site cannot have, and the globe library, on two separate
-     builds, reported its tiles loaded while rendering none of them, so the sky
-     and the markers appeared over empty space where the Earth should be.
-     The terminal already owns a world outline that it draws elsewhere without
-     trouble. This panel now uses it. The projection is the simple one the
-     outline is drawn in, so a latitude and longitude become an x and a y with
-     two divisions and nothing to go wrong. It zooms, it drags, the markers are
-     clickable, and it works in every browser that can draw a rectangle. */
-  var SVG = document.getElementById('map');
-  var VIEW = { x: 0, y: 0, w: 1000, h: 500 };
-  var WORLD = null, SELECTED = -1;
-
-  /* A TICKER AND THE SAME TICKER ARE THE SAME COMPANY.
-     Johannesburg tickers reach this panel with the exchange suffix on them,
-     NPN.JO, while the places file writes the bare NPN. Compared as strings
-     they never matched, so on every JSE security not one site was marked as
-     the company's own: seventy six pins, all of them the same colour, and no
-     label saying which was Naspers. The suffix is dropped on both sides
-     before they are compared. */
-  function sameSec(a, b){
-    function bare(x){ return String(x || "").toUpperCase().split(".")[0]; }
-    var x = bare(a);
-    return !!x && x === bare(b);
-  }
-
-  function proj(lat, lon){
-    return [ (Number(lon) + 180) / 360 * 1000, (90 - Number(lat)) / 180 * 500 ];
-  }
-  function setView(){
-    SVG.setAttribute('viewBox', VIEW.x + ' ' + VIEW.y + ' ' + VIEW.w + ' ' + VIEW.h);
-    var km = Math.round(VIEW.w * 40);   // the width of the view, across the equator
-    elPos.textContent = (elPos._ll || '') + '  ' + km + ' KM ACROSS';
-    drawPins();
-  }
-  function clamp(){
-    VIEW.w = Math.max(6, Math.min(1000, VIEW.w));
-    VIEW.h = VIEW.w / 2;
-    VIEW.x = Math.max(-40, Math.min(1000 - VIEW.w + 40, VIEW.x));
-    VIEW.y = Math.max(-20, Math.min(500 - VIEW.h + 20, VIEW.y));
-  }
-
-  /* A MARKER IS A MARKER AT EVERY SCALE. Drawn at a fixed radius in map units
-     the pins grew with the zoom until one dot covered Kenya. Their size is now
-     derived from how wide the view is, so a pin stays the same size on screen
-     whether you are looking at the world or at one street. The land is drawn
-     once and left alone; only the markers are redrawn as the view moves, which
-     keeps dragging smooth with a hundred and seventy seven countries on screen. */
-  function esc2(t){ return String(t == null ? "" : t).replace(/[<&>]/g, ""); }
-
-  function drawLand(){
-    if(!SVG) return;
-    var g = SVG.querySelector("#land");
-    if(!g){ g = document.createElementNS("http://www.w3.org/2000/svg", "g"); g.id = "land"; SVG.appendChild(g); }
-    if(!WORLD || !WORLD.countries) return;
-    g.innerHTML = WORLD.countries.map(function(c){
-      return '<path class="land" d="' + c.d + '"><title>' + esc2(c.n) + '</title></path>';
-    }).join("");
-  }
-
-  function drawPins(){
-    if(!SVG) return;
-    var g = SVG.querySelector("#pins");
-    if(!g){ g = document.createElementNS("http://www.w3.org/2000/svg", "g"); g.id = "pins"; SVG.appendChild(g); }
-    var k = VIEW.w / 1000;                 // how far in we are, 1 is the whole world
-    var rOwn = Math.max(0.6, 3.2 * k), rOther = Math.max(0.4, 2.1 * k);
-    var fs = Math.max(1.4, 7 * k), off = Math.max(1.2, 5 * k);
-    g.innerHTML = places.map(function(pl, i){
-      var xy = proj(pl.lat, pl.lon), own = sameSec(pl.sec, SYM);
-      var c = '<circle class="pin ' + (own ? "own" : "other") +
-              (i === SELECTED ? " sel" : "") + '" data-i="' + i +
-              '" cx="' + xy[0].toFixed(2) + '" cy="' + xy[1].toFixed(2) +
-              '" r="' + (own ? rOwn : rOther).toFixed(2) + '"><title>' +
-              esc2(pl.kind + " - " + (pl.label || "")) + '</title></circle>';
-      if(own){
-        c += '<text class="plab" style="font-size:' + fs.toFixed(2) +
-             'px;stroke-width:' + (fs * 0.26).toFixed(2) + 'px" x="' +
-             (xy[0] + off).toFixed(2) + '" y="' + (xy[1] - off * 0.8).toFixed(2) + '">' +
-             esc2(pl.label).slice(0, 34) + '</text>';
-      }
-      return c;
-    }).join("");
-  }
-
-  function drawAll(){ drawLand(); drawPins(); }
-
-  function mount(place){
-    empty.style.display = 'none';
-    mounted = true;
-    if(place){
-      var xy = proj(place.lat, place.lon);
-      VIEW.w = 64; clamp();
-      VIEW.x = xy[0] - VIEW.w / 2;
-      VIEW.y = xy[1] - VIEW.h / 2;
-      clamp();
-      elPos._ll = Number(place.lat).toFixed(5) + ', ' + Number(place.lon).toFixed(5);
-      elCam.innerHTML = '<b>' + place.kind + '</b> ' + (place.label || '');
-      elHash.textContent = place.note || '';
-      SELECTED = places.indexOf(place);
-    }else{
-      VIEW = { x: 0, y: 0, w: 1000, h: 500 };
-      elPos._ll = '';
-    }
-    setView();
-    drawAll();
-  }
-
-  /* zoom on the wheel, about the pointer, and drag to pan */
-  if(SVG){
-    SVG.addEventListener('wheel', function(ev){
-      ev.preventDefault();
-      var r = SVG.getBoundingClientRect();
-      var fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
-      var ax = VIEW.x + fx * VIEW.w, ay = VIEW.y + fy * VIEW.h;
-      VIEW.w *= (ev.deltaY > 0 ? 1.22 : 0.82);
-      clamp();
-      VIEW.x = ax - fx * VIEW.w; VIEW.y = ay - fy * VIEW.h;
-      clamp(); setView();
-    }, { passive: false });
-    var dragging = false, lx = 0, ly = 0;
-    SVG.addEventListener('pointerdown', function(ev){
-      dragging = true; lx = ev.clientX; ly = ev.clientY;
-      SVG.classList.add('drag'); SVG.setPointerCapture(ev.pointerId);
-    });
-    SVG.addEventListener('pointermove', function(ev){
-      if(!dragging) return;
-      var r = SVG.getBoundingClientRect();
-      VIEW.x -= (ev.clientX - lx) / r.width * VIEW.w;
-      VIEW.y -= (ev.clientY - ly) / r.height * VIEW.h;
-      lx = ev.clientX; ly = ev.clientY; clamp(); setView();
-    });
-    SVG.addEventListener('pointerup', function(ev){
-      dragging = false; SVG.classList.remove('drag');
-      try{ SVG.releasePointerCapture(ev.pointerId); }catch(e){}
-    });
-    SVG.addEventListener('click', function(ev){
-      var t = ev.target;
-      if(t && t.classList && t.classList.contains('pin')){
-        var i = Number(t.getAttribute('data-i'));
-        if(isFinite(i)){ elSel.value = String(i); choose(i); }
-      }
-    });
-  }
-
-  fetch('../../static_data/world_countries.json')
-    .then(function(r){ return r.ok ? r.json() : null; })
-    .then(function(d){ if(d && d.countries){ WORLD = d; drawAll(); } })
-    ['catch'](function(){});
-
-  /* ---- inside the app: welcome, stories, search, share hash -------------- */
-  function doc(){ try{ return frame.contentDocument; }catch(e){ return null; } }
-
-  function press(el){
-    if(!el) return false;
-    try{ el.scrollIntoView({ block: 'center' }); }catch(e){}
-    try{ el.click(); return true; }catch(e){ return false; }
-  }
-
-  function byText(sel, re){
-    var d = doc(); if(!d) return null;
-    var list = d.querySelectorAll(sel);
-    for(var i = 0; i < list.length; i++){
-      var t = (list[i].textContent || '').replace(/\s+/g, ' ').trim();
-      if(re.test(t)) return list[i];
-    }
-    return null;
-  }
-
-  // The welcome and the Stories popover both sit over the globe. Dismiss them,
-  // and tick the app's own "Don't show this again" so later loads open clean.
-  function settle(){ /* nothing to wait for: the globe is drawn here */ }
-
-  // The map writes its own position as it is dragged and zoomed, so the
-  // readout stays true without anything to poll.
-  function watchHash(){ /* the map updates the readout as it moves */ }
-
-  /* ---- the app's own gazetteer, driven from this bar --------------------- */
-  function searchApp(text){
-    var d = doc(); if(!d || !text) return false;
-    var input = d.querySelector('input[placeholder*="Search any location" i]');
-    if(!input) return false;
+  function start(){
+    if(!window.maplibregl){ $('empty').textContent = 'The map did not load'; $('empty').style.display = 'flex'; return; }
+    var v = (Q.get('view') || '').split(',').map(Number), m = MKT[EX] || MKT.NSE;
     try{
-      var Win = d.defaultView;
-      input.focus();
-      var setter = Object.getOwnPropertyDescriptor(Win.HTMLInputElement.prototype, 'value').set;
-      setter.call(input, text);
-      input.dispatchEvent(new Win.Event('input', { bubbles: true }));
-      ['keydown', 'keypress', 'keyup'].forEach(function(t){
-        input.dispatchEvent(new Win.KeyboardEvent(t, { key: 'Enter', code: 'Enter',
-          keyCode: 13, which: 13, bubbles: true }));
-      });
-      return true;
-    }catch(e){ return false; }
+      MAP = new maplibregl.Map({container:'map', style:style(), center:v.length > 2 ? [v[1], v[0]] : [m[0], m[1]], zoom:v.length > 2 ? v[2] : 1.6,
+        pitch:v[3] || 0, bearing:v[4] || 0, maxPitch:75, attributionControl:false, fadeDuration:120});
+    }catch(e){ $('empty').textContent = 'This browser cannot draw the globe'; $('empty').style.display = 'flex'; return; }
+    window.__map = MAP;
+    MAP.on('load', function(){ READY = true; paint(); if(v.length < 3) go(0); });
+    MAP.on('move', readout); MAP.on('mousemove', readout);
+    MAP.on('mousedown', still); MAP.on('wheel', still); MAP.on('touchstart', still);
+    ['mine', 'rest'].forEach(function(id){
+      MAP.on('click', id, function(e){ var f = e.features[0]; card(SITES[f.properties.i] || REST_[f.properties.i], id === 'rest'); });
+      MAP.on('mouseenter', id, function(){ MAP.getCanvas().style.cursor = 'pointer'; });
+      MAP.on('mouseleave', id, function(){ MAP.getCanvas().style.cursor = ''; });
+    });
+  }
+  function readout(e){
+    var c = e && e.lngLat ? e.lngLat : MAP.getCenter(), b = MAP.getContainer().clientWidth * 40075 * Math.cos(MAP.getCenter().lat * Math.PI / 180) / (512 * Math.pow(2, MAP.getZoom()));
+    $('pos').textContent = c.lat.toFixed(4) + ', ' + c.lng.toFixed(4) + '   ' + (b >= 10 ? Math.round(b).toLocaleString() + ' km' : (b * 1000).toFixed(0) + ' m') + ' across';
   }
 
-  /* ---- what the panel offers to fly to ----------------------------------- */
-  function loadAll(){
-    // The source line is a claim about what was read, so it is written AFTER
-    // the reads, naming only the files that answered. It used to be written
-    // before them and always named both, so on NGX, JSE and EGX, where no land
-    // file is held, the panel said it had read land_<EX>.json and a reader had
-    // no way to tell an absent file from a company with no sites on it. On a
-    // terminal whose whole claim is that every figure traces to a source, a
-    // source line that names a file that 404d is the worst kind of wrong.
-    srcLine.textContent = 'reading';
-    Promise.all([
-      fetch('../../static_data/land_' + EX + '.json').then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }),
-      fetch('../../static_data/offices_' + EX + '.json').then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; })
-    ]).then(function(res){
-      var land = res[0], off = res[1];
-      srcLine.textContent = '\u00a9 OpenStreetMap contributors';
-      var mine = [], others = [];
-      var recs = (land && land.securities) || {};
-      Object.keys(recs).forEach(function(sec){
-        (recs[sec].sites || []).forEach(function(s){
-          var pn = s.pin || {};
-          if(pn.lat == null) return;
-          var pl = { kind: 'LAND', sec: sec,
-                     label: (sec ? sec + ' · ' : '') + s.site + (s.county ? '  (' + s.county + ')' : ''),
-                     lat: pn.lat, lon: pn.lon, alt: ALT_LAND,
-                     note: pn.precision ? 'pin precision: ' + pn.precision : '' };
-          (sec === SYM ? mine : others).push(pl);
-        });
-      });
-      var orecs = (off && off.securities) || {};
-      // A filed address and a gazetteer match are different facts and are labelled
-      // differently. Records built from a filing keep the wording MAIN OFFICE; a
-      // match against OpenStreetMap is a LOCATION, and the footer says so, because
-      // a branch in the right town is not proof of a head office.
-      function officePlace(sec, o, mineIt){
-        var gaz = (o.source === 'nominatim');
-        return {
-          kind: (gaz ? 'LOCATION' : 'MAIN OFFICE'), sec: sec,
-          label: (mineIt ? '' : sec + ' · ') + (o.address || '') + (o.city ? '  (' + o.city + ')' : ''),
-          lat: o.lat, lon: o.lon, alt: ALT_OFFICE,
-          note: (gaz ? 'approximate location' : '')
-        };
-      }
-      if(orecs[SYM] && orecs[SYM].lat != null) mine.push(officePlace(SYM, orecs[SYM], true));
-      Object.keys(orecs).forEach(function(sec){
-        if(sec === SYM) return;
-        var o = orecs[sec];
-        if(o.lat == null) return;
-        others.push(officePlace(sec, o, false));
-      });
-      places = mine.concat(others);
-      fillSelect(mine.length);
-      drawAll();
-      if(SEED){
-        // A view handed back through COPY LINK wins over the default place: the
-        // app restores its own hash, so the camera lands where the sender stood.
-        frame.src = GEV_BASE + '?full=1&r=' + Date.now() + '#' + SEED;
-        mounted = true;
-        settle();
-      }else if(places.length){
-        elSel.value = '0';
-        chosen = 0;
-        mount(places[0]);
-        settle();
-      }else{
-        mount(null);
-        settle();
-        elPos.textContent = 'camera at the app default';
-        elCam.innerHTML = SYM
-          ? 'no land record or main office available for <b>' + SYM + '</b> - the instrument is open'
-          : 'no security selected - the instrument is open';
-      }
+  /* ---- the company's own places ---- */
+  var REST_ = [];
+  function load(){
+    $('tkr').textContent = SYM || 'GLOBE'; $('ex').textContent = EX;
+    var ex = EX;
+    return Promise.all([DATA[ex] || get(SD + 'sites_' + ex + '.json'), get(SD + 'market_' + ex + '.json'), get(SD + 'logos.json')]).then(function(r){
+      if(ex !== EX) return;
+      DATA[ex] = r[0] || {s:{}}; PX = {}; LOGO = r[2] || LOGO;
+      var st = r[1] && (r[1].stocks || r[1].securities || r[1]);
+      (Array.isArray(st) ? st : Object.keys(st || {}).map(function(k){ return Object.assign({ticker:k}, st[k]); })).forEach(function(x){ if(x && x.ticker) PX[clean(x.ticker)] = x; });
+      build(); menu(); if(READY){ paint(); go(0); }
+    });
+  }
+  function pack(t, a){ return a.p.map(function(p){ return {t:t, co:a.n, lat:p[0], lon:p[1], k:p[2], n:p[3] || a.n, w:p[4] || '', o:p[5] || 0, a:p[6] || ''}; }); }
+  function build(){
+    var D = DATA[EX].s, me = D[SYM]; SITES = me ? pack(SYM, me) : []; REST_ = [];
+    var ord = Object.keys(KIND); SITES.sort(function(a, b){ return ord.indexOf(a.k) - ord.indexOf(b.k) || (a.n < b.n ? -1 : 1); });
+    Object.keys(D).forEach(function(t){ if(t !== SYM) pack(t, D[t]).forEach(function(p){ if(p.k === 'hq') REST_.push(p); }); });
+    if(!SYM) { REST = true; }
+    var s = $('site'), h = '', g = '';
+    SITES.forEach(function(p, i){ if(p.k !== g){ h += (g ? '</optgroup>' : '') + '<optgroup label="' + KIND[p.k][0] + '">'; g = p.k; } h += '<option value="' + i + '">' + esc(p.n + (p.w ? ', ' + p.w : '')) + '</option>'; });
+    h += (g ? '</optgroup>' : '') + '<optgroup label="' + EX + ' head offices">' + REST_.map(function(p, i){ return '<option value="r' + i + '">' + esc(p.t + '  ' + p.co) + '</option>'; }).join('') + '</optgroup>';
+    s.innerHTML = h;
+  }
+  function fc(a, id){ return {type:'FeatureCollection', features:a.map(function(p, i){ return {type:'Feature', geometry:{type:'Point', coordinates:[p.lon, p.lat]}, properties:{i:i, c:(KIND[p.k] || KIND.of)[1], n:p.n, o:p.o, k:p.k}}; }).filter(function(f){ return id === 'rest' || (!OFF[f.properties.k] && f.properties.k !== 'hq'); })}; }
+  function paint(){
+    if(!READY) return;
+    MAP.getSource('mine').setData(fc(SITES, 'mine')); MAP.getSource('rest').setData(fc(REST_, 'rest'));
+    var e = (DATA[EX].e || {})[SYM] || []; MAP.getSource('est').setData({type:'FeatureCollection', features:e.map(function(r){ return {type:'Feature', properties:{}, geometry:{type:'LineString', coordinates:r}}; })});
+    HQM.forEach(function(m){ m.remove(); }); HQM = [];
+    if(!OFF.hq) SITES.filter(function(p){ return p.k === 'hq'; }).forEach(function(p){
+      var d = document.createElement('div'), l = LOGO[SYM + (EX === 'JSE' ? '.JO' : EX === 'EGX' ? '.CA' : '')] || LOGO[SYM]; d.className = 'hq'; if(typeof l === 'string') l = l.replace(/^https?:\/\/[^\/]+\/terminal\//, '');
+      d.innerHTML = (typeof l === 'string' ? '<img alt="" src="' + esc(/^https?:|^data:/.test(l) ? l : '../../' + l.replace(/^\//, '')) + '">' : '<em></em>') + '<span>' + esc(p.t) + '</span>';
+      var im = d.querySelector('img'); if(im) im.onerror = function(){ im.outerHTML = '<em></em>'; };
+      d.onclick = function(ev){ ev.stopPropagation(); card(p); };
+      HQM.push(new maplibregl.Marker({element:d, anchor:'left', offset:[-14, 0], opacityWhenCovered:'0'}).setLngLat([p.lon, p.lat]).addTo(MAP));
+    });
+    vis('rest', REST);
+  }
+  function vis(id, on){ MAP.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); }
+
+  function card(p, other){
+    if(!p) return; if(POP) POP.remove();
+    var x = PX[p.t] || {}, px = x.price != null ? x.price : x.last, ch = x.prevClose > 0 && px != null ? (px / x.prevClose - 1) * 100 : null, h = '<div class="pc"><h5>' + esc(p.n) + '</h5>';
+    function r(a, b){ if(b) h += '<div><span>' + a + '</span><b>' + b + '</b></div>'; }
+    r('Company', esc(p.co) + ' <span style="color:#8b8c90">' + esc(p.t) + '</span>'); r('Type', esc((KIND[p.k] || KIND.of)[0].replace(/ies$/, 'y').replace(/(ches)$/, 'ch').replace(/s$/, ''))); r('Address', esc(p.a)); r('Town', esc(p.w));
+    if(p.o) r(p.o === 1 ? 'Sign' : 'Pin', esc(p.o === 1 ? 'earlier name' : p.o));
+    if(px != null) r('Price', esc(Number(px).toLocaleString()) + (ch != null && isFinite(ch) ? ' <b class="' + (ch < 0 ? 'dn' : 'up') + '">' + (ch > 0 ? '+' : '') + Number(ch).toFixed(2) + '%</b>' : ''));
+    r('Position', p.lat.toFixed(4) + ', ' + p.lon.toFixed(4));
+    h += '<div class="r"><button class="btn" data-z>VIEW FROM ABOVE</button>' + (other ? '<button class="btn" data-o>OPEN ' + esc(p.t) + '</button>' : '') + '</div></div>';
+    POP = new maplibregl.Popup({offset:14, maxWidth:'290px'}).setLngLat([p.lon, p.lat]).setHTML(h).addTo(MAP);
+    var el = POP.getElement(); el.querySelector('[data-z]').onclick = function(){ fly(p, 16.4, 58); };
+    var o = el.querySelector('[data-o]'); if(o) o.onclick = function(){ pick(p.t); };
+    $('where').textContent = p.co + '  ' + p.n + (p.w ? ', ' + p.w : '');
+  }
+  function pick(t){ SYM = t; REST = false; load(); try{ window.parent.postMessage({__mt:'mt:sym', type:'mt:sym', sym:t, ex:EX}, location.origin); }catch(e){} }
+  function fly(p, z, pitch){ still(); MAP.flyTo({center:[p.lon, p.lat], zoom:z, pitch:pitch || 0, duration:2600, essential:true}); }
+  function go(i){
+    var p = SITES[i];
+    if(p){ var wide = {fa:13.2, mi:12.6, pw:13, pl:14.2, de:13.6}[p.k] || 14.6; fly(p, i === 0 ? 14.6 : wide, 45); card(p); }
+    else { var m = MKT[EX] || MKT.NSE; fly({lon:m[0], lat:m[1]}, m[2]); $('where').textContent = ''; }
+  }
+  function all(){
+    var a = SITES.filter(function(p){ return !OFF[p.k]; }); if(!a.length) return go(-1);
+    still(); if(POP) POP.remove(); if(a.length === 1) return fly(a[0], 13);
+    var b = new maplibregl.LngLatBounds(); a.forEach(function(p){ b.extend([p.lon, p.lat]); });
+    MAP.fitBounds(b, {padding:46, maxZoom:13, pitch:0, bearing:0, duration:2200});
+  }
+
+  /* ---- layers ---- */
+  function menu(){
+    var n = {}, h = '<h4>Map</h4>'; SITES.forEach(function(p){ n[p.k] = (n[p.k] || 0) + 1; });
+    [['sat','Satellite'],['dark','Dark'],['night','City lights']].forEach(function(b){ h += '<button class="it' + (BASE === b[0] ? ' on' : '') + '" data-b="' + b[0] + '"><u></u>' + b[1] + '</button>'; });
+    h += '<h4>' + esc(SYM || EX) + ' sites</h4>';
+    Object.keys(KIND).forEach(function(k){ if(n[k]) h += '<button class="it' + (OFF[k] ? '' : ' on') + '" data-k="' + k + '"><u></u><s style="background:' + KIND[k][1] + '"></s>' + KIND[k][0] + '<i>' + n[k] + '</i></button>'; });
+    h += '<button class="it' + (REST ? ' on' : '') + '" data-r><u></u><s style="background:#7d828a"></s>All of ' + EX + '<i>' + REST_.length + '</i></button><h4>Weather and land</h4>';
+    Object.keys(WXS).forEach(function(k){ var w = WXS[k]; h += '<button class="it' + (WX === k ? ' on' : '') + '" data-w="' + k + '"><u></u>' + w.n + '</button>';
+      if(WX === k && w.l) h += '<div class="leg"><b style="background:' + w.l[0] + '"></b><span><i>' + w.l[1] + '</i><i>' + w.l[2] + '</i></span></div>'; });
+    var s = $('side'); s.innerHTML = h;
+    s.onclick = function(ev){
+      var t = ev.target.closest('.it'); if(!t || !READY) return; var d = t.dataset;
+      if(d.b){ BASE = d.b; vis('blue', BASE === 'sat'); vis('sat', BASE === 'sat'); vis('night', BASE === 'night'); vis('d-land', BASE === 'dark'); if(BASE === 'dark') land(); }
+      else if(d.k){ OFF[d.k] = OFF[d.k] ? 0 : 1; paint(); }
+      else if(d.w){ WX = WX === d.w ? '' : d.w; Object.keys(WXS).forEach(function(k){ vis('wx-' + k, k === WX); }); if(WX && MAP.getZoom() > 8){ still(); MAP.easeTo({zoom:6.2, pitch:0}); } }
+      else { REST = !REST; vis('rest', REST); if(REST) go(-1); }
+      menu(); cred();
+    };
+    cred();
+  }
+  function cred(){ $('cred').textContent = ['\u00a9 OpenStreetMap contributors', CRED[BASE], WX || BASE === 'sat' ? 'NASA EOSDIS GIBS' : ''].filter(Boolean).join('  \u00b7  '); }
+  var LANDED = 0;
+  function land(){
+    if(LANDED) return; LANDED = 1;
+    get(SD + 'world_countries.json').then(function(d){
+      if(!d) return; var f = [];
+      d.countries.forEach(function(c){ String(c.d).split('M').slice(1).forEach(function(s){
+        var q = (s.match(/-?[\d.]+/g) || []).map(Number), r = []; for(var i = 0; i + 1 < q.length; i += 2) r.push([q[i] / 1000 * 360 - 180, 90 - q[i + 1] / 500 * 180]);
+        if(r.length > 3){ r.push(r[0]); f.push({type:'Feature', properties:{}, geometry:{type:'Polygon', coordinates:[r]}}); } }); });
+      MAP.getSource('land').setData({type:'FeatureCollection', features:f});
     });
   }
 
-  function opt(pl, i){
-    var o = document.createElement('option');
-    o.value = String(i);
-    o.textContent = pl.kind + ' - ' + pl.label;
-    return o;
-  }
-  function fillSelect(mineCount){
-    elSel.innerHTML = '';
-    if(mineCount){
-      var g1 = document.createElement('optgroup');
-      g1.label = (SYM || 'THIS SECURITY') + ' - assets available';
-      places.slice(0, mineCount).forEach(function(pl, i){ g1.appendChild(opt(pl, i)); });
-      elSel.appendChild(g1);
-    }
-    if(places.length > mineCount){
-      var g2 = document.createElement('optgroup');
-      g2.label = 'REST OF THE ' + EX + ' BOARD';
-      for(var i = mineCount; i < places.length; i++) g2.appendChild(opt(places[i], i));
-      elSel.appendChild(g2);
-    }
-    if(!places.length){
-      var o2 = document.createElement('option');
-      o2.textContent = 'no place available';
-      elSel.appendChild(o2);
-    }
-  }
-
-  function choose(i){
-    var pl = places[i];
-    if(!pl) return;
-    chosen = i;
-    mount(pl);          // full mode has no camera postMessage: a hash reload is the way in
-    settle();
-  }
-
-  /* ---- reachability, then mount ------------------------------------------ */
-  function showEmpty(head, body, code){
-    emptyHead.textContent = head;
-    emptyBody.innerHTML = body + (code ? '<br><br><code>' + code + '</code>' : '');
-    empty.style.display = 'flex';
-  }
-
-  /* The outline ships in this build, so the panel opens straight away. */
-  loadAll();
-  watchHash();
-
-  /* ---- watchdog: a canvas, or our own words instead of a host error page -- */
-  var WATCH = { tries: 0 };
-  function watchGlobe(){
-    setTimeout(function(){
-      var d = doc();
-      if(!d) return;
-      if(d.querySelectorAll('canvas').length > 0) return;
-      if(WATCH.tries < 1){
-        WATCH.tries++;
-        mount(places[chosen] || null);
-        settle();
-        watchGlobe();
-        return;
-      }
-      showEmpty('THE GLOBE DID NOT START',
-                'The app in this frame did not produce a canvas. That is usually the host serving an error ' +
-                'page rather than the build: press RECENTRE in a moment and the instrument comes back.');
-      elCam.innerHTML = 'the framed app did not start; use RECENTRE to try again';
-    }, 24000);
-  }
-
-  /* NOTHING LEFT TO PROBE.
-     This used to ask a server of its own which imagery keys it held and how
-     many camera pins it could serve, and when it got no answer, which on a
-     static site it never did, it printed a line saying live ships, camera
-     packs, weather and place search could not load. The panel offers none of
-     those now: it draws the world and the company's sites itself. The line
-     was reporting the absence of features nobody was shown. */
-  function capability(){
-    var elCap = document.getElementById('capLine');
-    if(elCap) elCap.textContent = '';
-  }
-
-  /* ---- controls ---------------------------------------------------------- */
-  document.getElementById('reload').onclick = function(){
-    var d = doc();
-    if(!d || !d.querySelectorAll('canvas').length){
-      WATCH.tries = 0; mount(places[chosen] || null); settle(); watchGlobe(); return;
-    }
-    if(places[chosen]) choose(chosen);
+  /* ---- controls ---- */
+  function still(){ if(SPIN){ cancelAnimationFrame(SPIN); SPIN = 0; $('orbit').classList.remove('on'); } }
+  $('site').onchange = function(){ var v = this.value; if(v[0] === 'r'){ var p = REST_[+v.slice(1)]; fly(p, 14.6, 45); card(p, true); } else go(+v); };
+  $('home').onclick = function(){ go(0); }; $('all').onclick = all;
+  $('world').onclick = function(){ still(); if(POP) POP.remove(); var m = MKT[EX] || MKT.NSE; MAP.flyTo({center:[m[0], m[1]], zoom:1.7, pitch:0, bearing:0, duration:2200}); };
+  $('tilt').onclick = function(){ still(); var f = MAP.getPitch() > 20; MAP.easeTo({pitch:f ? 0 : 60, bearing:f ? 0 : -20, duration:900}); this.classList.toggle('on', !f); };
+  $('orbit').onclick = function(){
+    if(SPIN) return still(); this.classList.add('on'); var last = 0;
+    if(MAP.getZoom() > 5 && MAP.getPitch() < 30) MAP.setPitch(55);
+    SPIN = requestAnimationFrame(function t(ts){ if(!SPIN) return; var d = last ? Math.min(60, ts - last) : 0; last = ts;
+      if(MAP.getZoom() > 5) MAP.setBearing(MAP.getBearing() + d * .006); else { var c = MAP.getCenter(); MAP.setCenter([c.lng - d * .006, c.lat]); }
+      SPIN = requestAnimationFrame(t); });
   };
-
-  elSel.onchange = function(){ choose(Number(elSel.value)); };
-
-  elFind.addEventListener('keydown', function(ev){
-    if(ev.key !== 'Enter') return;
-    ev.preventDefault();
-    if(!searchApp(elFind.value.trim())) elPos.textContent = 'the app search box was not found';
+  $('menu').onclick = function(){ var o = $('side').classList.toggle('off'); this.classList.toggle('on', !o); if(MAP) MAP.resize(); };
+  $('menu').classList.add('on'); if(innerWidth < 620) $('menu').click();
+  $('find').addEventListener('keydown', function(ev){
+    if(ev.key !== 'Enter') return; var q = this.value.trim(), l = q.toLowerCase(); if(!q) return;
+    var i = SITES.findIndex(function(p){ return (p.n + ' ' + p.w).toLowerCase().indexOf(l) >= 0; }); if(i >= 0) return go(i);
+    var r = REST_.find(function(p){ return p.t.toLowerCase() === l || p.co.toLowerCase().indexOf(l) >= 0; }); if(r){ fly(r, 14.6, 45); return card(r, true); }
+    var c = MAP.getCenter();
+    get('https://photon.komoot.io/api/?limit=1&lat=' + c.lat.toFixed(1) + '&lon=' + c.lng.toFixed(1) + '&q=' + encodeURIComponent(q)).then(function(d){
+      var f = d && d.features && d.features[0]; if(!f){ $('where').textContent = 'No place called ' + q; return; }
+      if(POP) POP.remove(); fly({lon:f.geometry.coordinates[0], lat:f.geometry.coordinates[1]}, {country:4.5, state:6.5, city:11}[f.properties.type] || 14); $('where').textContent = [f.properties.name, f.properties.city, f.properties.country].filter(Boolean).join(', ');
+    });
   });
-
-  // THE INSTRUMENT AT ITS OWN ORIGIN. The app's own server refuses to be framed
-  // (X-Frame-Options DENY, and a content security policy with frame-ancestors
-  // none), and the data layers live on that server, so a framed copy can never
-  // have the ships, the camera packs or the weather. This button opens the same
-  // place at full strength in its own window.
-  document.getElementById('open').onclick = function(){
-    var pl = places[chosen];
-    var url = GEV_BASE + (pl ? '#' + hashFor(pl) : '');
-    window.open(url, '_blank', 'noopener');
-  };
-
-  document.getElementById('story').onclick = function(){
-    if(press(byText('button', /^STORIES$/i))) return;
-    elPos.textContent = 'the stories button was not found';
-  };
-
-  btnCopy.onclick = function(){
-    var h = '';
-    try{ h = frame.contentWindow.location.hash.replace(/^#/, ''); }catch(e){}
-    var url = location.origin + location.pathname + '?ex=' + EX + (SYM ? '&sym=' + SYM : '') +
-              (h ? '&view=' + encodeURIComponent(h) : '');
-    function done(ok){
-      btnCopy.textContent = ok ? 'COPIED' : 'COPY FAILED';
-      btnCopy.classList.toggle('on', ok);
-      setTimeout(function(){ btnCopy.textContent = 'COPY LINK'; btnCopy.classList.remove('on'); }, 1600);
-    }
-    if(navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(url).then(function(){ done(true); }, function(){ done(false); });
-    }else{
-      try{
-        var ta = document.createElement('textarea');
-        ta.value = url; document.body.appendChild(ta); ta.select();
-        document.execCommand('copy'); ta.remove(); done(true);
-      }catch(e){ done(false); }
-    }
-  };
-
-  // A host may hand over a different security without reloading the frame.
-  window.showGlobe = function(ticker, ex){
-    if(ticker) SYM = String(ticker).toUpperCase();
-    if(ex) EX = String(ex).toUpperCase();
-    if(SYM === EX) SYM = '';
-    elTkr.textContent = SYM || 'GLOBE';
-    elEx.textContent = EX;
-    loadAll();
-  };
-
-  watchGlobe();
-  capability();
+  window.addEventListener('message', function(e){ var d = e && e.data; if(e.origin === location.origin && d && d.type === 'mt:sym' && d.sym){ var s = clean(d.sym), x = (d.ex || EX).toUpperCase(); if(s !== SYM || x !== EX){ SYM = s; EX = x; REST = false; load(); } } });
+  window.showGlobe = function(t, x){ SYM = clean(t || ''); if(x) EX = String(x).toUpperCase(); load(); };
+  if(window.ResizeObserver) new ResizeObserver(function(){ if(MAP) MAP.resize(); }).observe($('map'));
+  load().then(start);
 })();
 </script>
 </body>
