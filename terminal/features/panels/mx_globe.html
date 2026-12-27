@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head>
+<head><script>(function(){var V='20261227045739';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GLOBE</title>
@@ -21,7 +21,7 @@
   .pos{margin-left:auto;color:var(--tx3);font-size:10px;white-space:nowrap}
   .body{flex:1 1 auto;min-height:0;display:flex}
   .frame{position:relative;flex:1 1 auto;min-width:0;background:#000}
-  #map{position:absolute;inset:0;background:#000}
+  #map{position:absolute;inset:0}#sky{position:absolute;inset:0;width:100%;height:100%}
   .side{flex:0 0 186px;border-left:1px solid var(--line2);overflow-y:auto;padding:4px 0 10px;scrollbar-width:thin;scrollbar-color:#2c2c30 transparent}
   .side.off{display:none}
   .side h4{margin:8px 10px 4px;font-size:10px;font-weight:400;letter-spacing:.06em;color:var(--tx3);text-transform:uppercase}
@@ -47,7 +47,16 @@
   .hq img,.hq em{width:26px;height:26px;background:#fff;border:2px solid var(--acc);object-fit:contain;padding:2px;font-style:normal}
   .hq em{background:var(--acc);width:12px;height:12px;padding:0;border-color:#0e0e0e}
   .hq span{font-size:11px;font-weight:700;color:#fff;text-shadow:0 0 2px #000,0 0 3px #000,0 1px 2px #000;white-space:nowrap}
-  @media(max-width:620px){.side{position:absolute;right:0;top:0;bottom:0;background:var(--bg);z-index:5}.pos{display:none}}
+  .hq img{background:#fff}.hq.all{gap:4px}.more{background:#0e0e0e;color:var(--acc);border:1px solid var(--acc);font-family:var(--mono);font-size:9.5px;line-height:13px;padding:0 4px;cursor:pointer}.hq.all img{width:22px;height:22px;border-width:1px}.hq.all em{width:9px;height:9px}.hq.all span{font-size:10px}
+  .time{flex:0 0 auto;display:flex;align-items:center;gap:8px;border-top:1px solid var(--line2);padding:4px 9px;font-size:10.5px;color:var(--tx2);white-space:nowrap;overflow:hidden}
+  .time b{font-weight:700;color:var(--tx)}#gmt{min-width:150px}
+  #tl{flex:1 1 120px;min-width:80px;max-width:420px;height:16px;padding:0;border:0;background:none;-webkit-appearance:none;appearance:none;cursor:pointer}
+  #tl::-webkit-slider-runnable-track{height:2px;background:#4a4a4a}#tl::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:14px;margin-top:-6px;background:var(--acc);border:0}
+  #tl::-moz-range-track{height:2px;background:#4a4a4a}#tl::-moz-range-thumb{width:8px;height:14px;background:var(--acc);border:0;border-radius:0}
+  #tl:focus-visible{outline:1px solid var(--acc)}
+  .ck{display:inline-flex;align-items:center;gap:5px}.ck u{width:7px;height:7px;border-radius:50%;border:1px solid #6b7a94;text-decoration:none}.ck.d u{background:#ffd76a;border-color:#ffd76a}
+  .sun{width:18px;height:18px;border-radius:50%;background:radial-gradient(circle,#fffbe6 0 25%,#ffd76a 45%,rgba(255,200,80,.25) 70%,transparent);pointer-events:none}
+  @media(max-width:620px){.cks{display:none!important}.side{position:absolute;right:0;top:0;bottom:0;background:var(--bg);z-index:5}.pos{display:none}}
 </style>
 </head>
 <body>
@@ -58,6 +67,7 @@
     <input id="find" type="search" placeholder="find a place" aria-label="Find a place">
     <button class="btn" id="home" type="button">SITE</button>
     <button class="btn" id="all" type="button">ALL SITES</button>
+    <button class="btn" id="everyone" type="button">ALL NSE</button>
     <button class="btn" id="world" type="button">WORLD</button>
     <button class="btn" id="tilt" type="button">3D</button>
     <button class="btn" id="orbit" type="button">ORBIT</button>
@@ -65,9 +75,12 @@
     <span class="pos" id="pos"></span>
   </div>
   <div class="body">
-    <div class="frame"><div id="map"></div><div class="empty" id="empty"></div></div>
+    <div class="frame"><canvas id="sky"></canvas><div id="map"></div><div class="empty" id="empty"></div></div>
     <div class="side" id="side"></div>
   </div>
+  <div class="time"><span id="gmt"></span><button class="btn" id="play" type="button">PLAY</button>
+    <input id="tl" type="range" min="-720" max="720" step="15" value="0" aria-label="Move the time, twelve hours either way">
+    <button class="btn on" id="now" type="button">NOW</button><span class="cks" id="cks" style="display:flex;gap:12px;margin-left:auto"></span></div>
   <div class="foot"><span id="where"></span><span id="cred" style="margin-left:auto;overflow:hidden;text-overflow:ellipsis"></span></div>
 </div>
 <script src="_fresh.js"></script>
@@ -83,7 +96,86 @@
               fu:['Fuel stations','#a9d2ff'], fa:['Farms and estates','#8fd16a'], pl:['Plants and factories','#f5b04c'],
               mi:['Mines','#f5b04c'], pw:['Power','#f5d44c'], de:['Depots and stations','#f5b04c'], ho:['Hotels','#c79bff'],
               me:['Hospitals and clinics','#ff9d9d'], ed:['Schools','#c79bff'], pr:['Properties','#c79bff'], of:['Offices','#a9d2ff']};
-  var OFF = {at:1}, BASE = 'sat', WX = '', REST = false;
+  var OFF = {at:1}, BASE = 'sat', WX = '', REST = false, SUN = true, GRID = true, SHIFT = 0, PLAY = 0, SUNM = null;
+
+  /* ---- the sun: where it stands overhead at a moment, and the night behind it ---- */
+  var RAD = Math.PI / 180;
+  function when(){ return new Date(Date.now() + SHIFT * 6e4); }
+  function sunAt(t){
+    var n = t / 864e5 + 2440587.5 - 2451545, g = (357.528 + .9856003 * n) * RAD, L = 280.46 + .9856474 * n,
+        lam = (L + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * RAD, e = (23.439 - 4e-7 * n) * RAD,
+        ra = Math.atan2(Math.cos(e) * Math.sin(lam), Math.cos(lam)) / RAD, dec = Math.asin(Math.sin(e) * Math.sin(lam)) / RAD,
+        lon = ra - (280.46062 + 360.98564737 * n);
+    return {lat:dec, lon:((lon + 180) % 360 + 360) % 360 - 180};
+  }
+  function sinAlt(s, lat, lon){ return Math.sin(lat * RAD) * Math.sin(s.lat * RAD) + Math.cos(lat * RAD) * Math.cos(s.lat * RAD) * Math.cos((lon - s.lon) * RAD); }
+  var LIT = {};
+  function lights(z, x, y){
+    var k = z + '/' + y + '/' + x;
+    return LIT[k] || (LIT[k] = fetch(G + 'VIIRS_Black_Marble/default/default/GoogleMapsCompatible_Level8/' + k + '.png').then(function(r){ return r.ok ? r.blob() : null; })
+      .then(function(b){ return b ? createImageBitmap(b) : null; })['catch'](function(){ delete LIT[k]; return null; }));
+  }
+  /* one tile of night: black where the sun is down, city lights showing through, a soft edge through twilight */
+  function nightTile(p){
+    var m = p.url.match(/night:\/\/(\d+)\/(\d+)\/(\d+)\/(\d+)/), t = +m[1] * 6e4, z = +m[2], x = +m[3], y = +m[4], n = Math.pow(2, z), s = sunAt(t), N = 256, S = 8, C = N / S + 1, a = [], lo = 1, hi = 0;
+    for(var j = 0; j < C; j++){ var la = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + j / (C - 1)) / n))) / RAD;
+      for(var i = 0; i < C; i++){ var v = Math.asin(sinAlt(s, la, (x + i / (C - 1)) / n * 360 - 180)) / RAD, q = Math.max(0, Math.min(1, (2 - v) / 14)); q = q * q * (3 - 2 * q); a.push(q); lo = Math.min(lo, q); hi = Math.max(hi, q); } }
+    var c = document.createElement('canvas'); c.width = c.height = N; var g = c.getContext('2d', {willReadFrequently:true});
+    return (hi > .01 ? lights(z, x, y) : Promise.resolve(null)).then(function(im){
+      if(hi > .01){
+        g.fillStyle = '#03060c'; g.fillRect(0, 0, N, N); if(im){ g.globalCompositeOperation = 'lighter'; g.drawImage(im, 0, 0, N, N); }
+        var d = g.getImageData(0, 0, N, N), D = d.data;
+        for(var py = 0; py < N; py++) for(var px = 0; px < N; px++){
+          var gx = px / S, gy = py / S, i0 = gx | 0, j0 = gy | 0, fx = gx - i0, fy = gy - j0, o = j0 * C + i0;
+          D[(py * N + px) * 4 + 3] = 232 * ((a[o] * (1 - fx) + a[o + 1] * fx) * (1 - fy) + (a[o + C] * (1 - fx) + a[o + C + 1] * fx) * fy);
+        }
+        g.putImageData(d, 0, 0);
+      }
+      return createImageBitmap(c);
+    }).then(function(b){ return {data:b}; });
+  }
+  function nightUrl(){ return ['night://' + Math.round(when() / 6e4) + '/{z}/{x}/{y}']; }
+  var CITY = [['NAIROBI','Africa/Nairobi',-1.29,36.82],['LAGOS','Africa/Lagos',6.45,3.39],['JOHANNESBURG','Africa/Johannesburg',-26.2,28.04],['CAIRO','Africa/Cairo',30.04,31.24],['LONDON','Europe/London',51.5,-.12]];
+  function hm(t, z){ return t.toLocaleTimeString('en-GB', {timeZone:z, hour:'2-digit', minute:'2-digit'}); }
+  var NIGHT_T = 0;
+  function tick(){
+    var t = when(), s = sunAt(+t);
+    $('gmt').innerHTML = 'GMT <b>' + hm(t, 'UTC') + '</b> ' + t.toLocaleDateString('en-GB', {timeZone:'UTC', weekday:'short', day:'numeric', month:'short'});
+    $('now').classList.toggle('on', !SHIFT); $('tl').value = SHIFT;
+    $('cks').innerHTML = CITY.map(function(c){ return '<span class="ck' + (sinAlt(s, c[2], c[3]) > -.0145 ? ' d' : '') + '"><u></u>' + c[0] + ' <b>' + hm(t, c[1]) + '</b></span>'; }).join('');
+    if(!READY) return;
+    if(SUNM){ SUNM.setLngLat([s.lon, s.lat]); sunMark(); }
+    if(Math.abs(t - NIGHT_T) > 24e4){ NIGHT_T = +t; MAP.getSource('dusk').setTiles(nightUrl()); }
+    stars();
+  }
+  function sunMark(){ if(!SUNM) return; var c = MAP.getCenter(), s = SUNM.getLngLat(); SUNM.getElement().style.display = SUN && MAP.getZoom() < 6 && sinAlt({lat:s.lat, lon:s.lng}, c.lat, c.lng) > .25 ? '' : 'none'; }
+  function shift(m){ SHIFT = m; tick(); }
+  function hush(){ if(PLAY){ clearInterval(PLAY); PLAY = 0; $('play').textContent = 'PLAY'; $('play').classList.remove('on'); } }
+
+  /* ---- the sky behind the globe turns with it ---- */
+  var STARS = (function(){ var a = [], r = 7; function f(){ r = (r * 16807) % 2147483647; return r / 2147483647; }
+    for(var i = 0; i < 1500; i++){ var u = 2 * f() - 1, p = 2 * Math.PI * f(), q = Math.sqrt(1 - u * u), m = Math.pow(f(), 5); a.push([q * Math.cos(p), q * Math.sin(p), u, .5 + 1.3 * m, .3 + .7 * f(), f()]); } return a; })();
+  function stars(){
+    var c = $('sky'), w = c.clientWidth, h = c.clientHeight, k = Math.min(2, window.devicePixelRatio || 1); if(!w || !MAP) return;
+    if(c.width !== Math.round(w * k)) c.width = Math.round(w * k); if(c.height !== Math.round(h * k)) c.height = Math.round(h * k);
+    var g = c.getContext('2d'); g.setTransform(k, 0, 0, k, 0, 0); g.fillStyle = '#000'; g.fillRect(0, 0, w, h); if(MAP.getZoom() > 5.5) return;
+    var o = MAP.getCenter(), la = o.lat * RAD, lo = o.lng * RAD, b = -MAP.getBearing() * RAD, F = Math.max(w, h) * .55, cb = Math.cos(b), sb = Math.sin(b);
+    var f = [-Math.cos(la) * Math.cos(lo), -Math.cos(la) * Math.sin(lo), -Math.sin(la)], e = [-Math.sin(lo), Math.cos(lo), 0], n = [-Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la)];
+    function at(v){ var d = v[0] * f[0] + v[1] * f[1] + v[2] * f[2]; if(d < .12) return null; var X = (v[0] * e[0] + v[1] * e[1]) / d * F, Y = -(v[0] * n[0] + v[1] * n[1] + v[2] * n[2]) / d * F; return [w / 2 + X * cb - Y * sb, h / 2 + X * sb + Y * cb]; }
+    STARS.forEach(function(s){ var p = at(s); if(!p || p[0] < 0 || p[1] < 0 || p[0] > w || p[1] > h) return; g.globalAlpha = s[4]; g.fillStyle = s[5] < .15 ? '#ffe2bd' : s[5] > .8 ? '#c5d8ff' : '#fff'; g.beginPath(); g.arc(p[0], p[1], s[3], 0, 7); g.fill(); });
+    g.globalAlpha = 1; if(!SUN) return;
+    var u = sunAt(+when()), q = at([Math.cos(u.lat * RAD) * Math.cos(u.lon * RAD), Math.cos(u.lat * RAD) * Math.sin(u.lon * RAD), Math.sin(u.lat * RAD)]); if(!q) return;
+    var R = Math.max(w, h) * .3, gr = g.createRadialGradient(q[0], q[1], 0, q[0], q[1], R);
+    gr.addColorStop(0, '#fffdf2'); gr.addColorStop(.045, '#fff3c4'); gr.addColorStop(.07, 'rgba(255,214,120,.55)'); gr.addColorStop(.3, 'rgba(255,180,70,.14)'); gr.addColorStop(1, 'rgba(255,160,50,0)');
+    g.fillStyle = gr; g.fillRect(q[0] - R, q[1] - R, 2 * R, 2 * R);
+  }
+  /* hour lines: every fifteen degrees from Greenwich is one hour */
+  function hours(){
+    var f = []; for(var i = -11; i <= 12; i++){ var c = [], n = i ? (i > 0 ? '+' : '\u2212') + Math.abs(i) + 'h' : 'GMT'; for(var y = -84; y <= 84; y += 4) c.push([i * 15, y]);
+      f.push({type:'Feature', properties:{z:i ? 0 : 1}, geometry:{type:'LineString', coordinates:c}});
+      [-52, 0, 52].forEach(function(y){ f.push({type:'Feature', properties:{n:n, z:i ? 0 : 1}, geometry:{type:'Point', coordinates:[i * 15, y]}}); }); }
+    return {type:'FeatureCollection', features:f};
+  }
 
   function clean(s){ s = String(s).toUpperCase().split('.')[0]; return /^(NSE|NGX|JSE|EGX)$/.test(s) ? '' : s; }
   function esc(t){ return String(t == null ? '' : t).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
@@ -115,6 +207,9 @@
     ];
     Object.keys(WXS).forEach(function(k){ ls.push({id:'wx-' + k, type:'raster', source:'wx-' + k, layout:none, paint:{'raster-opacity':WXS[k].o}}); });
     ls.push(
+      {id:'dusk', type:'raster', source:'dusk', maxzoom:7.5, paint:{'raster-fade-duration':0,'raster-opacity':['interpolate',['linear'],['zoom'],4.5,1,7,0]}},
+      {id:'hr', type:'line', source:'hours', maxzoom:6, filter:['==',['geometry-type'],'LineString'], paint:{'line-color':['case',['==',['get','z'],1],'#33e29a','#ffffff'],'line-width':['case',['==',['get','z'],1],1.4,.6],'line-opacity':['interpolate',['linear'],['zoom'],3,['case',['==',['get','z'],1],.9,.28],6,0]}},
+      {id:'hr-n', type:'symbol', source:'hours', maxzoom:5, filter:['==',['geometry-type'],'Point'], layout:{'text-font':['Noto Sans Regular'],'text-field':['get','n'],'text-size':10.5}, paint:{'text-color':['case',['==',['get','z'],1],'#33e29a','#d5d7da'],'text-halo-color':'#000','text-halo-width':1.2}},
       {id:'road', type:'line', source:'osm', 'source-layer':'transportation', minzoom:11, filter:['in',['get','class'],['literal',['motorway','trunk','primary','secondary','tertiary','minor','service']]],
         layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#ffffff','line-opacity':['interpolate',['linear'],['zoom'],11,.18,16,.42],
         'line-width':['interpolate',['exponential',1.6],['zoom'],11,['match',['get','class'],['motorway','trunk','primary'],1.2,.3],18,['match',['get','class'],['motorway','trunk','primary'],16,['service'],4,9]]}},
@@ -137,6 +232,7 @@
       blue:gibs('BlueMarble_ShadedRelief_Bathymetry', 8, 'jpeg'),
       sat:{type:'raster', tileSize:256, maxzoom:14, tiles:['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg']},
       night:gibs('VIIRS_Black_Marble', 8, 'png'), osm:{type:'vector', url:'https://tiles.openfreemap.org/planet'},
+      dusk:{type:'raster', tileSize:256, maxzoom:6, tiles:nightUrl()}, hours:{type:'geojson', data:hours()},
       land:none0, rest:none0, mine:none0, est:none0
     };
     Object.keys(WXS).forEach(function(k){ src['wx-' + k] = WXS[k].s(); });
@@ -147,13 +243,16 @@
   function start(){
     if(!window.maplibregl){ $('empty').textContent = 'The map did not load'; $('empty').style.display = 'flex'; return; }
     var v = (Q.get('view') || '').split(',').map(Number), m = MKT[EX] || MKT.NSE;
+    if(!window.__nightOn){ window.__nightOn = 1; maplibregl.addProtocol('night', nightTile); }
     try{
       MAP = new maplibregl.Map({container:'map', style:style(), center:v.length > 2 ? [v[1], v[0]] : [m[0], m[1]], zoom:v.length > 2 ? v[2] : 1.6,
         pitch:v[3] || 0, bearing:v[4] || 0, maxPitch:75, attributionControl:false, fadeDuration:120});
     }catch(e){ $('empty').textContent = 'This browser cannot draw the globe'; $('empty').style.display = 'flex'; return; }
     window.__map = MAP;
-    MAP.on('load', function(){ READY = true; paint(); if(v.length < 3) go(0); });
-    MAP.on('move', readout); MAP.on('mousemove', readout);
+    MAP.once('style.load', function(){ READY = true; NIGHT_T = +when();
+      var d = document.createElement('div'); d.className = 'sun'; SUNM = new maplibregl.Marker({element:d, opacityWhenCovered:'0'}).setLngLat([0, 0]).addTo(MAP);
+      paint(); tick(); if(WANT) everyone(); else if(v.length < 3) go(0); });
+    MAP.on('move', function(){ readout(); stars(); if(REST) thin(); sunMark(); }); MAP.on('mousemove', readout);
     MAP.on('mousedown', still); MAP.on('wheel', still); MAP.on('touchstart', still);
     ['mine', 'rest'].forEach(function(id){
       MAP.on('click', id, function(e){ var f = e.features[0]; card(SITES[f.properties.i] || REST_[f.properties.i], id === 'rest'); });
@@ -169,7 +268,7 @@
   /* ---- the company's own places ---- */
   var REST_ = [];
   function load(){
-    $('tkr').textContent = SYM || 'GLOBE'; $('ex').textContent = EX;
+    $('tkr').textContent = SYM || 'GLOBE'; $('ex').textContent = EX; $('everyone').textContent = 'ALL ' + EX;
     var ex = EX;
     return Promise.all([DATA[ex] || get(SD + 'sites_' + ex + '.json'), get(SD + 'market_' + ex + '.json'), get(SD + 'logos.json')]).then(function(r){
       if(ex !== EX) return;
@@ -184,6 +283,7 @@
     var D = DATA[EX].s, me = D[SYM]; SITES = me ? pack(SYM, me) : []; REST_ = [];
     var ord = Object.keys(KIND); SITES.sort(function(a, b){ return ord.indexOf(a.k) - ord.indexOf(b.k) || (a.n < b.n ? -1 : 1); });
     Object.keys(D).forEach(function(t){ if(t !== SYM) pack(t, D[t]).forEach(function(p){ if(p.k === 'hq') REST_.push(p); }); });
+    if(me) SITES.forEach(function(p){ if(p.k === 'hq') REST_.push(p); }); REST_.sort(function(a, b){ return a.t < b.t ? -1 : 1; });
     if(!SYM) { REST = true; }
     var s = $('site'), h = '', g = '';
     SITES.forEach(function(p, i){ if(p.k !== g){ h += (g ? '</optgroup>' : '') + '<optgroup label="' + KIND[p.k][0] + '">'; g = p.k; } h += '<option value="' + i + '">' + esc(p.n + (p.w ? ', ' + p.w : '')) + '</option>'; });
@@ -196,14 +296,51 @@
     MAP.getSource('mine').setData(fc(SITES, 'mine')); MAP.getSource('rest').setData(fc(REST_, 'rest'));
     var e = (DATA[EX].e || {})[SYM] || []; MAP.getSource('est').setData({type:'FeatureCollection', features:e.map(function(r){ return {type:'Feature', properties:{}, geometry:{type:'LineString', coordinates:r}}; })});
     HQM.forEach(function(m){ m.remove(); }); HQM = [];
-    if(!OFF.hq) SITES.filter(function(p){ return p.k === 'hq'; }).forEach(function(p){
+    if(!OFF.hq && !REST) SITES.filter(function(p){ return p.k === 'hq'; }).forEach(function(p){
       var d = document.createElement('div'), l = LOGO[SYM + (EX === 'JSE' ? '.JO' : EX === 'EGX' ? '.CA' : '')] || LOGO[SYM]; d.className = 'hq'; if(typeof l === 'string') l = l.replace(/^https?:\/\/[^\/]+\/terminal\//, '');
       d.innerHTML = (typeof l === 'string' ? '<img alt="" src="' + esc(/^https?:|^data:/.test(l) ? l : '../../' + l.replace(/^\//, '')) + '">' : '<em></em>') + '<span>' + esc(p.t) + '</span>';
       var im = d.querySelector('img'); if(im) im.onerror = function(){ im.outerHTML = '<em></em>'; };
       d.onclick = function(ev){ ev.stopPropagation(); card(p); };
       HQM.push(new maplibregl.Marker({element:d, anchor:'left', offset:[-14, 0], opacityWhenCovered:'0'}).setLngLat([p.lon, p.lat]).addTo(MAP));
     });
-    vis('rest', REST);
+    vis('rest', REST); vis('mine', !REST); vis('l-mine', !REST); crowd();
+  }
+  /* every head office of the exchange, each on its own spot; names give way where there is no room */
+  var ALLM = [], WANT = false;
+  var TOWN = {NSE:[['Nairobi',-1.286,36.82],['Mombasa',-4.05,39.67],['Kampala',.32,32.58],['Kigali',-1.95,30.06],['Kisumu',-.1,34.75],['Nakuru',-.3,36.07],['Eldoret',.52,35.27]],
+    NGX:[['Lagos',6.5,3.38],['Abuja',9.06,7.49],['Port Harcourt',4.82,7.03],['Ibadan',7.38,3.93],['Kano',12,8.52],['Kaduna',10.52,7.43],['Benin City',6.34,5.62],['Enugu',6.45,7.5]],
+    JSE:[['Johannesburg',-26.12,28.05],['Pretoria',-25.8,28.22],['Cape Town',-33.92,18.5],['Stellenbosch',-33.93,18.86],['Durban',-29.8,31.02],['Gqeberha',-33.96,25.6],['London',51.51,-.12],['Perth',-31.95,115.86],['Sydney',-33.87,151.2]],
+    EGX:[['Cairo',30.05,31.28],['New Cairo',30.02,31.48],['Alexandria',31.2,29.92],['6th of October',29.97,30.94],['Suez',29.97,32.53],['Aswan',24.09,32.9]]};
+  function near(p){ var best = '', d = 38; (TOWN[EX] || []).forEach(function(c){ var k = Math.hypot((p.lat - c[1]) * 111, (p.lon - c[2]) * 111 * Math.cos(p.lat * RAD)); if(k < d){ d = k; best = c[0]; } }); return best; }
+  function logo(t){ var l = LOGO[t + (EX === 'JSE' ? '.JO' : EX === 'EGX' ? '.CA' : '')] || LOGO[t]; if(typeof l !== 'string') return ''; l = l.replace(/^https?:\/\/[^\/]+\/terminal\//, ''); return /^https?:|^data:/.test(l) ? l : '../../' + l.replace(/^\//, ''); }
+  function crowd(){
+    ALLM.forEach(function(m){ m.k.remove(); }); ALLM = []; $('everyone').textContent = 'ALL ' + EX; $('everyone').classList.toggle('on', REST); if(!REST) return;
+    var cap = function(p){ var x = PX[p.t] || {}; var m = String(x.marketCap || '').replace(/,/g, '').match(/([\d.]+)\s*([KMBT]?)/); return m ? m[1] * ({K:1e3,M:1e6,B:1e9,T:1e12}[m[2]] || 1) : 0; };
+    REST_.slice().sort(function(a, b){ return cap(b) - cap(a); }).forEach(function(p){
+      var d = document.createElement('div'), l = logo(p.t); d.className = 'hq all'; d.title = p.co;
+      d.innerHTML = (l ? '<img alt="" src="' + esc(l) + '">' : '<em></em>') + '<span>' + esc(p.t) + '</span><button class="more" type="button"></button>'; var im = d.querySelector('img'); if(im) im.onerror = function(){ im.outerHTML = '<em></em>'; };
+      d.onclick = function(ev){ ev.stopPropagation(); var m = ALLM.find(function(x){ return x.p === p; }); if(ev.target.className === 'more' && m.hid.length) fit([p].concat(m.hid)); else card(p, true); };
+      ALLM.push({p:p, d:d, k:new maplibregl.Marker({element:d, anchor:'left', offset:[-11, 0], opacityWhenCovered:'0'}).setLngLat([p.lon, p.lat]).addTo(MAP)});
+    });
+    thin();
+  }
+  function thin(){
+    var used = [], seen = {}, deep = MAP.getZoom() > 13;
+    ALLM.forEach(function(m){
+      var q = MAP.project([m.p.lon, m.p.lat]), key = m.p.lon.toFixed(4) + ',' + m.p.lat.toFixed(4), n = seen[key] = (seen[key] || 0) + 1, dy = n > 1 && deep ? (n - 1) * 25 : 0; m.hid = [];
+      var b = [q.x - 12, q.y - 12 + dy, q.x + 52 + m.p.t.length * 7, q.y + 12 + dy], u = used.find(function(u){ u = u.b; return b[0] < u[2] && b[2] > u[0] && b[1] < u[3] && b[3] > u[1]; });
+      m.k.setOffset([-11, dy]); m.d.style.display = u ? 'none' : ''; if(u) u.m.hid.push(m.p); else used.push({b:b, m:m});
+    });
+    used.forEach(function(u){ var e = u.m.d.querySelector('.more'), n = u.m.hid.length; e.textContent = '+' + n; e.style.display = n ? '' : 'none'; e.title = u.m.hid.slice(0, 40).map(function(p){ return p.t; }).join('  '); });
+  }
+  function fit(a){
+    still(); if(POP) POP.remove(); var b = new maplibregl.LngLatBounds(); a.forEach(function(p){ b.extend([p.lon, p.lat]); });
+    var k = Math.min(60, MAP.getContainer().clientWidth / 9); MAP.fitBounds(b, {padding:{top:40, bottom:40, left:k, right:k * 1.5}, maxZoom:17, pitch:0, bearing:0, duration:2000});
+  }
+  function everyone(town){
+    var a = REST_.filter(function(p){ return !town || near(p) === town; }); if(!a.length) return;
+    if(!REST){ REST = true; paint(); menu(); } fit(a);
+    $('where').textContent = (town || EX) + '  ' + a.length + ' head office' + (a.length > 1 ? 's' : '');
   }
   function vis(id, on){ MAP.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); }
 
@@ -241,7 +378,10 @@
     [['sat','Satellite'],['dark','Dark'],['night','City lights']].forEach(function(b){ h += '<button class="it' + (BASE === b[0] ? ' on' : '') + '" data-b="' + b[0] + '"><u></u>' + b[1] + '</button>'; });
     h += '<h4>' + esc(SYM || EX) + ' sites</h4>';
     Object.keys(KIND).forEach(function(k){ if(n[k]) h += '<button class="it' + (OFF[k] ? '' : ' on') + '" data-k="' + k + '"><u></u><s style="background:' + KIND[k][1] + '"></s>' + KIND[k][0] + '<i>' + n[k] + '</i></button>'; });
-    h += '<button class="it' + (REST ? ' on' : '') + '" data-r><u></u><s style="background:#7d828a"></s>All of ' + EX + '<i>' + REST_.length + '</i></button><h4>Weather and land</h4>';
+    h += '<button class="it' + (REST ? ' on' : '') + '" data-r><u></u><s style="background:#7d828a"></s>All of ' + EX + '<i>' + REST_.length + '</i></button>';
+    if(REST){ var tw = {}; REST_.forEach(function(p){ var t = near(p); if(t) tw[t] = (tw[t] || 0) + 1; });
+      h += '<h4>Head offices around</h4>' + Object.keys(tw).sort(function(a, b){ return tw[b] - tw[a] || (a < b ? -1 : 1); }).slice(0, 12).map(function(t){ return '<button class="it" data-t="' + esc(t) + '">' + esc(t) + '<i>' + tw[t] + '</i></button>'; }).join(''); }
+    h += '<h4>Sun and time</h4><button class="it' + (SUN ? ' on' : '') + '" data-s><u></u>Day and night</button><button class="it' + (GRID ? ' on' : '') + '" data-g><u></u>GMT hour lines</button><h4>Weather and land</h4>';
     Object.keys(WXS).forEach(function(k){ var w = WXS[k]; h += '<button class="it' + (WX === k ? ' on' : '') + '" data-w="' + k + '"><u></u>' + w.n + '</button>';
       if(WX === k && w.l) h += '<div class="leg"><b style="background:' + w.l[0] + '"></b><span><i>' + w.l[1] + '</i><i>' + w.l[2] + '</i></span></div>'; });
     var s = $('side'); s.innerHTML = h;
@@ -250,7 +390,10 @@
       if(d.b){ BASE = d.b; vis('blue', BASE === 'sat'); vis('sat', BASE === 'sat'); vis('night', BASE === 'night'); vis('d-land', BASE === 'dark'); if(BASE === 'dark') land(); }
       else if(d.k){ OFF[d.k] = OFF[d.k] ? 0 : 1; paint(); }
       else if(d.w){ WX = WX === d.w ? '' : d.w; Object.keys(WXS).forEach(function(k){ vis('wx-' + k, k === WX); }); if(WX && MAP.getZoom() > 8){ still(); MAP.easeTo({zoom:6.2, pitch:0}); } }
-      else { REST = !REST; vis('rest', REST); if(REST) go(-1); }
+      else if(d.t != null) return everyone(d.t);
+      else if('s' in d){ SUN = !SUN; vis('dusk', SUN); sunMark(); stars(); }
+      else if('g' in d){ GRID = !GRID; vis('hr', GRID); vis('hr-n', GRID); }
+      else if(REST){ REST = false; paint(); } else return everyone();
       menu(); cred();
     };
     cred();
@@ -272,6 +415,10 @@
   function still(){ if(SPIN){ cancelAnimationFrame(SPIN); SPIN = 0; $('orbit').classList.remove('on'); } }
   $('site').onchange = function(){ var v = this.value; if(v[0] === 'r'){ var p = REST_[+v.slice(1)]; fly(p, 14.6, 45); card(p, true); } else go(+v); };
   $('home').onclick = function(){ go(0); }; $('all').onclick = all;
+  $('everyone').onclick = function(){ if(READY) everyone(); else WANT = true; };
+  $('tl').oninput = function(){ hush(); shift(+this.value); }; $('now').onclick = function(){ hush(); shift(0); };
+  $('play').onclick = function(){ if(PLAY) return hush(); this.textContent = 'PAUSE'; this.classList.add('on'); PLAY = setInterval(function(){ shift(SHIFT >= 720 ? -720 : SHIFT + 15); }, 320); };
+  setInterval(function(){ if(!PLAY && !document.hidden) tick(); }, 15000);
   $('world').onclick = function(){ still(); if(POP) POP.remove(); var m = MKT[EX] || MKT.NSE; MAP.flyTo({center:[m[0], m[1]], zoom:1.7, pitch:0, bearing:0, duration:2200}); };
   $('tilt').onclick = function(){ still(); var f = MAP.getPitch() > 20; MAP.easeTo({pitch:f ? 0 : 60, bearing:f ? 0 : -20, duration:900}); this.classList.toggle('on', !f); };
   $('orbit').onclick = function(){
@@ -295,8 +442,8 @@
   });
   window.addEventListener('message', function(e){ var d = e && e.data; if(e.origin === location.origin && d && d.type === 'mt:sym' && d.sym){ var s = clean(d.sym), x = (d.ex || EX).toUpperCase(); if(s !== SYM || x !== EX){ SYM = s; EX = x; REST = false; load(); } } });
   window.showGlobe = function(t, x){ SYM = clean(t || ''); if(x) EX = String(x).toUpperCase(); load(); };
-  if(window.ResizeObserver) new ResizeObserver(function(){ if(MAP) MAP.resize(); }).observe($('map'));
-  load().then(start);
+  if(window.ResizeObserver) new ResizeObserver(function(){ if(MAP){ MAP.resize(); stars(); } }).observe($('map'));
+  tick(); load().then(start);
 })();
 </script>
 </body>
