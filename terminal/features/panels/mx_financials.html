@@ -942,7 +942,7 @@
     datedCap(rec||{}).then(function(mc){
       if(gen!==GEN||t!==state.ticker||!document.body.contains(host)) return;
       var cap=mc.cap||null;
-      var held=function(){ return '<span style="color:var(--tx3)" title="'+esc(mc.why||'')+'">n/a</span>'; };
+      var held=function(){ return ''; };   // no price to stand on, so no row
       var row=function(l,v){ if(v===''||v==null) return ''; return '<div class="an-row"><span>'+l+'</span><span>'+v+'</span></div>'; };
       // THE EARNINGS THESE SHARES ARE ENTITLED TO. A group's net profit line
       // includes the minorities' share of its subsidiaries, but the market cap
@@ -968,9 +968,8 @@
         }
       }
       var lbl=li<0?'':' &middot; '+esc(per[li]);
-      var h='<h4>Multiples at the last close'+lbl+'</h4><div class="an-grid">';
+      var h=(li<0)?'<div>':'<h4>Multiples at the last close'+lbl+'</h4><div class="an-grid">';
       if(li<0){
-        h+=row('Earnings basis','<span style="color:var(--tx3)">full-year figures only: choose Annual</span>');
       } else {
         h+=row('Market cap'+(cap?' &middot; close '+esc(mc.asOf):''), cap?('<span'+(mc.basis?' title="'+esc(mc.basis)+'"':'')+'>'+fmtVal(cap,cur)+'</span>'):held());
         h+=row('P/E', cap?((earn!=null&&earn!==0)?'<span'+(earn<0?' style="color:var(--down,#f87171)" title="a loss year: the P/E is negative"':(earnTitle?' title="'+esc(earnTitle)+'"':''))+'>'+(cap/earn).toFixed(1)+'x</span>':DASH):held());
@@ -983,11 +982,10 @@
       var sh=Number(rec&&rec.sharesOutstanding)||0;
       h+=row('Currency', esc(cur||DASH));
       h+=row('Shares outstanding', sh?fmtVal(sh,''):DASH);
-      h+=row('Fiscal years available', String(fy.length));
+      h+=row('Fiscal years available', fy.length?String(fy.length):'');
       h+=row('First year', fy.length?esc(per[fy[fy.length-1]]):DASH);
       h+=row('Last year', fy.length?esc(per[fy[0]]):DASH);
       h+='</div>';
-      if(!cap&&li>=0&&mc.why) h+='<div class="an-wd">Multiples not computed: '+esc(mc.why)+'.</div>';
       host.innerHTML=h;
       host.setAttribute("data-ok", cap?"1":"0");
       if(cap) dropAnalyticsMultiples();
@@ -1033,6 +1031,7 @@
     if(prev) prev.remove();
     var h = '<div class="an"><h4>Analysis' + (a.period ? ' &middot; ' + esc(a.period) : '') + '</h4><div class="an-grid">';
     (a.ratios || []).forEach(function(r){
+      if(!r || r.value == null || isNaN(r.value)) return;   // nothing to say, so no row
       // A ratio the generator could only stand on ANOTHER period names it here.
       // Debt to equity and the current ratio come off the balance sheet alone,
       // and a balance sheet that stops at the last year end cannot answer for an
@@ -1067,20 +1066,6 @@
       }).join('') + '</div>';
     }
 
-    // A withheld multiple is absent above (never a zero). The row states that it
-    // is withheld; the reason is not printed.
-    var wd = [];
-    [['P/E','pe'],['P/B','pb'],['P/S','ps'],['Earnings yield','earnings_yield'],
-     ['EV/EBIT','ev_ebit']].forEach(function(p){
-      var mult = (p[1] === 'pe' || p[1] === 'ps' || p[1] === 'earnings_yield');
-      if(v[p[1]] == null && v[p[1]+'_withheld'] === true && !(mult && datedOK))
-        wd.push('<div class="an-wd"' + (mult ? ' data-mult="1"' : '') + ' title="' + esc(String(v[p[1]+'_withheld_reason'] || '').replace(/^Withheld:\s*/, '')) + '"><b>' + esc(p[0]) + '</b> n/a, not enough data available</div>');
-    });
-    (a.ratios || []).forEach(function(r){
-      if(r && r.withheld === true && r.value == null)
-        wd.push('<div class="an-wd"><b>' + esc(r.label || r.key) + '</b> n/a, not enough data available</div>');
-    });
-    if(wd.length) h += wd.join('');
     h += '</div>';
     body.insertAdjacentHTML('beforeend', h);
   }
