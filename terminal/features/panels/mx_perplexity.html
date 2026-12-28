@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261228184045';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261228184045';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261228195228';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261228195228';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -981,7 +981,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261228184045"></script>
+<script src="_fresh.js?v=20261228195228"></script>
 <script>
 (function(){
   'use strict';
@@ -1923,6 +1923,30 @@
               sector:'', mk:'customers', x:null, country:'', countryBasis:''
             });
             c.total += 1;
+          }
+          /* EACH THING IT IS PAID FOR IS A LINE BACK TO IT (owner, 2026-12-28): passengers,
+             freight and mail, handling. The filed split names them, so each is drawn with
+             its own figure and share. A bank keeps its account holders. */
+          var bmr = banks() ? null : bmRec(G.row), rvn = bmr && bmr.revenue;
+          var ln = ((rvn && rvn.lines) || []).filter(function(l){
+            var v = numv(l && l.value);
+            return v > 0 && !/^(other|others|unallocated|all other)\b|eliminat|inter-?segment|fair value|finance income|interest income/i.test(String(l.name || '')); });
+          var allv = ((rvn && rvn.lines) || []).reduce(function(z, l){ var v = numv(l && l.value); return z + (v > 0 ? v : 0); }, 0);
+          if(ln.length > 1 || (ln.length && !c.items.length)){
+            var stem = function(x){ return String(x || '').toLowerCase().replace(/[^a-z]/g, '').replace(/s$/, ''); };
+            ln.sort(function(p, q){ return numv(q.value) - numv(p.value); }).forEach(function(l, li){
+              var nm2 = nd(String(l.name)), amt = moneyFmt(l.value, rvn.unitValue, rvn.currency || bmr.currency || '');
+              var pc = allv ? numv(l.value) / allv * 100 : null, tag = amt + (pc == null ? '' : ' \u00b7 ' + (pc >= 10 ? pc.toFixed(0) : pc.toFixed(1)) + '%');
+              var same = c.items.filter(function(o){ return stem(o.label) === stem(nm2); })[0];
+              if(same){ same.dispLabel = same.label + (pc == null ? '' : ' ' + (pc >= 10 ? pc.toFixed(0) : pc.toFixed(1)) + '%'); same.name = same.label + ' \u00b7 ' + tag; same.figure = same.figure || amt; return; }
+              c.items.push({ key:'cstream:' + li, cat:'customers', cluster:'customers', hop:1,
+                label:nm2 + (pc == null ? '' : ' ' + (pc >= 10 ? pc.toFixed(0) : pc.toFixed(1)) + '%'), name:nm2 + ' \u00b7 ' + tag,
+                dispLabel:cut(nm2, 26) + (pc == null ? '' : ' ' + (pc >= 10 ? pc.toFixed(0) : pc.toFixed(1)) + '%'),
+                code:'', ex:'', link:'pays for', segment:nm2, metric:'', figure:amt, reason:nd(String(l.what || '')), src:nd(String(rvn.period || '')),
+                colour:catColour('customers'), co:false, listed:false, filed:true,
+                sector:'', mk:'customers', x:null, country:'', countryBasis:'' });
+              c.total += 1;
+            });
           }
         }
 
@@ -6208,7 +6232,7 @@
         J.bm.then(function(m){
           if(full || gen !== GEN || !m || !m.data) return;
           DATA.bm = m.data; DATA.bmSt = 'ok';
-          try{ moneyBox(row); setDock(); }catch(e){}
+          try{ moneyBox(row); setDock(); if(G.model) renderMap(document.getElementById('b_rel')); }catch(e){}
         });
       }, wait);
     });

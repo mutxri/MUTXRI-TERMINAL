@@ -79,7 +79,10 @@
     if(!synth || busy || !voiceOn() || !queue.length) return;
     var n = queue.shift(), u = new SpeechSynthesisUtterance(n.title + '.');
     var V = synth.getVoices().filter(function(v){ return /^en/i.test(v.lang); });
-    u.voice = V.filter(function(v){ return /^en-(KE|NG|ZA|GB)/i.test(v.lang) && v.localService; })[0] || V.filter(function(v){ return v.localService; })[0] || V[0] || null;
+    /* a woman's voice, the most natural one this machine has; African English first */
+    var W = [/asilia/i, /ezinne/i, /leah/i, /sonia|libby|maisie/i, /jenny|aria|ava|emma|michelle/i, /google uk english female/i, /samantha|serena|kate|martha|karen|moira|tessa/i, /hazel|susan|zira/i, /female/i];
+    u.voice = null; W.some(function(r){ u.voice = V.filter(function(v){ return r.test(v.name); })[0] || null; return u.voice; });
+    if(!u.voice) u.voice = V.filter(function(v){ return v.localService; })[0] || V[0] || null;
     u.lang = u.voice ? u.voice.lang : 'en-GB'; u.rate = 1.02;
     busy = true;
     u.onend = u.onerror = function(){ if(window.__mtU !== u) return; busy = false; setTimeout(next, 500); };
