@@ -8,7 +8,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261227045739';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261227045739';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261228184045';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261228184045';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Financials</title>
@@ -149,7 +149,7 @@
   </div>
 </div>
 
-<script src="_fresh.js?v=20261227045739"></script>
+<script src="_fresh.js?v=20261228184045"></script>
 <script>
 (function(){
   "use strict";
@@ -397,7 +397,7 @@
      If a file holds nothing of the basis asked for, everything is shown rather
      than a blank table, and the column labels carry their own basis. */
   function periodKeep(per, mode){
-    var isFY = function(x){ return /^(FY\s*)?(19|20)\d\d$/i.test(String(x).trim()); };
+    var isFY = function(x){ return /^(FY\s*)?(19|20)\d\dE?$/i.test(String(x).trim()); };
     var isInt = function(x){
       var t = String(x).trim();
       if(isFY(t)) return false;
@@ -522,6 +522,16 @@
         return (typeof x==="number"&&isFinite(x))?-x:x; });
     });
 
+    // A forecast the company itself published goes to the left of its filed
+    // years. It is kept apart in the file and marked E on screen, and the
+    // trend line leaves it out.
+    var EST=rec&&rec.estimates;
+    if(EST&&EST.periods&&EST.periods.length&&state.period!=="interim"){
+      var ek={}; (EST.rows||[]).forEach(function(w){ ek[w.key]=w.values||[]; });
+      per=EST.periods.concat(per);
+      sch.forEach(function(p){ var pre=EST.periods.map(function(x,i){ return (ek[p[0]]||[])[i]; });
+        if(vals[p[0]]||ek[p[0]]) vals[p[0]]=pre.concat(vals[p[0]]||[]); if(dcell[p[0]]) dcell[p[0]]=dcell[p[0]].map(function(i){ return i+EST.periods.length; }); });
+    }
     // The PERIOD control chooses the basis here, on the columns themselves.
     var keepIdx = periodKeep(per, state.period);
     if(keepIdx.length && keepIdx.length !== per.length){
@@ -529,6 +539,9 @@
       Object.keys(vals).forEach(function(k){
         if(!vals[k] || !vals[k].length) return;
         vals[k] = keepIdx.map(function(i){ return vals[k][i]; });
+      });
+      Object.keys(dcell).forEach(function(k){
+        dcell[k] = (dcell[k]||[]).map(function(i){ return keepIdx.indexOf(i); }).filter(function(i){ return i>=0; });
       });
     }
 
@@ -544,7 +557,7 @@
       // If the statement file itself says WHY it holds nothing (an ETF or ETN
       // that publishes no statements, a cash flow the issuer does not disclose),
       // print that reason.
-      var note = (rec && rec.reason) ? esc(rec.reason) : '';
+      var note = '';
       var a = '<div class="empty">' + esc(STMT_TITLE()) + ' not published for ' + esc(who) + '.' +
         (note ? ' ' + note : '') +
         '</div>';
@@ -753,12 +766,16 @@
       return {txt:(g>0?'+':'')+g.toFixed(1)+'%', cls:g<0?'neg':'', tip:'change on '+per[pi]};
     }
 
+    var has=function(k){ return (vals[k]||[]).some(function(x){ return typeof x==="number"&&isFinite(x); }); };
+    // a ratio on negative equity has no meaning: NM, not a blank
+    var EQ=(rec&&rec.negativeEquity)||[];
     var trendHtml=(ck?trendChart(ck,ckLbl,per,vals,cur):'');
     var h='';
     h+='<table><thead><tr><th>'+STMT_TITLE()+(dispTicker?(' &middot; '+esc(dispTicker)):'')+(dispName?(' &middot; '+esc(dispName)):'')+'</th>';
     for(var i=0;i<per.length;i++)h+='<th>'+esc(per[i])+'</th>';
     h+='</tr></thead><tbody>';
     for(var r=0;r<sch.length;r++){
+      if(!has(sch[r][0])) continue;
       var key=sch[r][0],lbl=shownKey[sch[r][0]]||sch[r][1],series=vals[key]||[],isTot=TOTAL_KEYS[key];
       var dv = derivedSet[key]
         ? '<span title="'+esc('derived: '+(derivedFrom[key]||'computed from filed values'))+'" style="color:var(--tx3);font-style:italic">&#8776;</span> '
@@ -788,17 +805,17 @@
           sgn=' title="'+esc(v<0
             ? (COST_SAYS[key]||'A credit')+' of '+fmtMoney(-v,cur)+''
               + (signFlipped[key]?' '+FLIP_NOTE:'')
-            : 'A cost of '+fmtMoney(v,cur)+', deducted on the way to the profit on the'
-              + ' line beneath.'+(signFlipped[key]?' '+FLIP_NOTE:''))+'"';
+            : 'Cost')+'"';
         }
         var dc=dcell[key], isDCell=(dc&&dc.indexOf&&dc.indexOf(c)>=0);
         var dm=isDCell?(' <span title="'+esc(dform[key]||"computed from filed values")+'" style="color:var(--tx3);font-style:italic">&#8776;</span>'):'';
+        if(disp===DASH&&/E$/.test(String(per[c]))) disp="";
+        if(disp===DASH&&(key==="roe"||key==="debtToEquity")&&EQ.indexOf(String(per[c]))>=0) disp="NM";
         h+='<td'+neg+sgn+'>'+esc(disp)+dm+'</td>';
       }
       h+='</tr>';
     }
     h+='</tbody></table>';
-    if(state.view==="yoy") h+='<div class="tr-note" style="padding:6px 14px">Change on the previous period.</div>';
     h+=trendHtml;          // the plotted row, under the numbers it is drawn from
     // multiples at the last close and coverage: the income statement carries the
     // earnings and the share count they need
@@ -808,7 +825,7 @@
     var srcUrl=(rec&&(rec.source_url||rec.ir_url||rec.ir))||null;
     var reps=(rec&&rec.reports)||[];
     var links=[];
-    if(srcUrl) links.push({label:"Source document",url:srcUrl});
+    if(srcUrl) links.push({label:"Report",url:srcUrl});
     (reps||[]).forEach(function(rp){ if(rp&&rp.url) links.push({label:rp.label||"Filing",url:rp.url}); });
     if(links.length){
       h+='<div style="padding:10px 14px;border-top:1px solid var(--line2)">'+
@@ -818,7 +835,7 @@
       });
       h+='</div>';
     } else {
-      h+='<div class="empty">No verified filing links available for '+esc(state.ticker)+'.</div>';
+      h+='';
     }
     body.innerHTML=h;
     if(state.statement==="income") fillValuation(rec, per, vals, cur);
@@ -1386,7 +1403,7 @@
         }).catch(function(){});
       }
       var exLbl = document.getElementById("exLabel");
-      if(exLbl) exLbl.textContent = state.ex + " · " + SECS.length + " with statements";
+      if(exLbl) exLbl.textContent = state.ex;
       // ?sym= (Bloomberg-style sticky security) overrides the default pick
       var want = state.sym ? state.sym.toUpperCase() : '';
       var PREFERRED = {NSE:'SCOM', NGX:'DANGCEM', JSE:'MTN.JO', EGX:''};
