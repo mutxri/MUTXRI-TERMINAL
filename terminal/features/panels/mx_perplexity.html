@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261228195228';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261228195228';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261228201021';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261228201021';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -981,7 +981,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261228195228"></script>
+<script src="_fresh.js?v=20261228201021"></script>
 <script>
 (function(){
   'use strict';
@@ -5170,14 +5170,15 @@
   function glWorld(wrap){
     var S = G.wld, svg = wrap.querySelector('svg.wmap');
     if(!S || !svg) return;
+    wpaint();
     var W = [], D = [];
     S.pts.forEach(function(p){
       if(S.home){
         var dx = p.x - S.home[0], dy = p.y - S.home[1], d = Math.sqrt(dx * dx + dy * dy);
-        if(d > 3) W.push({p:[S.home[0], S.home[1], S.home[0] + dx * .3, S.home[1] + dy * .3 - d * .28,
+        if(d > 3 && !p.own) W.push({p:[S.home[0], S.home[1], S.home[0] + dx * .3, S.home[1] + dy * .3 - d * .28,
                              S.home[0] + dx * .7, S.home[1] + dy * .7 - d * .28, p.x, p.y], c:p.c, s:.24});
       }
-      D.push({x:p.x, y:p.y, r:p.big ? 13 : 9, c:p.c});
+      D.push({x:p.x, y:p.y, r:p.big ? 13 : p.own ? 5 : 9, c:p.c});
     });
     if(S.home) D.push({x:S.home[0], y:S.home[1], r:15, c:'#33e29a'});
     var host = svg.parentNode;
@@ -5428,6 +5429,35 @@
      relationships_<EX>.json has its own builder that would clobber a field
      written into it. */
   var GEO = {}, GEO_ASKED = {};
+  /* the company's own offices, plants, branches and farms, the same file the GLOBE reads */
+  var SITES = {}, SITES_ASKED = {}, WFIT = '';
+  var SITEW = {hq:'head office',br:'branch',at:'cash machine',fu:'fuel station',st:'shop',of:'office',pw:'power plant',de:'depot',ho:'hotel',pl:'plant',fa:'farm',pr:'property',mi:'field or mine',me:'clinic',ed:'school'};
+  function loadSites(ex){
+    if(SITES_ASKED[ex]) return;
+    SITES_ASKED[ex] = true;
+    fetch('../../static_data/sites_' + ex + '.json')
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){
+        SITES[ex] = d || {};
+        if(V3.mode !== 'world' || G.grp || !G.model) return;
+        var wrap = document.querySelector('#b_rel .gwrap');
+        if(!wrap) return;
+        wrap.innerHTML = viewWorld(G.model);
+        wireAlt(wrap); wireWorld(wrap); wpaint(); glWorld(wrap);
+      })['catch'](function(){ SITES[ex] = {}; });
+  }
+  /* open on what there is to see, not on the whole world with one dot in it */
+  function wfitTo(key){
+    if(WFIT === key) return;
+    WFIT = key;
+    var P = G.wld.pts.slice(); if(G.wld.home) P.push({x:G.wld.home[0], y:G.wld.home[1]});
+    if(!P.length) return;
+    var a = 1e9, b = -1e9, c = 1e9, d = -1e9;
+    P.forEach(function(p){ a = Math.min(a, p.x); b = Math.max(b, p.x); c = Math.min(c, p.y); d = Math.max(d, p.y); });
+    var k = Math.max(1, Math.min(9, WORLD.w * .72 / Math.max(b - a, 40), WORLD.h * .72 / Math.max(d - c, 34)));
+    WMAP.k = k; WMAP.x = WORLD.w / 2 - (a + b) / 2 * k; WMAP.y = WORLD.h / 2 - (c + d) / 2 * k;
+    WMAP.x = Math.min(0, Math.max(WORLD.w - WORLD.w * k, WMAP.x)); WMAP.y = Math.min(0, Math.max(WORLD.h - WORLD.h * k, WMAP.y));
+  }
   function loadGeo(ex){
     if(GEO_ASKED[ex]) return;
     GEO_ASKED[ex] = true;
@@ -5448,8 +5478,18 @@
   function wgrp(){ var e = document.querySelector('#b_rel svg.wmap .wg'); return e || null; }
   function wpaint(){
     var g = wgrp();
-    if(g) g.setAttribute('transform', 'translate(' + WMAP.x + ' ' + WMAP.y +
+    if(g){
+      g.setAttribute('transform', 'translate(' + WMAP.x + ' ' + WMAP.y +
                          ') scale(' + WMAP.k + ')');
+      /* a mark keeps its size on screen: only the land grows */
+      var q = Math.pow(WMAP.k, -.85);
+      Array.prototype.forEach.call(g.querySelectorAll('circle,rect.ws'), function(e){
+        if(!e._b) e._b = [Number(e.getAttribute('r')), Number(e.getAttribute('stroke-width')), Number(e.getAttribute('width')), Number(e.getAttribute('x')), Number(e.getAttribute('y'))];
+        e.setAttribute('stroke-width', e._b[1] * q);
+        if(e.tagName === 'circle') e.setAttribute('r', e._b[0] * q);
+        else { var w = e._b[2] * q, m = (e._b[2] - w) / 2; e.setAttribute('width', w); e.setAttribute('height', w); e.setAttribute('x', e._b[3] + m); e.setAttribute('y', e._b[4] + m); }
+      });
+    }
     var zk = document.getElementById('zk');
     if(zk && V3.mode === 'world') zk.textContent = WMAP.k.toFixed(1) + 'x';
   }
@@ -5594,7 +5634,7 @@
          the pale ring on the mark below, keep them apart. */
       o += '<path d="' + c.d + '" fill="' + t(fill) + '" fill-opacity="' + op +
            '" stroke="' + (atHome ? '#eaeaeb' : t(edge)) + '" stroke-width="' +
-           (atHome ? '0.9' : '0.6') + '"' + cls + '><title>' + t(tip) +
+           (atHome ? '1.4' : '0.8') + '" vector-effect="non-scaling-stroke"' + cls + '><title>' + t(tip) +
            '</title></path>';
     });
 
@@ -5639,9 +5679,22 @@
               '</title></g>';
       }
     });
+    var own = pickSec((SITES[ex] || {}).s, row), sit = (own && own.p) || [];
+    if(!SITES[ex]) loadSites(ex);
+    if(!G.cat) sit.forEach(function(q){
+      if(q[2] === 'hq') return;
+      var x = (q[1] + 180) / 360 * WORLD.w, y = (90 - q[0]) / 180 * WORLD.h;
+      G.wld.pts.push({x:x, y:y, c:'#33e29a', own:1});
+      mk += '<rect class="ws" x="' + (x - 1.7).toFixed(3) + '" y="' + (y - 1.7).toFixed(3) + '" width="3.4" height="3.4" fill="#33e29a" fill-opacity=".9" ' +
+            'stroke="#0b0b0c" stroke-width=".6"><title>' + t(q[3] + (q[4] ? ', ' + q[4] : '') + '\n  ' + (SITEW[q[2]] || 'site')) + '</title></rect>';
+    });
+    if(!home){ var hq0 = sit.filter(function(q){ return q[2] === 'hq'; })[0]; if(hq0) home = {iso:({NSE:'KE',NGX:'NG',JSE:'ZA',EGX:'EG'})[ex], lat:hq0[0], lon:hq0[1], city:'', address:hq0[6] || ''}; }
     if(home){
-      var hx = home.x != null ? home.x : (home.lon + 180) / 360 * WORLD.w;
-      var hy = home.y != null ? home.y : (90 - home.lat) / 180 * WORLD.h;
+      /* the street the globe stands it on, where one is held */
+      var hq = sit.filter(function(q){ return q[2] === 'hq'; })[0];
+      var hx = hq ? (hq[1] + 180) / 360 * WORLD.w : home.x != null ? home.x : (home.lon + 180) / 360 * WORLD.w;
+      var hy = hq ? (90 - hq[0]) / 180 * WORLD.h : home.y != null ? home.y : (90 - home.lat) / 180 * WORLD.h;
+      if(hq && hq[6]) home = {iso:home.iso, city:'', address:hq[6]};
       G.wld.home = [hx, hy];
       mk += '<g><circle cx="' + hx + '" cy="' + hy + '" r="7.5" fill="none" ' +
             'stroke="#eaeaeb" stroke-width=".7" stroke-opacity=".55"></circle>' +
@@ -5714,6 +5767,7 @@
       return '<div class="av"><p class="none">no locations for ' +
              t(rowTicker(row)) + ' yet</p></div>';
     }
+    if(SITES[ex]) wfitTo(ex + ':' + rowTicker(row) + ':' + (G.cat || ''));
     return '<div class="av wv"><svg viewBox="0 0 ' + WORLD.w + ' ' + WORLD.h +
            '" preserveAspectRatio="xMidYMid meet" class="wmap">' +
          '<g class="wg" transform="translate(' + WMAP.x + ' ' + WMAP.y + ') scale(' + WMAP.k + ')">' +
