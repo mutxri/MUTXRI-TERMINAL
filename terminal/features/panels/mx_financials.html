@@ -8,7 +8,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261228230142';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261228230142';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229005748';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229005748';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Financials</title>
@@ -149,7 +149,7 @@
   </div>
 </div>
 
-<script src="_fresh.js?v=20261228230142"></script>
+<script src="_fresh.js?v=20261229005748"></script>
 <script>
 (function(){
   "use strict";
@@ -219,7 +219,7 @@
     // Dangote Petroleum Refinery listed on the NGX Main Board on 1 December 2026
     // as DANGREF; its prospectus statements were filed before the listing under
     // DANGOTE-REFINERY (static_data/listing_events.json).
-    "DANGREF": "DANGOTE-REFINERY"
+    "DANGREF": "DANGOTE-REFINERY", "DNTE": "DANGOTE-REFINERY"
   };
   function dataKeys(t){
     var out = [], seen = {};
@@ -429,7 +429,7 @@
     // heading below, so the three panels cannot disagree about the company.
     var dispName=(known&&known.name)?known.name:((rec&&rec.name)||(lab&&lab.name)||"");
     document.getElementById("coName").textContent=dispName;
-    document.getElementById("tkr").textContent=dispTicker;
+    document.getElementById("tkr").textContent=dispTicker; tagState(dispTicker);
 
 
     var sch=SCHEMA[state.statement];
@@ -1149,6 +1149,21 @@
     var box = document.getElementById("faQuote");
     if(box){ box.innerHTML = ""; box.className = "fa-q"; }
   }
+
+  /* the state of a quiet listing, the same words the watchlist uses */
+  var FA_ST = null;
+  function stateOf(ex, tk, cb){
+    function say(){ var r = (FA_ST[String(ex).toUpperCase()] || {})[String(tk).toUpperCase().split(".")[0]]; if(r) setTimeout(function(){ cb(r); }, 0); }
+    if(FA_ST) return say();
+    fetch("../../static_data/listing_status.json").then(function(r){ return r.ok ? r.json() : {}; }).then(function(d){ FA_ST = d || {}; say(); })["catch"](function(){});
+  }
+  function tagState(t, ex){
+    stateOf(ex || state.ex, t, function(st){
+      var e = document.getElementById("tkr"); if(e.textContent !== t) return;
+      var c = document.createElement("span"); c.textContent = st[0]; c.title = st[1];
+      c.style.cssText = "margin-left:8px;font-size:10px;font-weight:600;color:" + (st[0] === "SUSPENDED" ? "#f5c542" : "#b5b6b8"); e.appendChild(c);
+    });
+  }
   function paintIdentity(sel){
     var r = (sel && sel.row) ? sel.row : null;
     var t = String((r && (r.ticker || r.sym)) || (sel && sel.sym) || "").toUpperCase();
@@ -1156,6 +1171,7 @@
                  name: (r && r.name) || "", currency: (r && r.currency) || ""};
     document.getElementById("tkr").textContent = t;
     document.getElementById("coName").textContent = SEL_LABEL.name;
+    tagState(t, (r && r.ex) || (sel && sel.ex));
     paintQuote(sel);
   }
   // The figures of the previous security go BEFORE the fetch, so none of them can

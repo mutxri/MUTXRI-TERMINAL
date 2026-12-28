@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261228230142';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261228230142';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229005748';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229005748';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -3074,7 +3074,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261228230142"></script>
+<script src="tickerfix.js?v=20261229005748"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -3364,7 +3364,7 @@ let PANELS = [
   // and draws a month only when all four tenors were published for it, so a
   // gap stays a gap and no face spans two months the CBK never printed. One
   // canvas, one projection, no WebGL and no library.
-  {id:'curve',   label:'CURVE',    url:'features/panels/mx_curve.html'},
+  {id:'curve',   label:'MONEYC',   url:'features/panels/mx_curve.html'},
   // DER is the derivatives board for the selected exchange: underlying,
   // contract type, expiry (with days to expiry computed from the real date)
   // and the price or settlement, each row carrying its own as-of date and
@@ -7095,6 +7095,12 @@ async function loadListing(ex){
           }
           return s;
         });
+        // the board is the wider of the two files: a security it carries belongs on the list
+        const held = new Set(listing[ex].map(s => String(s.ticker || s.code || (s.sym || '').split('.')[0]).toUpperCase()));
+        (md.stocks || []).forEach(m => {
+          const t = String(m.ticker || (m.sym || '').split('.')[0]).toUpperCase();
+          if(t && !held.has(t)){ listing[ex].push(Object.assign({}, m, {ticker: t, sym: m.sym || t})); held.add(t); }
+        });
       }catch(e2){ mxFetchFailQuiet('market overlay fail', e2); }
     // CURATED LISTINGS, APPENDED TO WHATEVER THE BOARD LOADED FROM. The shell takes its
     // rows from the quotes API when one answers, and that API does not carry a security
@@ -7193,6 +7199,13 @@ function renderWatchlist(filter){
   //
   // The callback redraws, because the read is asynchronous and the first paint
   // of a session happens before it lands.
+  /* SUSPENDED, or not trading: said on the row, where a price would be */
+  if(!window.MT_STATUS){
+    window.MT_STATUS = {};
+    fetch('static_data/listing_status.json').then(function(r){ return r.ok ? r.json() : {}; })
+      .then(function(d){ window.MT_STATUS = d || {}; renderWatchlist(filter); })['catch'](function(){});
+  }
+  const states = window.MT_STATUS[currentEx] || {};
   try{ rgEnsure(currentEx, function(){ try{ renderWatchlist(filter); }catch(e){} }); }catch(e){}
   const list = listing[currentEx] || [];
   const f = (filter || '').toUpperCase();
@@ -7249,6 +7262,7 @@ function renderWatchlist(filter){
     // price is missing and do not tack the currency onto nothing.
     const hasPrice = price != null && price !== '' && isFinite(Number(String(price).replace(/,/g,'')));
     const pr = hasPrice ? Number(String(price).replace(/,/g,'')).toLocaleString(undefined,{maximumFractionDigits:2}) : 'no price';
+    const stat = states[String(stockTicker(s)).toUpperCase().split('.')[0]];
     const cls = chg === null || chg === undefined ? '' : (chg >= 0 ? 'up' : 'down');
     // A null change means no prior close exists to compute one from (a security
     // with a single session). Rendering it as an empty cell reads as a defect;
@@ -7333,7 +7347,9 @@ function renderWatchlist(filter){
            price, and the change the exchange published. A row with no price
            still says so rather than printing a bare dash. -->
       <span class="wl-q">
-        <span class="wl-px${hasPrice ? '' : ' na'}">${esc(pr)}</span>
+        ${stat && (!hasPrice || stat[0] === 'SUSPENDED')
+          ? `<span class="wl-px na" title="${esc(stat[1])}" style="font-size:9.5px;white-space:nowrap${stat[0] === 'SUSPENDED' ? ';color:#f5c542' : ''}">${esc(stat[0])}</span>`
+          : `<span class="wl-px${hasPrice ? '' : ' na'}"${stat ? ` title="${esc(stat[1])}"` : ''}>${esc(pr)}</span>`}
         <!-- the cell is always drawn, empty when there is no previous close to
              derive a money change from: a column that disappears on some rows
              is not a column, and the heading above names three of them -->
@@ -8007,6 +8023,7 @@ const PANEL_ALIAS = {
                       // code here: it is as much the curve's word as this
                       // panel's, and a code that could mean either is worse
                       // than none.
+                      MONEYC:'curve', MONEYCURVE:'curve', CURVE:'curve', YCRV:'curve',
                       DVD:'dvd', DIV:'dvd', DIVIDEND:'dvd', DIVIDENDS:'dvd',
                       HELP:'help', COMMANDS:'help', KEYS:'help', SHORTCUTS:'help'};
 // The HELP panel builds its sheet from these two tables, and it runs in a frame
@@ -14021,7 +14038,7 @@ html[data-theme=light] #deskEmpty{color:#56585e;border-color:#c9c9cd}html[data-t
     qm:['QM','Quote monitor'], focus:['FOCUS','One quote, large'], heatmap:['HEATMAP','The market by size and move'], news:['NEWS','Market and company news'], ann:['ANN','Dividends and disclosures'],
     perplexity:['NETWORK','Who a company deals with'], globe:['GLOBE','Head offices and sites from space'], geo:['GEO','The map of an exchange'], compare:['COMPARE','Securities side by side'], screener:['SCREENER','Filter the market'],
     most:['MOST','Movers and most active'], hp:['HP','Past prices'], gr:['GR','One price against another'], val:['VAL','Valuation'], dvd:['DVD','Dividend history'], holders:['HDS','Major shareholders'],
-    macro:['MACRO','Inflation, rates, growth'], fiscal:['BUDGET','Government budget'], bnd:['FI','Bonds and bills'], curve:['CURVE','Yield curve'], cis:['FUNDS','Money market and unit trusts'], fx:['FX','Currencies'], glco:['GLCO','Commodities'], der:['DER','Futures'],
+    macro:['MACRO','Inflation, rates, growth'], fiscal:['BUDGET','Government budget'], bnd:['FI','Bonds and bills'], curve:['MONEYC','Money curve'], cis:['FUNDS','Money market and unit trusts'], fx:['FX','Currencies'], glco:['GLCO','Commodities'], der:['DER','Futures'],
     portfolio:['PF','Your holdings'], trade:['TRADE','Practice trading'], tas:['TAS','Time and sales'], al:['AL','Price alerts'], note:['NOTE','Notes'], secf:['SECF','Find a security'], transcript:['TX','Results calls'], reg:['REG','Regulatory notices'], calc:['CALC','Returns and fees'], 'import':['IMPORT','Bring in a statement'], broker:['BROKER','Brokers'], help:['HELP','All commands']};
   var FIRST = ['qm','chart','financials','news','info','perplexity','globe','heatmap'], SETS = ['THE DESK','START HERE','INVESTOR','TRADER','ANALYST','FUND MANAGER','ECONOMIST'];
   var main = document.querySelector('.main'), box = document.getElementById('cmdk'), inp = document.getElementById('cmdkIn'), list = document.getElementById('cmdkList'), rows = [], sel = 0, sym = null;
@@ -14099,6 +14116,6 @@ html[data-theme=light] #deskEmpty{color:#56585e;border-color:#c9c9cd}html[data-t
   if((window.__INIT_SYM || window.__INIT_PANEL) && !anyOpen()) setTimeout(function(){ if(!anyOpen()) openPanel(window.__INIT_PANEL && PANELS.some(function(p){ return p.id === window.__INIT_PANEL; }) ? window.__INIT_PANEL : 'info'); }, 1200);
 })();
 </script>
-<script src="features/panels/mx_wire.js?v=20261228230142"></script>
+<script src="features/panels/mx_wire.js?v=20261229005748"></script>
 </body>
 </html>

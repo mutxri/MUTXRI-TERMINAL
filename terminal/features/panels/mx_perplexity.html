@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261228230142';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261228230142';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229005748';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229005748';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -806,6 +806,12 @@
   .gsk-c span{padding:2px 6px;letter-spacing:.03em}
   .gsk-c u{width:9px;height:9px;border-radius:0;margin-right:6px}
   .gsk-hub{transform:translate(-50%,-50%);border:0}
+  body.mving,body.mving *{cursor:grabbing!important;user-select:none;-webkit-user-select:none}
+  #b_rel g.nd{cursor:grab} .gls .gh{touch-action:none}
+  #b_rel .lg{overflow:hidden;padding:0;cursor:grab;touch-action:none} #b_rel .lg-in{transform-origin:0 0;position:absolute;left:0;top:0;width:max-content}
+  #b_rel .lg-c,#b_rel .lg-hub{cursor:grab;position:relative;user-select:none} #b_rel .lg-wires{z-index:3;overflow:visible}
+  #b_rel .lg-wires text{pointer-events:auto;cursor:grab}
+  .gsk{touch-action:none;user-select:none} .gsk-h,.gsk-hub,.gsk-c[data-ex]{pointer-events:auto!important;cursor:grab;z-index:2}
   .gsk-t{position:absolute;display:none;max-width:220px;padding:5px 8px;background:rgba(6,6,6,.94);border:1px solid #2c2c30;
          font-size:10.5px;pointer-events:none;z-index:4}
   .gsk-t b{display:block;color:#f0f3f2;font-weight:600}.gsk-t span{color:#aeafb2}
@@ -981,7 +987,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261228230142"></script>
+<script src="_fresh.js?v=20261229005748"></script>
 <script>
 (function(){
   'use strict';
@@ -2863,6 +2869,7 @@
     applyView(svg);
   }
   function zoomBy(f){
+    if(VZ[V3.mode] && !G.grp){ VZ[V3.mode](f); return; }
     if(V3.mode === 'world'){
       var W = (WORLD && WORLD.w) || 1000, H = (WORLD && WORLD.h) || 500;
       wzoomAt(W / 2, H / 2, f);
@@ -2881,7 +2888,13 @@
     var r = MAP.svg.getBoundingClientRect();
     zoomAt(MAP.svg, (r.width || 0) / 2, (r.height || 0) / 2, f);
   }
+  var VZ = {};      /* each boxed view's own zoom, set when it is drawn */
   function resetView(){
+    if(!G.grp && (V3.mode === 'legacy' || V3.mode === 'chord' || V3.mode === 'sankey')){
+      MV.view[V3.mode] = null; if(V3.mode === 'legacy') MV.legacy = {};
+      redrawGraph();
+      return;
+    }
     if(V3.mode === 'world'){
       WMAP.k = 1; WMAP.x = 0; WMAP.y = 0;
       wpaint();
@@ -2896,8 +2909,45 @@
       return;
     }
     MAP.k = 1; MAP.x = 0; MAP.y = 0;
+    if(Object.keys(MV.map).length){ MV.map = {}; redrawGraph(); return; }
     applyView(MAP.svg);
   }
+  /* WHERE THE READER LEFT THINGS. One company at a time: moving to another
+     company starts clean, RESET puts the view on screen back. */
+  var MV = {of:'', map:{}, legacy:{}, view:{legacy:null, chord:null, sankey:null}};
+  function mvFor(row){
+    var id = row ? row.ex + ':' + rowTicker(row) : '';
+    if(MV.of !== id) MV = {of:id, map:{}, legacy:{}, view:{legacy:null, chord:null, sankey:null}};
+  }
+  /* press, move, let go. A press that never moves stays a click. */
+  function dragOn(el, start, move, done){
+    el.addEventListener('pointerdown', function(ev){
+      if(ev.button) return;
+      var st = start(ev);
+      if(!st) return;
+      ev.stopPropagation();
+      var x = ev.clientX, y = ev.clientY, on = false;
+      function mv(e){
+        var dx = e.clientX - x, dy = e.clientY - y;
+        if(!on && Math.abs(dx) + Math.abs(dy) < 4) return;
+        on = true; e.preventDefault(); document.body.classList.add('mving'); move(st, dx, dy, e);
+      }
+      function up(){
+        document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up);
+        document.removeEventListener('pointercancel', up); document.body.classList.remove('mving');
+        if(on){
+          /* the click the browser fires after a drag is not a choice */
+          var eat = function(e){ e.stopPropagation(); e.preventDefault(); };
+          document.addEventListener('click', eat, true);
+          setTimeout(function(){ document.removeEventListener('click', eat, true); }, 0);
+        }
+        if(done) done(st, on);
+      }
+      document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up);
+      document.addEventListener('pointercancel', up);
+    });
+  }
+  function zkSay(k){ var z = document.getElementById('zk'); if(z) z.textContent = k.toFixed(1) + 'x'; }
   var PAN_WIRED = false;
   function wirePan(svg){
     if(!PAN_WIRED){
@@ -2994,6 +3044,20 @@
     Array.prototype.forEach.call(svg.querySelectorAll('.nd'), function(el){
       var key = el.getAttribute('data-k') || '';
       var cl = el.getAttribute('data-cl') || '';
+      /* pull a name anywhere: its mark, its label and its light move together.
+         The company itself carries the whole map with it. */
+      var it = key.indexOf('C:') === 0 ? null : findNode(key), tx = 0, ty = 0;
+      if(it && it.x != null) dragOn(el, function(){ return {x:it.x, y:it.y, tx:tx, ty:ty}; }, function(st, dx, dy){
+        dx /= MAP.k; dy /= MAP.k;
+        it.x = st.x + dx; it.y = st.y + dy; tx = st.tx + dx; ty = st.ty + dy;
+        el.setAttribute('transform', 'translate(' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ')');
+        if(GLW.sc && G.model) GLW.sc.wires = null, glRadialSet(G.model, GLW.sc);
+      }, function(st, on){
+        if(!on) return;
+        var o = MV.map[key] || [0, 0];
+        MV.map[key] = [o[0] + it.x - st.x, o[1] + it.y - st.y];
+      });
+      if(it) el.addEventListener('mousedown', function(ev){ ev.stopPropagation(); MAP.moved = false; });
       el.addEventListener('mouseenter', function(){ hoverNode(svg, key); });
       el.addEventListener('mouseleave', function(){ clearHover(svg); });
       el.addEventListener('click', function(ev){
@@ -4552,7 +4616,7 @@
     });
     var hp = document.getElementById('c_hop');
     if(hp) hp.style.display = (!G.grp && V3.mode === 'sankey') ? 'none' : '';
-    var graphy = !G.grp && (V3.mode === 'map' || V3.mode === 'helio' || V3.mode === 'world');
+    var graphy = !G.grp && V3.mode !== 'table';
     ['zout', 'zin', 'zrst', 'zk'].forEach(function(id){
       var e = document.getElementById(id);
       if(e) e.style.display = graphy ? '' : 'none';
@@ -4565,7 +4629,7 @@
       lb.setAttribute('aria-pressed', V3.labels === false ? 'false' : 'true');
     }
     var zk = document.getElementById('zk');
-    if(zk) zk.textContent = (V3.on ? V3.zoom : (V3.mode === 'world' ? WMAP.k : MAP.k)).toFixed(1) + 'x';
+    if(zk) zk.textContent = (V3.on ? V3.zoom : V3.mode === 'world' ? WMAP.k : MV.view[V3.mode] ? MV.view[V3.mode].k : MAP.k).toFixed(1) + 'x';
   }
   /* SEVEN WAYS TO READ ONE RECORD.
      The panel had two, the flat ring and the sphere, and both are pictures.
@@ -4729,9 +4793,23 @@
   var BOARDS = {}, SHUT = {};
   try{ SHUT = JSON.parse(localStorage.getItem('mx.net.shut') || '{}') || {}; }catch(e){ SHUT = {}; }
   var NOB = {};
+  var GAT = {};
   function glass(id, title, count, body){
     var el = document.getElementById(id);
     if(!el) return;
+    function sit(){ var o = GAT[id]; el.style.transform = o ? 'translate(' + o[0] + 'px,' + o[1] + 'px)' : ''; }
+    sit();
+    if(!el.__mv){
+      el.__mv = 1;
+      dragOn(el, function(ev){
+        if(!ev.target.closest('.gh')) return null;
+        var o = GAT[id] || [0, 0], a = el.getBoundingClientRect(), b = document.getElementById('c_rel').getBoundingClientRect();
+        return {o:o, l:b.left - a.left, r:b.right - a.right, t:b.top - a.top, b:b.bottom - a.bottom};
+      }, function(st, dx, dy){
+        GAT[id] = [st.o[0] + Math.max(st.l, Math.min(st.r, dx)), st.o[1] + Math.max(st.t, Math.min(st.b, dy))];
+        sit();
+      });
+    }
     /* in a small window both start folded, so the map is not buried */
     var small = window.innerWidth < 620 || window.innerHeight < 430;
     var shut = SHUT[id] == null ? small : !!SHUT[id];
@@ -4948,7 +5026,7 @@
     });
   }
 
-  function glRadial(m, wrap){
+  function glRadialSet(m, sc){
     var g = m.geo, W = [], D = [{x:g.cx, y:g.cy, r:g.rC * 2.05, c:'#33e29a', a:.6}];
     m.edges.forEach(function(e){
       var a = nodePos(m, e.a), b = nodePos(m, e.b);
@@ -4962,7 +5040,11 @@
       D.push({x:it.x, y:it.y, r:it.r * (logoFor(it) ? 3.5 : 1.9), c:it.colour || GREY, k:it.key,
               a:G.law && it.st === 'off' ? .35 : 1});
     });
-    glMount(wrap, {wires:W, dots:D, view:function(){ return [MAP.k, MAP.x, MAP.y]; }});
+    sc.wires = W; sc.dots = D;
+    return sc;
+  }
+  function glRadial(m, wrap){
+    glMount(wrap, glRadialSet(m, {view:function(){ return [MAP.k, MAP.x, MAP.y]; }}));
   }
 
   /* ---------- SANKEY: THE FILM'S OPENING FRAME, ON THIS COMPANY --------
@@ -5009,9 +5091,10 @@
     (m.cats || []).forEach(function(c){ byK[c.k] = c; });
     GSK_ORD.forEach(function(k){ ((byK[k] || {}).items || []).forEach(function(it){ IN.push(it); }); });
     if(!IN.length) return '<div class="av"><p class="none">no record available</p></div>';
-    var x0 = 14, y0 = 12, lw = w < 560 ? Math.round(w * .46) : Math.min(350, Math.round(w * .31));
-    var rh = 23, top = y0 + 24, lh = Math.min(IN.length * rh, hh - top - 8);
-    var hub = [x0 + lw + Math.max(36, w * .072), top + lh * .56];
+    var SV = MV.view.sankey || (MV.view.sankey = {k:1, yaw:0, pit:0, hx:0, hy:0, cx:0, cy:0, lx:0, ly:0});
+    var x0 = 14 + SV.lx, y0 = 12 + SV.ly, lw = w < 560 ? Math.round(w * .46) : Math.min(350, Math.round(w * .31));
+    var rh = 23, top = y0 + 24, lh = Math.min(IN.length * rh, hh - 44);
+    var hub = [14 + lw + Math.max(36, w * .072) + SV.hx, 36 + lh * .56 + SV.hy], h0 = [hub[0] - SV.hx, hub[1] - SV.hy];
     var o = '<div class="gsk' + (w < 760 ? ' nw' : '') + '"><div class="gsk-h" style="left:' + (x0 + 6) + 'px;top:' + y0 + 'px">' + t(m.centre.tk) +
             ' LINKS ' + IN.length + '</div><div class="gsk-l" style="left:' + x0 + 'px;top:' + top + 'px;width:' + lw + 'px;height:' + lh + 'px">';
     IN.forEach(function(it, i){
@@ -5020,7 +5103,7 @@
     });
     o += '</div><div class="gsk-c gsk-hub" style="left:' + hub[0].toFixed(0) + 'px;top:' + (hub[1] + 25).toFixed(0) + 'px"><b>' + t(m.centre.tk) + '</b></div>' +
          '<div class="gsk-names"></div><div class="gsk-t"></div></div>';
-    G.gsk = {IN:IN, hub:hub, top:top, lh:lh, rh:rh, x1:x0 + lw, w:w, h:hh, pin:-1, mx:-999, my:-999, ex:m.ex, tk:m.tk, name:m.centre.name};
+    G.gsk = {V:SV, h0:h0, lw:lw, IN:IN, hub:hub, top:top, lh:lh, rh:rh, x1:x0 + lw, w:w, h:hh, pin:-1, mx:-999, my:-999, ex:m.ex, tk:m.tk, name:m.centre.name};
     return o;
   }
   function wireSankey(wrap){
@@ -5028,7 +5111,7 @@
     if(!S || !root) return;
     var list = root.querySelector('.gsk-l'), rows = root.querySelectorAll('.gsk-r[data-i]');
     var tip = root.querySelector('.gsk-t'), names = root.querySelector('.gsk-names');
-    var H = S.hub, left = H[0] + 24, AW = S.w - left - 8, AH = S.h - 12, sc = Math.min(AH * 1.15, AW * 1.05);
+    var SV = S.V, H = S.hub, left = S.h0[0] + 24, AW = S.w - left - 8, AH = S.h - 12, sc = Math.min(AH * 1.15, AW * 1.05);
     var lit = -2, link = null, chips = {}, over = false, step0 = 0, sel = -1;
     function io3(x){ return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; }
     function pr(a, b, v){ return Math.max(0, Math.min(1, (v - a) / (b - a))); }
@@ -5083,12 +5166,14 @@
         goal = S.to[act];
         var rot = {}, topY = {};
         Object.keys(GSK_AT).forEach(function(ex, k){
-          var a = Math.sin(tm * .16 + k * 1.3) * .22 - .1;
-          rot[ex] = [Math.cos(a), Math.sin(a), left + GSK_AT[ex][0] * AW, 6 + GSK_AT[ex][1] * AH]; topY[ex] = 1e9;
+          var a = Math.sin(tm * .16 + k * 1.3) * .22 - .1 + SV.yaw;
+          rot[ex] = [Math.cos(a), Math.sin(a), left + GSK_AT[ex][0] * AW + SV.cx, 6 + GSK_AT[ex][1] * AH + SV.cy]; topY[ex] = 1e9;
         });
+        var cp = Math.cos(SV.pit), sp = Math.sin(SV.pit), sz = sc * SV.k;
         SKY.rows.forEach(function(r, i){
-          var o = rot[r[0]], X = r[4] * o[0] + r[6] * o[1], Z = -r[4] * o[1] + r[6] * o[0], f = 1 / (1 - Z * .22);
-          Q[i] = [o[2] + X * sc * f, o[3] - r[5] * sc * f, f];
+          var o = rot[r[0]], X = r[4] * o[0] + r[6] * o[1], Z0 = -r[4] * o[1] + r[6] * o[0];
+          var Y = r[5] * cp - Z0 * sp, Z = r[5] * sp + Z0 * cp, f = 1 / (1 - Z * .22);
+          Q[i] = [o[2] + X * sz * f, o[3] - Y * sz * f, f];
           if(Q[i][1] < topY[r[0]]) topY[r[0]] = Q[i][1];
         });
         /* the company to its own point in the market, where it is listed there */
@@ -5104,7 +5189,7 @@
           SKY.eg[k].forEach(function(e){ x.moveTo(Q[e[0]][0], Q[e[0]][1]); x.lineTo(Q[e[1]][0], Q[e[1]][1]); });
           x.stroke();
         });
-        var base = Math.max(7, Math.min(13, sc * .052));
+        var base = Math.max(7, Math.min(16, sc * SV.k * .052));
         SKY.rows.forEach(function(r, i){
           var q = Q[i], z = base * q[2] * (.8 + glHash(i + 9) * .6) * (1 + .12 * Math.sin(tm * 5 + i));
           if(link[i]) z *= 1.9;
@@ -5150,7 +5235,45 @@
         tip.style.left = Math.min(S.w - 230, Q[best][0] + 14) + 'px'; tip.style.top = Math.min(S.h - 44, Q[best][1] + 12) + 'px';
         if(tip.__t !== tx){ tip.__t = tx; tx = tx.split('|'); tip.innerHTML = '<b>' + t(tx[0]) + '</b><span>' + t(tx[1]) + '</span>'; }
       } else tip.style.display = 'none';
+      S.best = best; root.style.cursor = best != null ? 'pointer' : '';
     }
+    /* every piece moves: the list by its heading, the company by its tag, the
+       market by its own tag, and the market turns when it is pulled */
+    var head = root.querySelector('.gsk-h'), tag = root.querySelector('.gsk-hub');
+    function seat(){
+      S.top = 36 + SV.ly; S.x1 = 14 + SV.lx + S.lw; H[0] = S.h0[0] + SV.hx; H[1] = S.h0[1] + SV.hy;
+      head.style.left = (20 + SV.lx) + 'px'; head.style.top = (12 + SV.ly) + 'px';
+      list.style.left = (14 + SV.lx) + 'px'; list.style.top = S.top + 'px';
+      tag.style.left = H[0] + 'px'; tag.style.top = (H[1] + 25) + 'px';
+    }
+    dragOn(head, function(){ return [SV.lx, SV.ly]; }, function(st, dx, dy){ SV.lx = st[0] + dx; SV.ly = st[1] + dy; seat(); });
+    dragOn(list, function(){ return [list.scrollTop, SV.lx, SV.ly]; }, function(st, dx, dy, e){
+      /* along the list scrolls it, across it carries the list away */
+      if(st[3] == null) st[3] = Math.abs(dx) > Math.abs(dy) ? 1 : 0;
+      if(st[3]){ SV.lx = st[1] + dx; SV.ly = st[2] + dy; seat(); } else list.scrollTop = st[0] - dy;
+    });
+    dragOn(tag, function(){ return [SV.hx, SV.hy]; }, function(st, dx, dy){ SV.hx = st[0] + dx; SV.hy = st[1] + dy; seat(); });
+    dragOn(root, function(ev){
+      var r = root.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      if(Math.abs(x - H[0]) < 22 && Math.abs(y - H[1]) < 22) return [1, SV.hx, SV.hy];
+      if(ev.target.closest && ev.target.closest('.gsk-c')) return [2, SV.cx, SV.cy];
+      return [0, SV.yaw, SV.pit];
+    }, function(st, dx, dy){
+      if(st[0] === 1){ SV.hx = st[1] + dx; SV.hy = st[2] + dy; seat(); }
+      else if(st[0] === 2){ SV.cx = st[1] + dx; SV.cy = st[2] + dy; }
+      else { SV.yaw = st[1] + dx * .008; SV.pit = Math.max(-1.3, Math.min(1.3, st[2] + dy * .008)); }
+    });
+    root.addEventListener('click', function(ev){
+      if(ev.target.closest('.gsk-l') || S.best == null || !SKY) return;
+      var r = SKY.rows[S.best], to = findRow(r[1], r[0]);
+      if(to) pick(to);                       /* a share pressed opens its own network */
+    });
+    function zoomS(f){ SV.k = Math.max(.5, Math.min(4, SV.k * f)); zkSay(SV.k); }
+    VZ.sankey = zoomS; zkSay(SV.k);
+    root.addEventListener('wheel', function(ev){
+      if(ev.target.closest('.gsk-l')) return;
+      ev.preventDefault(); zoomS(ev.deltaY < 0 ? 1.12 : 1 / 1.12);
+    }, {passive:false});
     root.addEventListener('pointermove', function(ev){
       var r = root.getBoundingClientRect(); S.mx = ev.clientX - r.left; S.my = ev.clientY - r.top;
     });
@@ -5293,18 +5416,39 @@
   function wireLegacy(wrap){
     var root = wrap.querySelector('.lg-in'), svg = wrap.querySelector('.lg-wires');
     if(!root || !svg) return;
-    var rb = root.getBoundingClientRect();
     var hub = root.querySelector('.lg-hub');
     if(!hub) return;
-    var hb = hub.getBoundingClientRect();
-    var hx = hb.left - rb.left + hb.width / 2, hy = hb.top - rb.top + hb.height / 2;
-    var o = '', W = Math.round(rb.width), H = Math.round(rb.height), GW = [], GD = [];
+    var box = root.parentNode, V = MV.view.legacy, own = MV.legacy;
+    function nameOf(el){ return el === hub ? 'hub' : el.getAttribute('data-k') || ('+' + el.parentNode.getAttribute('data-k')); }
+    var parts = [hub].concat(Array.prototype.slice.call(root.querySelectorAll('.lg-c')));
+    function seat(el){ var o = own[nameOf(el)]; el.style.transform = o ? 'translate(' + o[0] + 'px,' + o[1] + 'px)' : ''; }
+    parts.forEach(seat);
+    if(!V){
+      /* the whole picture first: shrunk to fit, never past legible */
+      var fit = Math.min(1, (box.clientWidth - 20) / root.offsetWidth, (box.clientHeight - 20) / root.offsetHeight);
+      fit = Math.max(.6, fit);
+      V = MV.view.legacy = {k:fit, x:Math.max(10, (box.clientWidth - root.offsetWidth * fit) / 2), y:10};
+    }
+    function place(){ root.style.transform = 'translate(' + V.x + 'px,' + V.y + 'px) scale(' + V.k + ')'; zkSay(V.k); }
+    function zoomL(f, mx, my){
+      var k = Math.max(.35, Math.min(3, V.k * f)); if(mx == null){ mx = box.clientWidth / 2; my = box.clientHeight / 2; }
+      V.x = mx - (mx - V.x) * k / V.k; V.y = my - (my - V.y) * k / V.k; V.k = k; place();
+    }
+    VZ.legacy = zoomL; place();
+    function lines(){
+    var rb = root.getBoundingClientRect(), z = V.k;
+    function R(e){ var b = e.getBoundingClientRect(); return {left:(b.left - rb.left) / z, right:(b.right - rb.left) / z, top:(b.top - rb.top) / z,
+      bottom:(b.bottom - rb.top) / z, width:b.width / z, height:b.height / z}; }
+    var hb = R(hub);
+    var hx = hb.left + hb.width / 2, hy = hb.top + hb.height / 2;
+    var o = '', W = root.offsetWidth, H = root.offsetHeight, GW = [], GD = [];
     Array.prototype.forEach.call(root.querySelectorAll('.lg-grp'), function(g){
       var k = g.getAttribute('data-k'), col = catColour(k);
       var cards = g.querySelectorAll('.lg-c');
       if(!cards.length) return;
-      var gb = g.getBoundingClientRect();
-      var gx = gb.left - rb.left + gb.width / 2, gy = gb.top - rb.top + gb.height / 2;
+      /* the middle of the cards as they stand now, wherever they were left */
+      var gx = 0, gy = 0;
+      Array.prototype.forEach.call(cards, function(cd){ var q = R(cd); gx += (q.left + q.right) / 2 / cards.length; gy += (q.top + q.bottom) / 2 / cards.length; });
       /* the junction sits between the group and the hub, on the line
          joining them, which is where Godel puts its count */
       var jx = gx + (hx - gx) * 0.55, jy = gy + (hy - gy) * 0.55;
@@ -5313,11 +5457,11 @@
       var push = Math.max(Math.abs(dx) / halfW, Math.abs(dy) / halfH);
       if(push < 1 && push > 0){ jx = hx + dx / push; jy = hy + dy / push; }
       Array.prototype.forEach.call(cards, function(cd){
-        var b = cd.getBoundingClientRect();
-        var sx = b.left - rb.left + b.width / 2, sy = b.top - rb.top + b.height / 2;
+        var b = R(cd);
+        var sx = b.left + b.width / 2, sy = b.top + b.height / 2;
         /* leave from the edge of the card that faces the hub */
-        if(Math.abs(hx - sx) > Math.abs(hy - sy)) sx = (hx > sx ? b.right : b.left) - rb.left;
-        else sy = (hy > sy ? b.bottom : b.top) - rb.top;
+        if(Math.abs(hx - sx) > Math.abs(hy - sy)) sx = (hx > sx ? b.right : b.left);
+        else sy = (hy > sy ? b.bottom : b.top);
         GW.push({p:[sx, sy, (sx + jx) / 2, sy, (sx + jx) / 2, (sy + jy) / 2, jx, jy], c:col, k:cd.getAttribute('data-k') || ''});
         GD.push({x:sx, y:sy, r:7, c:col});
         o += '<path d="M' + sx.toFixed(1) + ' ' + sy.toFixed(1) +
@@ -5334,7 +5478,7 @@
       (G.model && G.model.cats || []).forEach(function(x){ if(x.k === k) cc = x; });
       var n = cc ? (cc.items || []).length : cards.length;
       o += '<text x="' + jx.toFixed(1) + '" y="' + (jy - 8).toFixed(1) +
-           '" fill="#aeafb2" font-size="9" text-anchor="middle">' + n + ' ' +
+           '" fill="#aeafb2" font-size="9" text-anchor="middle" data-grp="' + t(k) + '">' + n + ' ' +
            t(catDef(k).n.toLowerCase()) + '</text>';
     });
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
@@ -5342,7 +5486,30 @@
     svg.setAttribute('height', H);
     svg.innerHTML = o;
     GD.push({x:hx, y:hy, r:hb.width * .8, c:'#33e29a', a:0});
-    glMount(root, {wires:GW, dots:GD}); glHover(root);
+    return {wires:GW, dots:GD};
+    }
+    var sc = lines();
+    glMount(root, sc); glHover(root);
+    var due = 0;
+    function again(){ if(due) return; due = requestAnimationFrame(function(){ due = 0; var n = lines(); sc.wires = n.wires; sc.dots = n.dots; }); }
+    function pull(list){
+      return list.map(function(el){ var o = own[nameOf(el)] || [0, 0]; return [el, o[0], o[1]]; });
+    }
+    function push(st, dx, dy){
+      st.forEach(function(p){ own[nameOf(p[0])] = [p[1] + dx / V.k, p[2] + dy / V.k]; seat(p[0]); });
+      again();
+    }
+    parts.forEach(function(el){ dragOn(el, function(){ el.style.zIndex = 5; return pull([el]); }, push); });
+    /* the count on an arm is the handle for the whole arm */
+    dragOn(svg, function(ev){
+      var k = ev.target.getAttribute && ev.target.getAttribute('data-grp'), g = k && root.querySelector('.lg-grp[data-k="' + k + '"]');
+      return g ? pull(Array.prototype.slice.call(g.querySelectorAll('.lg-c'))) : null;
+    }, push);
+    dragOn(box, function(){ return {x:V.x, y:V.y}; }, function(st, dx, dy){ V.x = st.x + dx; V.y = st.y + dy; place(); });
+    box.addEventListener('wheel', function(ev){
+      ev.preventDefault(); var r = box.getBoundingClientRect();
+      zoomL(ev.deltaY < 0 ? 1.12 : 1 / 1.12, ev.clientX - r.left, ev.clientY - r.top);
+    }, {passive:false});
     /* the dashed card is the way to the rest of the record */
     Array.prototype.forEach.call(root.querySelectorAll('[data-more]'), function(b){
       b.addEventListener('click', function(){ setViewMode('table'); });
@@ -5807,8 +5974,9 @@
     });
     if(!rows.length) return '<div class="av"><p class="none">no record available</p></div>';
 
-    var cx0 = w / 2, cy0 = hh / 2;
-    var R = Math.max(50, Math.min(w, hh) * 0.31), TH = 2;
+    var CV = MV.view.chord || (MV.view.chord = {k:1, x:0, y:0, a:0});
+    var cx0 = w / 2 + CV.x, cy0 = hh / 2 + CV.y;
+    var R = Math.max(50, Math.min(w, hh) * 0.31) * CV.k, TH = 2;
     var HUB = Math.PI * 0.5;                    /* a quarter of the ring */
     var GAP = 0.012, n = rows.length;
     var span = (Math.PI * 2 - HUB - GAP * (n + 1)) / n;
@@ -5838,7 +6006,7 @@
         ' Z" fill="' + t(col) + '" opacity="' + op + '" stroke="none"/>';
     }
     /* the company arc, centred on the right of the ring as Godel sets it */
-    var hubA = -HUB / 2, hubB = HUB / 2;
+    var hubA = -HUB / 2 + CV.a, hubB = HUB / 2 + CV.a;
     var o = '', a = hubB + GAP;
     var hubStep = HUB / n;
     G.chd = {cx:cx0, cy:cy0, rows:[]};
@@ -5852,7 +6020,7 @@
       o += band(a1, a2, R, col, r.more ? '.25' : '.4');
       /* the name, set along the radius outside the ring */
       var mid = (a1 + a2) / 2, lp = P(mid, R + 14);
-      var deg = mid * 180 / Math.PI, flip = (mid > Math.PI / 2 || mid < -Math.PI / 2);
+      var deg = mid * 180 / Math.PI, flip = Math.cos(mid) < 0;
       o += '<text x="' + lp[0].toFixed(1) + '" y="' + lp[1].toFixed(1) + '" fill="' +
            (r.more ? '#6f7a76' : '#9aa4a0') + '" font-size="9" ' +
            'transform="rotate(' + (flip ? deg + 180 : deg).toFixed(1) + ' ' +
@@ -5863,12 +6031,37 @@
     });
     var cn = m.centre || {};
     o += band(hubA, hubB, R, '#33e29a', '.7');
-    var hp = P(0, R + 18);
+    var hp = P(CV.a, R + 18);
     o += '<text x="' + hp[0].toFixed(1) + '" y="' + hp[1].toFixed(1) + '" fill="#f4f8f6" ' +
-         'font-size="11" font-weight="700" dominant-baseline="middle">' +
+         'font-size="11" font-weight="700" dominant-baseline="middle" text-anchor="' + (Math.cos(CV.a) < -.2 ? 'end' : Math.cos(CV.a) < .2 ? 'middle' : 'start') + '">' +
          t(cn.name || cn.tk || '') + '</text>';
     return '<svg class="gsvg" viewBox="0 0 ' + w + ' ' + hh + '" width="' + w +
            '" height="' + hh + '">' + o + '</svg>';
+  }
+
+  /* the ring turns by its rim and moves by its middle */
+  function wireChord(m, wrap, w, hh){
+    var V = MV.view.chord, due = 0;
+    function put(){
+      wrap.innerHTML = viewChord(m, w, hh); glChord(m, wrap, w, hh); glHover(wrap); wireAlt(wrap); zkSay(V.k);
+    }
+    function again(){ if(!due) due = requestAnimationFrame(function(){ due = 0; put(); }); }
+    VZ.chord = function(f){ V.k = Math.max(.5, Math.min(4, V.k * f)); again(); };
+    zkSay(V.k);
+    if(wrap.__chord){ wrap.__chord.v = V; wrap.__chord.again = again; wrap.__chord.w = w; wrap.__chord.h = hh; return; }
+    var C = wrap.__chord = {v:V, again:again, w:w, h:hh};
+    function live(){ return V3.mode === 'chord' && !G.grp; }
+    dragOn(wrap, function(ev){
+      if(!live()) return null;
+      var r = wrap.getBoundingClientRect(), v = C.v, cx = r.left + C.w / 2 + v.x, cy = r.top + C.h / 2 + v.y;
+      var dx = ev.clientX - cx, dy = ev.clientY - cy, rim = Math.sqrt(dx * dx + dy * dy) > Math.min(C.w, C.h) * .31 * v.k * .8;
+      return {rim:rim, cx:cx, cy:cy, a0:Math.atan2(dy, dx), a:v.a, x:v.x, y:v.y};
+    }, function(st, dx, dy, e){
+      if(st.rim) C.v.a = st.a + Math.atan2(e.clientY - st.cy, e.clientX - st.cx) - st.a0;
+      else { C.v.x = st.x + dx; C.v.y = st.y + dy; }
+      C.again();
+    });
+    wrap.addEventListener('wheel', function(ev){ if(!live()) return; ev.preventDefault(); VZ.chord(ev.deltaY < 0 ? 1.12 : 1 / 1.12); }, {passive:false});
   }
 
   function renderMap(box){
@@ -5920,7 +6113,7 @@
         else if(V3.mode === 'legacy') wireLegacy(wrap);
         else if(V3.mode === 'world'){ wireWorld(wrap); glWorld(wrap); }
         else if(V3.mode === 'sankey') wireSankey(wrap);
-        else if(V3.mode === 'chord'){ glChord(m, wrap, w, hh); glHover(wrap); }
+        else if(V3.mode === 'chord'){ glChord(m, wrap, w, hh); glHover(wrap); wireChord(m, wrap, w, hh); }
         wireAlt(wrap);
         meta('rel', headerMeta(m) + ' | ' + V3.mode.toUpperCase() +
              ', EVERY RECORD AVAILABLE IS LISTED');
@@ -5958,6 +6151,10 @@
         return;
       }
       layoutRadial(m, w, hh);
+      m.ring1.concat(m.ring2).forEach(function(it){
+        var o = MV.map[it.key];
+        if(o && it.x != null){ it.x += o[0]; it.y += o[1]; }
+      });
       trans(m);
       G.tm = m.tm;
       wrap.innerHTML = '<svg class="gsvg" viewBox="0 0 ' + w + ' ' + hh + '" width="' + w +
@@ -5995,6 +6192,7 @@
     }
   }
   function drawRel(box, row, relFile, rec){
+    mvFor(row);
     G.row = row;
     G.rec = rec;
     G.settled = false;
