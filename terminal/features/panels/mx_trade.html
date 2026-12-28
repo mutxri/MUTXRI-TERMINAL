@@ -44,6 +44,11 @@
       price, or at the open when the session gaps through it; a stop fills at
       its price, or at the open when it gaps past. Sessions the page was not
       open for are replayed from the daily history where it exists (JSE, EGX).
+    * an order placed while the exchange is shut WAITS FOR THE OPEN (owner, 2026-12-29).
+      It belongs to the next session: a market order takes that session's opening
+      price, or the first price published where the board prints no open, and a
+      limit joins the reader's bids or asks when the bell goes. It never fills on
+      a price from before that session.
     * DAY orders expire after one session; GTC orders carry over
     * cash and shares are reserved for working orders (buying power)
 
@@ -51,7 +56,7 @@
   licence and a real execution venue, nothing here may look like a live order.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261229005748';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229005748';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229015947';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229015947';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - TRADE (PAPER)</title>
@@ -229,6 +234,7 @@
   .tag{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.06em;padding:1px 6px;
        border-radius:0;border:1px solid var(--line2);color:var(--tx2);}
   .tag.WORKING{border-color:#5aa9f8;color:#5aa9f8;}
+  .tag.QUEUED{border-color:#f5c542;color:#f5c542;}
   .tag.FILLED{border-color:rgba(51,226,154,.5);color:var(--up);}
   .tag.REJECTED{border-color:rgba(248,113,113,.5);color:var(--down);}
   .tag.CANCELLED,.tag.EXPIRED{color:var(--tx3);}
@@ -497,7 +503,7 @@
   </section>
 </div>
 
-<script src="_fresh.js?v=20261229005748"></script>
+<script src="_fresh.js?v=20261229015947"></script>
 <script>
 (function(){
   var Q = new URLSearchParams(location.search);
@@ -523,6 +529,7 @@
   })();
   var ORDER = (Q.get("order") || "").toUpperCase();   // SIDE:TICKER:QTY from the command line
   var KEY = "mx_paper_v1";
+  var mktDay = "";                         // the day the board last spoke for
   var POLL_MS = 5 * 60 * 1000;
 
   // ---- BONDS AND DERIVATIVES as paper-tradeable instruments ----------------
@@ -1082,6 +1089,8 @@
       var rawAsOf = mkt && mkt.asOf ? String(mkt.asOf) : "";
       var st = /\b(open|closed)\b/i.exec(rawAsOf);
       if(st) mktState = st[1].toLowerCase();
+      var sd = /(\d{2})\/(\d{2})\/(\d{4})/.exec(rawAsOf), si = /\d{4}-\d{2}-\d{2}/.exec(rawAsOf);
+      mktDay = sd ? sd[3] + "-" + sd[2] + "-" + sd[1] : si ? si[0] : "";
       var when = mkt && mkt.asOf ? String(mkt.asOf).slice(0, 10) : "";
       if(isDate(when)) asOf = when;
       rows.forEach(function(r){
@@ -1186,6 +1195,7 @@
   // ---------------- orders ----------------
   function reservedCash(a){
     return a.working.reduce(function(s, o){
+      if(o.hold != null) return s + o.hold;          // waiting for the open: what the ticket showed it would take
       return o.side === "BUY" ? s + o.qty * (o.lmt != null ? o.lmt : (o.stp != null ? o.stp : 0)) : s; }, 0);
   }
   function reservedQty(a, t){
@@ -1270,6 +1280,10 @@
     var hi = s.high != null ? s.high : s.price, lo = s.low != null ? s.low : s.price;
     if(hi == null || lo == null) return null;
     var buy = o.side === "BUY";
+    if(o.type === "MKT") return s.open != null ? s.open : s.price;
+    // the board that prints no open: an order that was already waiting takes the first
+    // price seen when that is better than its limit, never the worse limit itself
+    if(o.goes && s.open == null) s = {date: s.date, open: s.price, high: hi, low: lo, price: s.price};
     if(o.type === "LMT"){
       if(!(buy ? lo <= o.lmt : hi >= o.lmt)) return null;
       return (s.open != null && (buy ? s.open < o.lmt : s.open > o.lmt)) ? s.open : o.lmt;   // gapped through: the open
@@ -1310,6 +1324,7 @@
         events.forEach(function(ev){
           var o = ev.o, s = ev.s;
           if(closed[o.id] || s.date <= o.session) return;
+          var live = sessionOpen() && s.date === (exchangeTime() || {}).date;   // that session is still trading
           var px = trigger(o, s);
           if(px === "TRIGGERED"){ o.type = "LMT"; o.note = "stop reached " + s.date + ", now a limit"; px = null; }
           if(px != null){
@@ -1323,6 +1338,7 @@
             }
             return;
           }
+          if(live) return;                                      // a day order has the whole day
           if(o.tif === "DAY"){
             o.status = "EXPIRED"; o.close = s.date; o.done = Date.now(); a.orders.unshift(o); closed[o.id] = true;
             notes.push(describe(o) + " expired unfilled after the " + s.date + " session");
@@ -1487,7 +1503,9 @@
     $("nWork").textContent = a.working.length;
     $("nDone").textContent = went;
     $("nNot").textContent = a.orders.length - went;
-    $("vEx").textContent = EX + (sessionOpen() ? " OPEN" : " CLOSED");
+    var isOpen = sessionOpen();
+    $("vEx").textContent = EX + (isOpen ? " OPEN" : opening() ? " OPENING" : preMarket() ? " PRE-MARKET, OPENS " + fmtClock(HOURS[EX].open) : HOURS[EX] ? " CLOSED, OPENS " + openText(nextSession()).toUpperCase() : " CLOSED");
+    goText();
 
     $("working").innerHTML = a.working.length
       ? "<div class='tablewrap'><table><tr><th>PLACED</th><th>SIDE</th><th>SECURITY</th><th>QTY</th><th>TYPE</th><th>STOP</th>" +
@@ -1499,7 +1517,7 @@
                  "<td>" + (o.type === "STP" || o.type === "STPLMT" ? fmt(o.stp) : "-") + "</td>" +
                  "<td>" + (o.type === "LMT" || o.type === "STPLMT" ? fmt(o.lmt) : "-") + "</td>" +
                  "<td>" + esc(o.tif) + "</td><td>" + fmt(lastOf(o.sym)) + "</td>" +
-                 "<td><span class='tag WORKING'>IN PROGRESS</span>" + (o.note ? " <span class='dim'>" + esc(o.note) + "</span>" : "") + "</td>" +
+                 "<td>" + (waiting(o) ? "<span class='tag QUEUED'>WAITING FOR THE OPEN</span> <span class='dim'>" + openText(o.goes) + "</span>" : "<span class='tag WORKING'>IN PROGRESS</span>") + (o.note ? " <span class='dim'>" + esc(o.note) + "</span>" : "") + "</td>" +
                  "<td><button type='button' class='cxl' data-cancel='" + o.id + "'>CANCEL</button></td></tr>";
         }).join("") + "</table></div>"
       : "<div class='empty'>Nothing waiting.</div>";
@@ -1833,10 +1851,11 @@
     // the account for this board is all[EX]. Reading .working straight off the
     // wrapper finds undefined and draws an empty ladder over a book that has
     // orders in it, which is exactly what it did on first test.
-    var a = load()[EX] || {}, out = {bids: [], asks: [], armed: 0, armedQty: 0, other: 0};
+    var a = load()[EX] || {}, out = {bids: [], asks: [], armed: 0, armedQty: 0, other: 0, wait: []};
     var byPx = {BUY: {}, SELL: {}};
     (a.working || []).forEach(function(o){
       if(String(o.sym || "").toUpperCase() !== String(sym || "").toUpperCase()) return;
+      if(waiting(o)){ out.wait.push(o); return; }          // on the book only once the market opens
       if(o.type === "STP" || o.type === "STPLMT"){
         out.armed++; out.armedQty += (o.qty || 0); return;
       }
@@ -1887,6 +1906,14 @@
       col("b", "MY BIDS \u00b7 BUY LIMITS RESTING", L.bids, "None") +
       col("a", "MY ASKS \u00b7 SELL LIMITS RESTING", L.asks, "None") +
       "</div>";
+    if(L.wait.length){
+      html += "<div class='mybk-h' style='color:#f5c542'>WAITING FOR THE OPEN \u00b7 " + openText(L.wait[0].goes).toUpperCase() + "</div>" +
+        L.wait.map(function(o){
+          return "<div class='mybk-lvl " + (o.side === "BUY" ? "b" : "a") + "'><span class='mybk-px'>" + o.side + " " +
+            (o.type === "MKT" ? "AT THE OPEN" : esc(cur) + " " + fmt(o.lmt != null ? o.lmt : o.stp, 2)) + "</span><span class='mybk-q'>" + fmt(o.ct || o.qty, 0) +
+            "</span><span class='mybk-n'>" + typeName(o).toLowerCase() + "</span></div>";
+        }).join("");
+    }
     var sum = [];
     if(L.bids.length && L.asks.length){
       var bb = L.bids[0].px, ba = L.asks[0].px, sp = ba - bb;
@@ -1979,7 +2006,7 @@
     if(px == null){ $("est").textContent = t + " has no price in the latest data"; return; }
     var dt = sessionOf(t), last = " · last " + fmt(px);
     var iq = quote(t), fq = iq && iq.cls === "DERIV", cts = n; if(fq) n = n * (iq.mult || 1);
-    if(type === "MKT") txt = side + " " + (fq ? fmt(cts, 0) + (cts === 1 ? " contract of " : " contracts of ") + iq.code : fmt(n, 0) + " " + t) + " at " + fmt(px) + (dt ? " (" + dt + ")" : "") + " = " + money(n * px);
+    if(type === "MKT") txt = side + " " + (fq ? fmt(cts, 0) + (cts === 1 ? " contract of " : " contracts of ") + iq.code : fmt(n, 0) + " " + t) + (sessionOpen() ? " at " + fmt(px) + (dt ? " (" + dt + ")" : "") : " at the open, last " + fmt(px)) + " = " + money(n * px);
     else if(type === "LMT") txt = lmt == null ? "Set a limit price" + last
                                               : side + " " + fmt(n, 0) + " " + t + " at " + fmt(lmt) + " or better = " + money(n * lmt) + last;
     else if(type === "STP") txt = stp == null ? "Set a stop price" + last
@@ -1998,6 +2025,10 @@
     $("est").textContent = txt;
   }
 
+  function goText(){
+    var b = $("go"), paper = !$("route") || $("route").value === "paper", w = paper && !sessionOpen() ? "QUEUE FOR OPEN" : "PLACE";
+    if(b && b.textContent !== w) b.textContent = w;
+  }
   function syncTicket(){
     var t = $("otype").value;
     $("lmt").hidden = !(t === "LMT" || t === "STPLMT");
@@ -2039,8 +2070,40 @@
     var off = (HOURS[EX] || {}).tz;
     if(off == null) return null;
     var d = new Date(), local = new Date(d.getTime() + off * 3600000);
-    return {day: local.getUTCDay(), mins: local.getUTCHours() * 60 + local.getUTCMinutes()};
+    return {day: local.getUTCDay(), mins: local.getUTCHours() * 60 + local.getUTCMinutes(), date: local.toISOString().slice(0, 10)};
   }
+  // Holidays the law fixes to a date. In Kenya and South Africa one that falls on a
+  // Sunday is kept on the Monday.
+  var HOLS = {NSE: ["01-01", "05-01", "06-01", "10-10", "10-20", "12-12", "12-25", "12-26"],
+              NGX: ["01-01", "05-01", "10-01", "12-25", "12-26"],
+              JSE: ["01-01", "03-21", "04-27", "05-01", "06-16", "08-09", "09-24", "12-16", "12-25", "12-26"]};
+  function dayPlus(date, k){ return new Date(Date.parse(date + "T00:00:00Z") + k * 86400000).toISOString().slice(0, 10); }
+  function tradingDay(date){
+    var h = HOURS[EX], l = HOLS[EX] || [], wd = new Date(date + "T00:00:00Z").getUTCDay();
+    if(!h || h.days.indexOf(wd) < 0 || l.indexOf(date.slice(5)) >= 0) return false;
+    return !(wd === 1 && (EX === "NSE" || EX === "JSE") && l.indexOf(dayPlus(date, -1).slice(5)) >= 0);
+  }
+  // the session an order placed now belongs to while the exchange is shut
+  function nextSession(){
+    var h = HOURS[EX], t = exchangeTime(), k = 0;
+    if(!h || !t) return "";
+    if(t.mins >= h.open && !opening()) k = 1;
+    while(k < 12 && !tradingDay(dayPlus(t.date, k))) k++;
+    return dayPlus(t.date, k);
+  }
+  function openText(date){
+    return new Date(date + "T00:00:00Z").toLocaleDateString("en-GB", {weekday: "short", day: "numeric", month: "short", timeZone: "UTC"}) + " " + fmtClock(HOURS[EX].open);
+  }
+  function waiting(o){
+    var t = o.goes ? exchangeTime() : null;
+    return !!(t && (t.date < o.goes || (t.date === o.goes && t.mins < HOURS[EX].open)));
+  }
+  // the first half hour, before the board has printed anything today
+  function opening(){
+    var h = HOURS[EX], t = exchangeTime();
+    return !!(h && t && mktState === "closed" && mktDay && mktDay < t.date && tradingDay(t.date) && t.mins >= h.open && t.mins < h.open + 30);
+  }
+  function preMarket(){ var h = HOURS[EX], t = exchangeTime(); return !!(h && t && t.mins < h.open && tradingDay(t.date)); }
   function fmtClock(mins){
     var hh = Math.floor(mins / 60), mm = mins % 60;
     return (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm;
@@ -2051,7 +2114,7 @@
     if(mktState === "closed") return false;    // the exchange's own word beats our table
     var t = exchangeTime();
     if(!t) return true;
-    if(h.days.indexOf(t.day) < 0) return false;
+    if(!tradingDay(t.date)) return false;
     return t.mins >= h.open && t.mins < h.close;
   }
   function sessionText(){
@@ -2106,8 +2169,8 @@
     // reports itself, but before the order exists: this account fills at prices the
     // exchange published, so an order placed at a shut market would fill against a
     // stale session and report a P&L that never happened.
-    if(!sessionOpen()) return say(EX + " is closed. " + sessionText() +
-      ".", true);
+    // Shut: the order is taken now and waits for the next session's open.
+    var goes = sessionOpen() ? "" : nextSession();
     var all = load(), a = all[EX], date = sessionOf(t), lots = n, word = fmt(n, 0) + " " + t, act = side;
     if(cls === "DERIV"){
       // the ticket is in contracts, the book is in units of the underlying. A
@@ -2118,7 +2181,8 @@
     }
     var o = {id: ++a.seq, t: Date.now(), side: act, sym: t, qty: n, type: type, tif: tif,
              ct: cls === "DERIV" ? lots : undefined, mult: cls === "DERIV" ? mul : undefined, lmt: (type === "LMT" || type === "STPLMT") ? lmt : null,
-             stp: (type === "STP" || type === "STPLMT") ? stp : null, session: date, cls: cls};
+             stp: (type === "STP" || type === "STPLMT") ? stp : null, session: goes ? dayPlus(goes, -1) : date, cls: cls};
+    if(goes) o.goes = goes;
     if(act === "SELL"){
       var free = ((a.positions[t] || {}).qty || 0) - reservedQty(a, t);
       if(free < n) return say("You have " + fmt(Math.max(free, 0) / (mul || 1), 0) + " " + t + " free to sell" +
@@ -2138,6 +2202,20 @@
     }
     var limitNow = o.lmt != null && (side === "BUY" ? px <= o.lmt : px >= o.lmt);
     var stopNow = o.stp != null && (side === "BUY" ? px >= o.stp : px <= o.stp);
+    if(goes){
+      var at = o.lmt != null ? o.lmt : (o.stp != null ? o.stp : px), fz = feesFor(EX, n * at, goes, t), fc = fz ? fz.total : 0;
+      if(act === "BUY" && cls !== "DERIV") o.hold = n * at + fc;
+      else if(cls === "DERIV"){
+        var was = ((a.positions[t] || {}).qty || 0), more = act === "BUY" ? Math.max(0, n - Math.max(0, -was)) : act === "SHORT" ? n : 0;
+        o.hold = more * at * FUT_MARGIN + fc;
+      }
+      var left = freeCash(a) - reservedCash(a);
+      if(o.hold > left + 1e-9) return say("Not enough buying power: " + money(o.hold) + " needed, " + money(left) + " free.", true);
+      a.working.push(o); save(all);
+      say("Waiting for the open, " + openText(goes) + ": " + act + " " + word + (type === "MKT" ? " at the opening price" : " " + typeName(o) + " " + fmt(at)) + ".", false);
+      $("qty").value = ""; render(all);
+      return;
+    }
     if(type === "MKT") return now(px);
     if(type === "LMT" && limitNow) return now(px);                 // already at the price: fills now
     if(type === "STP" && stopNow) return now(px);                  // already past the stop: a market order
@@ -2546,6 +2624,13 @@
     }
   });
   setInterval(function(){ refresh(); }, POLL_MS);
+  // the bell: waiting orders move onto the book the moment the session opens
+  var bell = "";
+  setInterval(function(){
+    var t = exchangeTime(), k = sessionOpen() + "|" + preMarket() + "|" + !!(t && HOURS[EX] && t.mins >= HOURS[EX].open);
+    if(bell && k !== bell){ render(); estimate(); refresh(); }
+    bell = k;
+  }, 10000);
   document.addEventListener("visibilitychange", function(){ if(!document.hidden && Date.now() - checkedAt > 60000) refresh(); });
 })();
 </script>
