@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261229161855';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229161855';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229163805';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229163805';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -3102,7 +3102,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261229161855"></script>
+<script src="tickerfix.js?v=20261229163805"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -7446,7 +7446,7 @@ function renderWatchlist(filter){
     // if it never arrives the letter stays. Nothing collapses to an empty cell.
     const logoHtml = `<span class="wl-logo-cell2"><span class="wl-mono">${initial}</span>` +
       (logoSrc
-        ? `<img class="wl-logo${logoIsDark(logoSrc) ? ' lite' : ''}" decoding="async" src="${esc(logoSrc)}" alt="" ` +
+        ? `<img class="wl-logo${logoIsDark(logoSrc) ? ' lite' : ''}" loading="lazy" fetchpriority="low" decoding="async" src="${esc(logoSrc)}" alt="" ` +
           `onload="this.parentNode.classList.add('has-logo')" ` +
           `onerror="this.remove()">`
         : ``) +
@@ -9047,11 +9047,19 @@ function mkCands(ex, sym, wide){
   if(wide){ push(b + mkSuffix(ex)); push(ex + '_' + b); }
   return out;
 }
+// Askers of one file at one moment share one request; each parses its own copy.
+var __MKGET = {};
 function mkGet(url){
-  return fetch(url, {cache: 'default'}).then(function(r){
-    if(!r.ok) return Promise.reject(new Error('HTTP ' + r.status));
-    return r.json();
-  });
+  var p = __MKGET[url];
+  if(!p){
+    p = __MKGET[url] = fetch(url, {cache: 'default'}).then(function(r){
+      if(!r.ok) return Promise.reject(new Error('HTTP ' + r.status));
+      return r.text();
+    });
+    var done = function(){ delete __MKGET[url]; };
+    p.then(done, done);
+  }
+  return p.then(function(t){ return JSON.parse(t); });
 }
 function mkFile(dir, keys, suffix, i){
   i = i || 0;
@@ -10429,8 +10437,8 @@ function renderMarketStatic(rec, info){
   const railProfile = srow('CEO', ceoName) + srow('CHAIR', pf.chair && pf.chair !== ceoName ? pf.chair : '') +
                       srow('SECRETARY', pf.sec) + srow('HEAD OFFICE', pf.hq) +
                       srow('COUNTRY', i.country || pf.country) +
-                      srow('FOUNDED', i.founded) + srow('LISTED', i.listed) +
-                      srow('YEAR END', rec.yearEnd || i.year_end) +
+                      (i.founded ? srow('FOUNDED', i.founded) : srow('INCORPORATED', pf.inc)) + srow('LISTED', i.listed || pf.list) +
+                      srow('YEAR END', rec.yearEnd || i.year_end || pf.ye) +
                       srow('EXCHANGE', rec.exchange || i.exchange || currentEx) +
                       srow('REGISTRAR', pf.reg || pf.tsec) +
                       srow('AUDITOR', pf.aud) + srow('SPONSOR', pf.spon) + srow('PHONE', i.phone) + srow('ISIN', pf.isin) +
@@ -10698,7 +10706,7 @@ function mtSelectionPayload(sym){
     prevClose: (r.prevClose == null ? null : r.prevClose),
     currency: r.currency || '',
     asOf: r.asOf || r.priceDate || asOf,
-    priceWithheld: !!r.priceWithheld,
+    priceWithheld: !!r.priceWithheld && r.price == null,
     withhold_reason: r.withhold_reason || ''
   } : null;
   // THE BOARD'S QUOTE WINS OVER THE LISTING'S COPY. listing[] is a security
@@ -10821,7 +10829,7 @@ function openStock(sym){
   // mkRailRender once this security's files resolve
   try{ mkRailClear(); }catch(e){}
   function mkInfoStatic(){
-    fetch('static_data/market_' + ex + '.json').then(r => { if(!r.ok) throw 0; return r.json(); })
+    mkGet('static_data/market_' + ex + '.json')
       .then(d => {
         const rows = d.stocks || [];
         const lr = (listing[ex]||[]).find(l => (l.sym||l.ticker||l.name) === sym);
@@ -14403,7 +14411,7 @@ html[data-theme=light] #deskEmpty{color:#56585e;border-color:#c9c9cd}html[data-t
   }, true);
 })();
 </script>
-<script src="features/panels/mx_live.js?v=20261229161855"></script>
-<script src="features/panels/mx_wire.js?v=20261229161855"></script>
+<script src="features/panels/mx_live.js?v=20261229163805"></script>
+<script src="features/panels/mx_wire.js?v=20261229163805"></script>
 </body>
 </html>
