@@ -37,7 +37,7 @@
   no provider credits, no injected LIVE/EOD badges, no build step.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261229033142';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229033142';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229052806';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229052806';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MUTXRI TERMINAL - CHART</title>
@@ -479,17 +479,17 @@
   <div class="ch-legend" id="chLegend">-</div>
 </div>
 
-<script src="_fresh.js?v=20261229033142"></script>
+<script src="_fresh.js?v=20261229052806"></script>
 <script src="https://unpkg.com/lightweight-charts@5.0.4/dist/lightweight-charts.standalone.production.js"></script>
 <!-- drawing tools + indicator maths for the candlestick chart (shared module) -->
-<script src="../../static_data/mx_chart_tools.js?v=20261229033142"></script>
+<script src="../../static_data/mx_chart_tools.js?v=20261229052806"></script>
 <script>
 // The deploy ships static_data/ (which carries mx_chart_tools.js) but a fresh
 // checkout has not copied it there yet, so fall back to the tracked source that
 // sits beside this panel. Without either copy the panel still runs: it disables
 // the toolbar and says on the legend line that the module did not load, rather
 // than presenting buttons that cannot do anything.
-if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261229033142"><\/script>'); }
+if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261229052806"><\/script>'); }
 </script>
 <script>
 (function () {
@@ -1475,6 +1475,34 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
   // reads HISTKEY) moved on. Every selection has to clear this state and refill
   // it, then draw once.
   var LOAD_SEQ = 0;    // a slower earlier load must never repaint over a later pick
+  // TODAY'S BAR MOVES WITH THE PRICE. The bars are the daily archive; the session
+  // in progress is not in it yet, so the live quote draws it, and the reader's
+  // zoom is kept where it was.
+  function liveBar(){
+    if(!STOCK || !STOCK.live || MONTHLY_ONLY || !BARS.length) return false;
+    var t = String(STOCK.asOf || ""), p = num(STOCK.price), last = BARS[BARS.length - 1];
+    if(!/^\d{4}-\d\d-\d\d$/.test(t) || p == null || t < last.t) return false;
+    var o = num(STOCK.open), bar = t === last.t ? last : {t:t};
+    bar.o = o != null ? o : (bar.o != null ? bar.o : p); bar.c = p;
+    bar.h = Math.max(p, bar.o, num(STOCK.high) || p); bar.l = Math.min(p, bar.o, num(STOCK.low) || p);
+    if(num(STOCK.volume) != null) bar.v = num(STOCK.volume);
+    if(bar !== last) BARS.push(bar);
+    return true;
+  }
+  window.addEventListener("mxlive", function(e){
+    if(e.detail.ex !== EX || !SYM || WITHHELD) return;
+    MXQuotes.once(EX).then(function(b){
+      var row = matchRow((b && b.stocks) || [], SYM); if(!row) return;
+      BOARD = b; if(STOCK && STOCK.live && !row.live){ loadFor(SYM); return; }   // the feed stopped: back to the filed bars
+      if(STOCK && STOCK.price === row.price && STOCK.volume === row.volume) return;
+      STOCK = row; renderQuote();
+      if(!liveBar()) return;
+      var view = null; try{ view = CHART && CHART.timeScale().getVisibleLogicalRange(); }catch(x){}
+      render();
+      if(view) try{ CHART.timeScale().setVisibleLogicalRange(view); }catch(x){}
+    });
+  });
+  window.__mxLastClose = function(){ var b = BARS[BARS.length - 1]; return b ? b.t + " " + Number(b.c).toFixed(2) : ""; };
   function boardLoad(){
     if(BOARD) return Promise.resolve(BOARD);   // the exchange cannot change for this panel
     // the last price on this chart is the same figure FOCUS and the quote
@@ -1529,6 +1557,7 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
           return {t: b.t, o: num(b.o), h: num(b.h), l: num(b.l), c: num(b.c), v: num(b.v)};
         }).filter(function(b){ return b.t != null && num(b.c) != null; });
         if(MONTHLY_ONLY){ FALLBACK = BARS; BARS = []; }
+        liveBar();
       }
       render();
     }).catch(function(){
@@ -1649,6 +1678,7 @@ if(!window.MXChartTools){ document.write('<script src="mx_chart_tools.js?v=20261
           return {t: b.t, o: num(b.o), h: num(b.h), l: num(b.l), c: num(b.c), v: num(b.v)};
         }).filter(function(b){ return b.t != null && num(b.c) != null; });
         if(MONTHLY_ONLY){ FALLBACK = BARS; BARS = []; }
+        liveBar();
       }
       render();
     }).catch(function(){

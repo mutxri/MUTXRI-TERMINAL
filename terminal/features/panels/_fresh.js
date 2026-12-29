@@ -145,7 +145,14 @@
       return _fetch(input, init);
     };
     wrapped.__mtWrapped = true;
-    window.fetch = wrapped;
+    // the shell's live wire lays the moving prices over any board this panel reads
+    // (looked for at each read: this frame can load before the shell has finished)
+    var over = null;
+    window.fetch = function (input, init) {
+      if (!over) try { if (window.parent !== window && window.parent.MXLive) over = window.parent.MXLive.wrap(wrapped, window); } catch (e) {}
+      return (over || wrapped)(input, init);
+    };
+    window.fetch.__mtWrapped = true;
   }
 
   // --- XMLHttpRequest ---
@@ -226,9 +233,11 @@
  * call itself live. Today there is no such endpoint: /api/parity/ is refused
  * off a development host and is not implemented on the backend at all, so in
  * production every caller here resolves to the board and every panel says
- * SNAPSHOT. That is the honest state, and it is the point of the seam: when the
- * NSE feed arrives it is configured ONCE, below, and every panel that
- * subscribes goes live together.
+ * SNAPSHOT.
+ *
+ * The licensed feed arrives through the shell (mx_live.js): it polls once for the
+ * whole desk, and this module lays its rows over the board. When the feed stops,
+ * the next read is the board again.
  */
 (function () {
   if (window.MXQuotes) return;
@@ -241,6 +250,7 @@
   var POLL_MS = 20000;        // how often a live source is asked
   var BOARD_MS = 60000;       // how often the published board is re-read
   var feeds = {};             // ex -> {subs, timer, last, inflight}
+  var held = {};              // ex -> the board last read, for a minute
 
   function devHost() {
     var h = location.hostname;
@@ -267,7 +277,23 @@
     return d.asOf || d.as_of || d.asof || d.generated || d.updated || null;
   }
 
+  function wire() { try { return window.parent !== window && window.parent.MXLive || null; } catch (e) { return null; } }
+
   function fetchOnce(ex) {
+    var w = wire();
+    if (w) {
+      w.need(ex);
+      var h = held[ex];
+      if (!h || Date.now() - h.at > 55000) {      // the board is asked once a minute, the prices ride on top of it
+        h = held[ex] = { at: Date.now(), p: getJSON(BOARD + encodeURIComponent(ex) + ".json?raw=1", true) };
+        h.p["catch"](function () { delete held[ex]; });
+      }
+      return h.p.then(function (b) {
+        b = b || {}; b.stocks = b.stocks || []; b.__source = "board";
+        if (feeds[ex]) feeds[ex].board = b;
+        return w.overlay(ex, b);
+      });
+    }
     var live = window.MX_LIVE_QUOTES;
     var board = BOARD + encodeURIComponent(ex) + ".json";
     var p;
@@ -304,6 +330,13 @@
     f.subs.slice().forEach(function (cb) {
       try { cb(payload, err || null); } catch (e) {}
     });
+  }
+
+  function moved(ex) {                    // a price moved: no request, only the overlay
+    var f = feeds[ex], w = wire();
+    if (!f || !f.board || !w || !f.subs.length) return;
+    f.payload = w.overlay(ex, f.board); f.last = null;
+    emit(ex, f.payload);
   }
 
   function tick(ex) {
@@ -350,7 +383,9 @@
     // the source of the payload in hand: "live", "board", or null if none yet
     sourceOf: function (d) { return d && d.__source ? d.__source : null; },
     stampOf: stampOf,
-    isLive: function (d) { return !!d && d.__source === "live" && !stampOf(d); },
+    isLive: function (d) { return !!d && d.__source === "live"; },
+    // LIVE, or DELAYED 15 MIN when the licence is for delayed prices
+    label: function (d) { return !d || d.__source !== "live" ? "" : d.__delay > 0 ? "DELAYED " + Math.round(d.__delay) + " MIN" : "LIVE"; },
     refresh: function (ex) { tick(String(ex || "NSE").toUpperCase()); },
     // a single read, for a panel that wants the board once rather than a feed.
     // It still goes through this module, so it gets the same cache policy and
@@ -362,4 +397,14 @@
       return fetchOnce(ex);
     }
   };
+  var tries = 0;
+  (function join() {
+  var w0 = wire();
+  if (!w0) { if (window.parent !== window && ++tries < 60) setTimeout(join, 500); return; }
+  w0.on(function (ex) {
+    if (window.closed || !window.document || !window.document.defaultView) return false;
+    moved(ex);
+    try { window.dispatchEvent(new CustomEvent("mxlive", { detail: { ex: ex } })); } catch (e) {}
+  });
+  })();
 })();
