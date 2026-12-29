@@ -7,7 +7,7 @@
   Mubasher's Egyptian Exchange disclosure wire. Vanilla JS, Godel palette.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261229142713';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229142713';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229144626';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229144626';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -131,7 +131,7 @@
   <div class="active" id="active" style="display:none"></div>
   <div class="cal">
     <div class="cal-head">
-      <span class="cal-t">DIVIDEND CALENDAR</span>
+      <span class="cal-t" id="calT">DIVIDEND CALENDAR</span>
       <span class="cal-s" id="calSrc" style="display:none"></span>
       <button class="cal-btn" id="calToggle">HIDE</button>
     </div>
@@ -144,7 +144,7 @@
   <button class="more" id="more" style="display:none">SHOW MORE</button>
 </div>
 
-<script src="_fresh.js?v=20261229142713"></script>
+<script src="_fresh.js?v=20261229144626"></script>
 <script>
 (function(){
   "use strict";
@@ -720,7 +720,8 @@
 
   // ---- dividend calendar ------------------------------------------------
   var MONTHS = {jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
-  var EVENTISH = /dividend|book closure|closure of register|payment/i;
+  if (EX === "NSE") document.getElementById("calT").textContent = "DIVIDENDS AND MEETINGS";
+  var EVENTISH = EX === "NSE" ? /dividend|book closure|closure of register|payment|\bagm\b|annual general meeting/i : /dividend|book closure|closure of register|payment/i;
 
   function parseDate(s){
     s = String(s == null ? "" : s).trim();
@@ -737,7 +738,7 @@
     if (/CLOSURE/.test(k) || /book closure/i.test(t)) return "BOOK CLOSURE";
     if (/PAYMENT/.test(k) || /payment of/i.test(t)) return "PAYMENT";
     if (/DECLAR/i.test(k) || /declar/i.test(t)) return "DECLARATION";
-    if (/AGM/i.test(k) || /annual general meeting/i.test(t)) return "AGM";
+    if (/AGM/i.test(k) || /annual general meeting/i.test(t)) return /\b(notice|publication|issue|issuance|submission)\b/i.test(t) ? (/result/i.test(t) ? "AGM RESULTS" : "AGM NOTICE") : "AGM";
     // Many boards file a dividend notice under a generic kind (NGX sends
     // "CORPORATE ACTION", the JSE and EGX wires send none at all), so the
     // row own wording decides the chip when the kind does not.
@@ -787,6 +788,20 @@
   }
 
   var DIVACT = [];
+  /* every general meeting the companies' own reports gave notice of, back to 2000 */
+  function pastMeetings(){
+    var M = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" "), at = function(s){ var t = Date.parse(s); return isNaN(t) ? 0 : t; };
+    fetch("../../static_data/doc_events_NSE.json").then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(d){
+      var held = DIVACT.filter(function(x){ return x.kind === "AGM" && kindOf(x) === "AGM"; }), name = {}; SEC.forEach(function(s){ name[s.tk] = s.name; }); DIVACT.forEach(function(x){ if(x.ticker && x.name) name[x.ticker] = x.name; });
+      (d.agms || []).forEach(function(a){
+        if(!/^\d{4}-\d\d-\d\d$/.test(a.date) || !name[a.ticker]) return; var t = at(a.date);
+        if(held.some(function(h){ return h.ticker === a.ticker && Math.abs(at(h.date) - t) < 45 * 864e5; })) return;
+        var row = {date:M[+a.date.slice(5, 7) - 1] + " " + a.date.slice(8) + " " + a.date.slice(0, 4), ticker:a.ticker, name:name[a.ticker], kind:"AGM", text:(a.ordinal ? a.ordinal + " " : "") + "Annual General Meeting" + (a.virtual ? ", held online" : "")};
+        DIVACT.push(row); held.push(row);
+      });
+      renderDiv();
+    }).catch(function(){});
+  }
   function loadCalendar(){
     var calSrc = document.getElementById("calSrc");
     if (!CFG.cal){
@@ -799,7 +814,7 @@
     }
     fetch(CFG.cal)
       .then(function(r){ if (!r.ok) throw 0; return r.json(); })
-      .then(function(d){ DIVACT = d || []; CALLOADED = true; renderDiv(); })
+      .then(function(d){ DIVACT = (d || []).filter(function(x){ return !(EX === "NSE" && x.kind === "AGM" && x.date_meaning === "announcement_date"); }); CALLOADED = true; renderDiv(); if (EX === "NSE") pastMeetings(); })
       .catch(function(){
         document.getElementById("calBody").innerHTML =
           '<div class="empty">Dividend notices could not be loaded.</div>';
