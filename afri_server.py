@@ -1283,6 +1283,15 @@ class Handler(SimpleHTTPRequestHandler):
                     if eod:
                         d = eod
             self.json(d)
+        elif path.path == "/api/live/quotes":
+            import quote_feed
+            q = urllib.parse.parse_qs(path.query)
+            who = pro_plans.pro_session(_bearer(self.headers.get("Authorization", "")))
+            try:
+                since = int((q.get("since") or ["0"])[0])
+            except ValueError:
+                since = 0
+            self.json(quote_feed.read((q.get("ex") or [""])[0], since, who["plan"] if who else "anonymous"))
         elif path.path == "/api/quotes":
             q = urllib.parse.parse_qs(path.query)
             syms = q.get("symbols", [""])[0].split(",")
@@ -1602,6 +1611,7 @@ class Handler(SimpleHTTPRequestHandler):
                        "chat": chat_room.store_mode() if chat_room else "off",
                        "sessions_persisting": _sp,
                        "pro": pro_plans.stats(),
+                       "feed": __import__("quote_feed").status(),
                        "started": _STARTED,
                        "uptime_s": int(time.time() - _STARTED),
                        "has": sorted(n for n in ("record_open_set", "admin_open",
@@ -1924,6 +1934,15 @@ class Handler(SimpleHTTPRequestHandler):
         # PRO: load the paid data into this server's own database (ingest key
         # required, see pro_plans.py), and grant or remove Pro (owner session or
         # ADMIN_KEY). Both are POST only, so no key ever sits in a URL.
+        if path.path == "/api/feed/quotes":
+            import quote_feed
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(length).decode("utf-8")) if 0 < length <= 2 * 1024 * 1024 else {}
+            except Exception:
+                data = {}
+            self.json(quote_feed.ingest(self.headers.get("X-Feed-Key", ""), data if isinstance(data, dict) else {}))
+            return
         if path.path in ("/api/pro/ingest", "/api/pro/set_plan"):
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -2140,6 +2159,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.send_header("Access-Control-Max-Age", "600")
         self.send_header("Vary", "Origin")
         self.end_headers()
 
