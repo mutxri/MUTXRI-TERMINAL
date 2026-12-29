@@ -54,7 +54,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261229151730';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229151730';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229155418';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229155418';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compare</title>
@@ -219,7 +219,7 @@
   </div>
   <div class="status" id="status">loading&hellip;</div>
 </div>
-<script src="_fresh.js?v=20261229151730"></script>
+<script src="_fresh.js?v=20261229155418"></script>
 <script>
 'use strict';
 var Q = new URLSearchParams(location.search);
@@ -326,9 +326,12 @@ function ccyLabel(ccy){
 }
 
 /* ---- fx from the product's own static_data/fx.json --------------------- */
-async function loadJSON(path){
-  try{ var r = await fetch(path, {cache:'no-store'}); if(!r.ok) return null; return await r.json(); }
-  catch(e){ return null; }
+/* each file is asked for once however many places want it; a failed read may be asked for again */
+var READS = {};
+function loadJSON(path){
+  if(!READS[path]) READS[path] = fetch(path).then(function(r){ return r.ok ? r.json() : null; })
+    .catch(function(){ delete READS[path]; return null; });
+  return READS[path];
 }
 async function loadFx(){
   if(FX) return FX;
@@ -1562,8 +1565,8 @@ function dedupeCap(toks){
   return MAX_SEC > 0 ? out.slice(0, MAX_SEC) : out;
 }
 async function buildSec(stock){
-  var an = await loadAnalytics(stock);
-  var hist = await loadHistory(stock);
+  var both = await Promise.all([loadAnalytics(stock), loadHistory(stock)]);
+  var an = both[0], hist = both[1];
   return {
     ex: stock.ex,
     ticker: stock.ticker || stock.code || stock.short || String(stock.sym||'').split('.')[0],
@@ -1588,6 +1591,7 @@ async function compare(tokArg){
     return;
   }
   $('status').textContent = 'loading ' + toks.join(', ');
+  loadFx(); loadFunds(); loadCis(); loadCash();   // started now, waited for where each is used
   var resolved = [], funds = [], named = [], missing = [];
   for(var i=0;i<toks.length;i++){
     var nf = await resolveNamedFund(toks[i]);
@@ -1609,8 +1613,7 @@ async function compare(tokArg){
     $('status').textContent = 'need a security';
     return;
   }
-  var secs = [];
-  for(var k=0;k<resolved.length;k++){ secs.push(await buildSec(resolved[k])); }
+  var secs = await Promise.all(resolved.map(buildSec));
 
   renderHead(secs, funds.concat(named));
   renderPeers(secs);
@@ -1729,6 +1732,7 @@ $('inToks').addEventListener('keydown', function(e){ if(e.key==='Enter') $('goBt
   if(!toks.length && sym){ toks = parseToks(sym); fromSym = true; }
   toks = dedupeCap(toks);
   $('inToks').value = toks.join(', ');
+  if(toks.length) EXS.forEach(loadListing);
   if(toks.length >= 2){ await compare(toks.join(' ')); return; }
   if(toks.length === 1){
     var one = await resolveStock(toks[0]);
@@ -1738,7 +1742,7 @@ $('inToks').addEventListener('keydown', function(e){ if(e.key==='Enter') $('goBt
       return;
     }
     // warm every listing so a peer can be found across exchanges
-    for(var i=0;i<EXS.length;i++){ await loadListing(EXS[i]); }
+    await Promise.all(EXS.map(loadListing));
     // a ?sym= deep link fills side A; auto-pick one same-sector peer so the panel
     // is not left blank, but never invent a comparison beyond that pair
     var secOne = await buildSec(one);
