@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en"><head><script>(function(){var V='20261229142713';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229142713';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MUTXRI TERMINAL - INTRADAY</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="canonical" href="https://mutxriterminal.com/">
+<link href="https://fonts.googleapis.com/css2?family=Oxygen+Mono&display=swap" rel="stylesheet">
+<style>
+/* INTRADAY: one exchange's session as a ring of sectors. The size of a slice is the
+   sector's market value and its colour is how far the sector has moved. */
+html{color-scheme:dark;scrollbar-width:none}::-webkit-scrollbar{width:0;height:0}
+:root{--bg:#0e0e0e;--line:#2c2c30;--tx:#eaeaeb;--tx2:#b5b6b8;--tx3:#999;--up:#33e29a;--dn:#EB4D5C}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:12px/1.4 'Oxygen Mono',ui-monospace,monospace}
+body{display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;border-radius:0;padding:0;cursor:pointer}
+.bar{display:flex;align-items:center;gap:12px;flex:none;padding:6px 10px;flex-wrap:wrap}
+.seg{display:flex}.seg button{padding:3px 9px;color:var(--tx2);font-size:11px}.seg button:hover{color:var(--tx)}.seg .on,.seg .on:hover{background:var(--up);color:#000}
+.sp{flex:1}.dim{color:var(--tx3);font-size:11px;white-space:nowrap}
+.main{flex:1;min-height:0;display:flex}
+.map{flex:1;min-width:0;min-height:0;position:relative}.map svg{display:block;position:absolute;inset:0;width:100%;height:100%}
+.map path.s{cursor:pointer;stroke:var(--bg);stroke-width:1.5}.map path.s:hover{filter:brightness(1.25)}.map path.off{opacity:.3}
+.map text{font-family:inherit;font-size:11px;fill:var(--tx2)}.map .u{fill:var(--up)}.map .d{fill:var(--dn)}
+.side{flex:0 0 214px;overflow-y:auto;scrollbar-width:none;padding:4px 10px 8px 0}
+.side h5{margin:8px 0 3px;font-size:11px;font-weight:400;color:var(--tx3);letter-spacing:.4px}
+.r{display:flex;gap:8px;width:100%;text-align:left;padding:3px 4px;font-size:11.5px}.r:hover{background:#222225}
+.r b{font-weight:400;flex:0 0 auto;min-width:44px}.r i{font-style:normal;flex:1;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.up{color:var(--up)}.dn{color:var(--dn)}.fl{color:var(--tx3)}
+.tg{flex:none;color:var(--tx3);font-size:11px;padding:4px 10px;align-self:flex-end}.tg:hover{color:var(--tx)}
+.tw{flex:1;min-width:0;overflow:auto;scrollbar-width:none}
+table{border-collapse:collapse;width:100%;font-size:11.5px}
+th{position:sticky;top:0;background:var(--bg);font-weight:400;color:var(--tx3);font-size:11px;border-bottom:1px solid var(--line)}
+th,td{padding:4px 10px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}th:first-child,td:first-child{text-align:left}
+tr.g{cursor:pointer}tr.g:hover,tr.m:hover{background:#222225}tr.m{cursor:pointer}tr.m td{color:var(--tx2)}tr.m td:first-child{padding-left:26px}
+.none{padding:30px;color:var(--tx3);text-align:center}
+@media(max-width:560px){.main.map-on{flex-direction:column}.side{flex:0 0 auto;max-height:44%;padding:0 10px 6px}.main.map-on .tg{align-self:flex-end}.hidel .side{max-height:0}}
+</style></head>
+<body>
+<div class="bar"><div class="seg" id="exs"></div><span class="sp"></span><span class="dim" id="when"></span><div class="seg" id="mode"><button data-m="map">Map</button><button data-m="table">Table</button></div><span class="dim" id="cnt"></span></div>
+<div class="main map-on" id="main"></div>
+<script src="_fresh.js?v=20261229142713"></script>
+<script>
+(function(){
+  "use strict";
+  var EXS = ["NSE","NGX","JSE","EGX"], Q = new URLSearchParams(location.search), ex = (Q.get("ex") || "NSE").toUpperCase(), mode = "map", side = true, pick = null, openRow = null, D = null, seq = 0;
+  if(EXS.indexOf(ex) < 0) ex = "NSE";
+  var $ = function(id){ return document.getElementById(id); }, main = $("main");
+  function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
+  function pc(v){ if(v != null && Math.abs(v) < .005) v = 0; return v == null ? "-" : (v > 0 ? "+" : "") + v.toFixed(2) + "%"; }
+  function cl(v){ return v == null || Math.abs(v) < .005 ? "fl" : v > 0 ? "up" : "dn"; }
+  /* the boards spell one business several ways */
+  var ONE = {"Banking":"Banks","Finance":"Financial Services","Financial":"Financial Services","Investment":"Financial Services","Food":"Food & Beverage","Beverages":"Food & Beverage","Consumer":"Consumer Goods","Retail":"Retail","Agricultural":"Agriculture","REIT / Property":"Real Estate","Real Estate Investment Trust":"Real Estate","Property":"Real Estate",
+    "Transportation":"Transport","Transport & Logistics":"Transport","Tourism":"Tourism & Leisure","Pharmaceuticals":"Healthcare","Health":"Healthcare","Media":"Media & Entertainment","Printing & Publishing":"Media & Entertainment","Building & Associated":"Building Materials","Industrial holding":"Industrials","Industrial Services":"Industrials","Process Industries":"Industrials","Engineering":"Industrials","Commercial Services":"Services","Commercial & Services":"Services","Support Services":"Services","Consumer Services":"Services","Non-Energy Minerals":"Mining & Resources","Energy":"Oil & Gas"};
+  var SHORT = {"Food & Beverage":"Food","Financial Services":"Finance","Mining & Resources":"Mining","Tourism & Leisure":"Tourism","Media & Entertainment":"Media","Building Materials":"Building"};
+  var FUND = /^(ETFs? ?|ETFs & Structured|Exchange Traded Funds)$/i;
+  function day(s){ s = String(s || ""); var m = /(\d{4})-(\d\d)-(\d\d)/.exec(s) || null; if(m) return m[0]; m = /(\d\d)\/(\d\d)\/(\d{4})/.exec(s); return m ? m[3] + "-" + m[2] + "-" + m[1] : ""; }
+  function when(s){ var d = day(s), M = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"], t = /(\d\d:\d\d)/.exec(String(s)); if(!d) return ""; var o = +d.slice(8) + " " + M[+d.slice(5, 7) - 1]; return o + (t ? " " + t[1] + (/closed/i.test(s) ? " closed" : "") : " close"); }
+  /* a group's move is its value now against its value at the last close */
+  function move(l){ var a = 0, b = 0; l.forEach(function(s){ a += s.w; b += s.w / (1 + s.c / 100); }); return b ? (a / b - 1) * 100 : null; }
+  function j(u){ return fetch("../../static_data/" + u + "?t=" + Date.now(), {cache:"no-store"}).then(function(r){ if(!r.ok) throw 0; return r.json(); }); }
+  function load(){
+    var e = ex, n = ++seq;
+    Promise.all([j("heatmap_" + e + ".json"), j("market_" + e + ".json")]).then(function(a){
+      if(n !== seq) return;
+      var on = day(a[1].asOf), at = {}, L = []; (a[1].stocks || []).forEach(function(s){ at[s.sym] = s; });
+      (a[0].stocks || []).forEach(function(h){
+        if(h.weightBasis !== "marketCap" || !(h.weight > 0) || FUND.test(h.sector || "")) return;
+        var m = at[h.sym] || {}, today = day(m.asOf || a[1].asOf) === on, c = today && isFinite(h.chgPct) && h.chgPct != null ? +h.chgPct : null;
+        L.push({t:h.code || h.sym, sym:h.sym, n:h.name, w:+h.weight, p:h.price, c:c == null ? 0 : c, q:c != null, g:ONE[h.sector] || h.sector || "Other"});
+      });
+      var G = {}; L.forEach(function(s){ (G[s.g] = G[s.g] || []).push(s); }); var tot = L.reduce(function(v, s){ return v + s.w; }, 0);
+      D = {L:L, tot:tot, at:a[1].asOf, G:Object.keys(G).map(function(k){ var l = G[k].sort(function(x, y){ return y.w - x.w; }), w = l.reduce(function(v, s){ return v + s.w; }, 0); return {k:k, l:l, w:w, f:w / tot, m:move(l), up:l.filter(function(s){ return s.c > 0; }).length, dn:l.filter(function(s){ return s.c < 0; }).length}; }).sort(function(x, y){ return y.w - x.w; })};
+      if(pick && !G[pick]) pick = null; draw();
+    }).catch(function(){ if(n === seq && !D){ main.innerHTML = '<div class="none">No prices for ' + ex + ' right now</div>'; } });
+  }
+  function mix(a, b, t){ return "rgb(" + a.map(function(v, i){ return Math.round(v + (b[i] - v) * t); }).join(",") + ")"; }
+  function tone(m){ var t = Math.min(1, Math.abs(m) / 2.5); return Math.abs(m) < .005 ? "#38383c" : m > 0 ? mix([24,58,44], [51,226,154], t * .85) : mix([66,28,33], [235,77,92], t * .9); }
+  function ring(){
+    var box = main.querySelector(".map"), W = box.clientWidth, H = box.clientHeight; if(W < 40 || H < 40) return;
+    var lab = W > 330, R = Math.max(30, Math.min(H / 2 - 16, W / 2 - (lab ? Math.min(180, W * .34) : 12))), r = R * .5, cx = W / 2, cy = H / 2, tail = D.G.reduce(function(v, g){ return v + (g.f < .07 ? g.f : 0); }, 0), a = Math.PI + tail * Math.PI, h = "", marks = [];
+    var P = function(q, g){ return (cx + q * Math.cos(g)).toFixed(1) + " " + (cy + q * Math.sin(g)).toFixed(1); };
+    D.G.forEach(function(g){
+      var b = a + Math.min(g.f, .99999) * Math.PI * 2, big = b - a > Math.PI ? 1 : 0;
+      h += '<path class="s' + (pick && pick !== g.k ? " off" : "") + '" data-g="' + esc(g.k) + '" fill="' + tone(g.m) + '" d="M' + P(R, a) + "A" + R + " " + R + " 0 " + big + " 1 " + P(R, b) + "L" + P(r, b) + "A" + r + " " + r + " 0 " + big + " 0 " + P(r, a) + 'Z"><title>' + esc(g.k) + "  " + pc(g.m) + "  " + (g.f * 100).toFixed(1) + "%</title></path>";
+      marks.push({g:g, a:(a + b) / 2}); a = b;
+    });
+    if(lab) [1, -1].forEach(function(d){
+      var room = Math.floor((H - 12) / 15), l = marks.filter(function(m){ return (Math.cos(m.a) >= 0 ? 1 : -1) === d; });
+      l = l.sort(function(x, y){ return y.g.f - x.g.f; }).slice(0, room).map(function(m){ m.y = cy + (R + 12) * Math.sin(m.a); return m; }).sort(function(x, y){ return x.y - y.y; });
+      l.forEach(function(m, i){ m.y = Math.max(m.y, i ? l[i - 1].y + 15 : 10); });
+      for(var i = l.length - 1, lim = H - 8; i >= 0; i--){ l[i].y = Math.min(l[i].y, lim); lim = l[i].y - 15; }
+      var tx = cx + d * (R + 22), max = Math.floor((d > 0 ? W - tx : tx) / 6.7) - 1;
+      l.forEach(function(m){
+        var v = pc(m.g.m), k = SHORT[m.g.k] || m.g.k, keep = Math.max(3, max - v.length - 1); if(k.length > keep) k = k.slice(0, keep - 1) + "\u2026";
+        h += '<path d="M' + P(R + 1, m.a) + "L" + P(R + 8, m.a) + "L" + (tx - d * 5).toFixed(1) + " " + m.y.toFixed(1) + '" fill="none" stroke="#666" stroke-width=".7"/><text x="' + tx.toFixed(1) + '" y="' + (m.y + 4).toFixed(1) + '" text-anchor="' + (d > 0 ? "start" : "end") + '">' + esc(k) + ' <tspan class="' + (cl(m.g.m) === "up" ? "u" : cl(m.g.m) === "dn" ? "d" : "") + '">' + v + "</tspan></text>";
+      });
+    });
+    var g = pick && D.G.filter(function(x){ return x.k === pick; })[0], m = g ? g.m : move(D.L), fs = Math.max(11, Math.min(26, r * .3)), nm = g ? g.k : ex, ns = Math.min(fs, r * 1.7 / (nm.length * .62));
+    h += '<g data-g=""><circle cx="' + cx + '" cy="' + cy + '" r="' + (r - 1) + '" fill="#0e0e0e" style="cursor:' + (g ? "pointer" : "default") + '"/><text pointer-events="none" x="' + cx + '" y="' + (cy - fs * .25) + '" text-anchor="middle" style="fill:#eaeaeb;font-size:' + ns.toFixed(1) + 'px">' + esc(nm) + '</text><text pointer-events="none" class="' + (m > 0 ? "u" : m < 0 ? "d" : "") + '" x="' + cx + '" y="' + (cy + fs * .95) + '" text-anchor="middle" style="font-size:' + fs.toFixed(1) + 'px">' + pc(m) + "</text></g>";
+    box.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + ex + ' by sector">' + h + "</svg>";
+  }
+  function row(s){ return '<button class="r" data-s="' + esc(s.sym) + '" title="' + esc(s.n) + '"><b>' + esc(s.t) + "</b><i>" + esc(s.n) + '</i><span class="' + cl(s.c) + '">' + pc(s.c) + "</span></button>"; }
+  function draw(){
+    $("exs").innerHTML = EXS.map(function(e){ return '<button data-e="' + e + '"' + (e === ex ? ' class="on"' : "") + ">" + e + "</button>"; }).join("");
+    [].forEach.call($("mode").children, function(b){ b.className = b.dataset.m === mode ? "on" : ""; });
+    if(!D) return;
+    $("when").textContent = when(D.at); $("cnt").textContent = D.L.length + " members";
+    main.className = "main " + (mode === "map" ? "map-on" : "") + (side ? "" : " hidel");
+    if(mode === "table"){
+      main.innerHTML = '<div class="tw"><table><thead><tr><th>Sector</th><th>Weight</th><th>Move</th><th>Up</th><th>Down</th><th>Members</th></tr></thead><tbody>' + D.G.map(function(g){
+        return '<tr class="g" data-g="' + esc(g.k) + '"><td>' + esc(g.k) + "</td><td>" + (g.f * 100).toFixed(2) + '%</td><td class="' + cl(g.m) + '">' + pc(g.m) + '</td><td>' + g.up + "</td><td>" + g.dn + "</td><td>" + g.l.length + "</td></tr>" +
+          (openRow === g.k ? g.l.map(function(s){ return '<tr class="m" data-s="' + esc(s.sym) + '"><td>' + esc(s.t) + "  " + esc(s.n) + "</td><td>" + (s.w / D.tot * 100).toFixed(2) + '%</td><td class="' + cl(s.c) + '">' + pc(s.c) + "</td><td></td><td></td><td></td></tr>"; }).join("") : ""); }).join("") + "</tbody></table></div>";
+      return;
+    }
+    var l = D.L.filter(function(s){ return s.q && (!pick || s.g === pick); }).sort(function(a, b){ return b.c - a.c; }), up = l.filter(function(s){ return s.c > 0; }).slice(0, 5), dn = l.filter(function(s){ return s.c < 0; }).slice(-5).reverse();
+    main.innerHTML = '<div class="map"></div>' + (side ? '<div class="side">' + (up.length ? "<h5>TOP GAINERS</h5>" + up.map(row).join("") : "") + (dn.length ? "<h5>TOP LOSERS</h5>" + dn.map(row).join("") : "") + (up.length || dn.length ? "" : "<h5>NO MOVES YET</h5>") + '<button class="tg">Hide &rsaquo;</button></div>' : '<button class="tg">&lsaquo; Movers</button>');
+    ring();
+  }
+  function go(sym){ var s = D.L.filter(function(x){ return x.sym === sym; })[0]; if(!s) return; if(parent !== window) parent.postMessage({type:"mx-open", sym:s.sym, ex:ex, cmd:"FOCUS"}, location.origin); else location.href = "mx_focus.html?ex=" + ex + "&sym=" + encodeURIComponent(s.sym); }
+  $("exs").onclick = function(e){ var b = e.target.closest("button"); if(!b || b.dataset.e === ex) return; ex = b.dataset.e; pick = openRow = null; D = null; main.innerHTML = ""; draw(); load(); };
+  $("mode").onclick = function(e){ var b = e.target.closest("button"); if(b){ mode = b.dataset.m; draw(); } };
+  main.onclick = function(e){
+    var t = e.target.closest("[data-s]"); if(t) return go(t.getAttribute("data-s"));
+    if(e.target.closest(".tg")){ side = !side; return draw(); }
+    t = e.target.closest("[data-g]"); if(!t) return; var g = t.getAttribute("data-g");
+    if(mode === "table") openRow = openRow === g ? null : g; else pick = pick === g || !g ? null : g; draw();
+  };
+  new ResizeObserver(function(){ if(D && mode === "map") ring(); }).observe(main);
+  draw(); load(); setInterval(function(){ if(!document.hidden) load(); }, 60000);
+})();
+</script>
+</body></html>

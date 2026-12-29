@@ -73,11 +73,11 @@
   function pick(k){ var L = listing[ex()] || []; var s = L.filter(function(r){ return String(r.ticker || r.sym).replace(/\.JO$/, '') === k; })[0]; openStock(s ? s.sym : k); }
   function off(){ if(bar) bar.className = ''; }
   /* ---- the voice ---- */
-  var synth = window.speechSynthesis, busy = false;
+  var synth = window.speechSynthesis, busy = false, asked = [];
   function voiceOn(){ return get('mt_newsVoice') === 'on'; }
   function next(){
-    if(!synth || busy || !voiceOn() || !queue.length) return;
-    var n = queue.shift(), u = new SpeechSynthesisUtterance(n.title + '.');
+    if(!synth || busy || !(asked.length || (voiceOn() && queue.length))) return;
+    var n = asked.length ? asked.shift() : queue.shift(), u = new SpeechSynthesisUtterance(n.title + '.');
     var V = synth.getVoices().filter(function(v){ return /^en/i.test(v.lang); });
     /* a woman's voice, the most natural one this machine has; African English first */
     var W = [/asilia/i, /ezinne/i, /leah/i, /sonia|libby|maisie/i, /jenny|aria|ava|emma|michelle/i, /google uk english female/i, /samantha|serena|kate|martha|karen|moira|tessa/i, /hazel|susan|zira/i, /female/i];
@@ -89,11 +89,22 @@
     window.__mtU = u;             /* held, or the browser can drop it mid-sentence */
     synth.speak(u);
   }
+  /* one story, asked for: it goes ahead of the wire and the wire carries on after it.
+     A reader who has switched the voice off is left in silence. */
+  function hush(){ if(!synth) return; window.__mtU = null; busy = false; asked = []; synth.cancel(); setTimeout(next, 900); }
+  function read(text, more){
+    if(!synth || get('mt_newsVoice') === 'off') return false;
+    var parts = [].concat(text || []).join(' ').replace(/\s+/g, ' ').trim().match(/[^.!?]+[.!?]*["')\u2019\u201d]*\s*|.+$/g) || [], out = [], b = '';
+    parts.forEach(function(p){ if((b + p).length > 220 && b){ out.push(b); b = ''; } b += p; }); if(b.trim()) out.push(b);
+    if(!more){ window.__mtU = null; busy = false; asked = []; synth.cancel(); }
+    out.forEach(function(p){ asked.push({title:p.trim().replace(/\.$/, '')}); });
+    setTimeout(next, 60); return true;
+  }
   function say(n){ if(queue.length > 12) queue.splice(0, queue.length - 12); queue.push(n); next(); }
   var recent = [];
   function voice(on){
     put('mt_newsVoice', on ? 'on' : 'off');
-    queue = []; busy = false; window.__mtU = null; if(synth) synth.cancel();
+    queue = []; asked = []; busy = false; window.__mtU = null; if(synth) synth.cancel();
     if(on){ recent.slice(0, 5).forEach(function(n){ queue.push(n); }); setTimeout(next, 120); if(!recent.length) poll(); }
     window.dispatchEvent(new CustomEvent('mt:voice', {detail:{on:on}}));
     return on;
@@ -125,6 +136,6 @@
   }
   /* a saved "on" can only speak after the reader has touched the page */
   document.addEventListener('pointerdown', function w(){ document.removeEventListener('pointerdown', w, true); setTimeout(next, 200); }, true);
-  window.MTWire = {voice:voice, voiceOn:voiceOn, can:!!synth, show:show, affects:affects, alerts:function(on){ put('mt_newsAlert', on ? 'on' : 'off'); if(!on) off(); }};
+  window.MTWire = {read:read, hush:hush, voice:voice, voiceOn:voiceOn, can:!!synth, show:show, affects:affects, alerts:function(on){ put('mt_newsAlert', on ? 'on' : 'off'); if(!on) off(); }};
   setTimeout(poll, 6000);
 })();
