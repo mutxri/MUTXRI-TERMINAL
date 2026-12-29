@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><script>(function(){var V='20261229144626';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229144626';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
+<html lang="en"><head><script>(function(){var V='20261229151730';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229151730';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script><meta charset="utf-8">
 <title>DVD</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -110,7 +110,7 @@ td a:hover{color:var(--acc);border-bottom-color:var(--acc)}
     <span class="nm" id="nm"></span>
     <span class="sp"></span>
     <input id="sym" placeholder="TICKER" spellcheck="false" aria-label="Ticker">
-    <select id="ex" aria-label="Exchange"><option>NSE</option></select>
+    <select id="ex" aria-label="Exchange"><option>NSE</option><option>NGX</option><option>JSE</option><option>EGX</option></select>
     <button id="go">Run</button>
     <span class="stamp" id="stamp"></span>
   </div>
@@ -125,7 +125,11 @@ var out = document.getElementById('out'),
     exS = document.getElementById('ex');
 symI.value = (P.get('sym') || (PP && PP.get('sym')) || 'SCOM').toUpperCase();
 
-var DOC = null;
+var DOC = null, DOCS = {};
+var ex0 = (P.get('ex') || (PP && PP.get('ex')) || 'NSE').toUpperCase();
+if(['NSE','NGX','JSE','EGX'].indexOf(ex0) >= 0) exS.value = ex0;
+/* a notice in cents or kobo keeps the places it was filed with */
+function amt(v){ var t = Number(v); return Math.abs(t * 100 - Math.round(t * 100)) > 1e-6 ? String(+t.toFixed(4)) : t.toFixed(2); }
 
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
@@ -141,9 +145,19 @@ function readings(d){
     ['Indicated yield',       pc(d.indicated_yield),  ''],
     ['1 yr dividend growth',  sgn(d.growth_1y),       'plain'],
     ['3 yr dividend growth',  sgn(d.growth_3y),       'plain'],
-    ['Last price',            n2(d.last_price),       'plain'],
+    ['Last price',            (d.price_cur ? d.price_cur + ' ' : '') + n2(d.last_price), 'plain'],
     ['Payment frequency',     d.frequency || null,    'plain']
   ];
+  if(!(d.series || []).length){
+    r = r.filter(function(x){ return x[1] != null && x[1] !== '' && x[0] !== '12 month yield'; });
+    if(d.paid_12m != null && exS.value === 'NGX') r.unshift(['Dividends, 12 months', d.currency + ' ' + amt(d.paid_12m), 'plain']);
+    if(d.yield_12m != null && exS.value === 'NGX') r.unshift(['12 month yield', pc(d.yield_12m), '']);
+    var L = d.rows && d.rows[0];
+    if(L){
+      r.push(['Latest dividend', (L.curr || d.currency) + ' ' + amt(L.amount), 'plain']);
+      if(L.payable) r.push(['Payable', L.payable, 'plain']);
+    }
+  }
   return '<div class="kv">' + r.map(function(x){
     var v = (x[1] == null || x[1] === '')
       ? '<span class="off">not available</span>' : esc(x[1]);
@@ -157,6 +171,7 @@ function readings(d){
    because the price fell, and the pair is the only way to see which. */
 function chart(d){
   var s = d.series || [];
+  if(!s.length) return '';
   if(s.length < 4) return '<div class="chart"><div class="empty">Not enough history to draw</div></div>';
   var W = 760, H = 170, L = 36, R = 40, T = 14, B = 18;
   var ys = s.map(function(p){ return p.y; }), ds = s.map(function(p){ return p.d; });
@@ -204,17 +219,18 @@ function table(d){
   var h = '<div class="tw"><div class="tt"><b>Payments</b>' + rows.length +
     '<span style="flex:1"></span>' + esc(d.first_bar) + ' to ' + esc(d.as_of) + '</div>';
   if(!rows.length) return h + '<div class="empty">No dividend in this record</div></div>';
-  h += '<table><thead><tr><th class="l">Declared</th><th class="l">Ex date</th>' +
+  var hasEx = rows.some(function(r){ return r.ex; });
+  h += '<table><thead><tr><th class="l">Declared</th>' + (hasEx ? '<th class="l">Ex date</th>' : '') +
        '<th class="l">Record</th><th class="l">Payable</th><th class="l">Curr</th>' +
        '<th>Amount</th><th class="l">Type</th></tr></thead><tbody>';
   rows.forEach(function(r){
     h += '<tr>' +
       '<td class="l">' + (r.declared ? esc(r.declared) : off()) + '</td>' +
-      '<td class="l ex">' + (r.ex ? esc(r.ex) : off()) + '</td>' +
+      (hasEx ? '<td class="l ex">' + (r.ex ? esc(r.ex) : off()) + '</td>' : '') +
       '<td class="l">' + (r.book_closure ? esc(r.book_closure) : off()) + '</td>' +
-      '<td class="l">' + (r.payable ? esc(r.payable) : off()) + '</td>' +
-      '<td class="l">' + (r.amount != null ? esc(d.currency) : off()) + '</td>' +
-      '<td>' + (r.amount != null ? n2(r.amount) : off()) + '</td>' +
+      '<td class="l">' + (r.payable ? esc(r.payable) : hasEx ? off() : '') + '</td>' +
+      '<td class="l">' + (r.amount != null ? esc(r.curr || d.currency) : off()) + '</td>' +
+      '<td>' + (r.amount != null ? amt(r.amount) : off()) + '</td>' +
       '<td class="l">' + (r.type ? esc(r.type) : off()) + '</td></tr>';
   });
   return h + '</tbody></table></div>';
@@ -242,17 +258,22 @@ function go(){
   var sym = symI.value.trim().toUpperCase();
   if(!sym) return;
   try{ history.replaceState(null, '', '?ex=' + exS.value + '&sym=' + sym); }catch(e){}
-  render(sym);
+  load(sym);
 }
 
 document.getElementById('go').onclick = go;
 symI.onkeydown = function(e){ if(e.key === 'Enter') go(); };
 exS.onchange = go;
 
-fetch('../../static_data/dividend_events.json?v=' + Date.now())
-  .then(function(r){ return r.json(); })
-  .then(function(d){ DOC = d; render(symI.value.trim().toUpperCase()); })
-  .catch(function(){ out.innerHTML = '<div class="empty">Dividend record not reachable</div>'; });
+function load(sym){
+  var ex = exS.value;
+  if(DOCS[ex]){ DOC = DOCS[ex]; render(sym); return; }
+  fetch('../../static_data/dividend_events' + (ex === 'NSE' ? '' : '_' + ex) + '.json')
+    .then(function(r){ return r.json(); })
+    .then(function(d){ DOCS[ex] = d; if(exS.value === ex){ DOC = d; render(sym); } })
+    .catch(function(){ out.innerHTML = '<div class="empty">Dividend record not reachable</div>'; });
+}
+load(symI.value.trim().toUpperCase());
 })();
 </script>
 </body></html>

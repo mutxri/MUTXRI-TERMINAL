@@ -54,7 +54,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261229144626';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229144626';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229151730';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229151730';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compare</title>
@@ -219,7 +219,7 @@
   </div>
   <div class="status" id="status">loading&hellip;</div>
 </div>
-<script src="_fresh.js?v=20261229144626"></script>
+<script src="_fresh.js?v=20261229151730"></script>
 <script>
 'use strict';
 var Q = new URLSearchParams(location.search);
@@ -1489,69 +1489,15 @@ function collectWithheld(secs, rows){
 }
 
 function verdict(secs, rets, cash, funds, chartFunds){
+  function row(n, r, from, upto){
+    return '<b>' + esc(n) + '</b> ' + (r >= 0 ? '+' : '') + r.toFixed(1) + '% \u00b7 ' + esc(from) + ' to ' + esc(upto);
+  }
   var p = [];
-  if(cash && cash.ret != null){
-    var beat = [], lost = [];
-    secs.forEach(function(s, i){
-      var r = cash.retsAt[i];
-      if(r == null) return;
-      (r > cash.ret ? beat : lost).push(esc(s.ticker||s.sym) + ' ' + (r>=0?'+':'') + r.toFixed(1) + '%');
-    });
-    if(beat.length || lost.length){
-      var head = 'The same money in the <b>91-day Treasury bill</b> returned <b>'
-               + (cash.ret>=0?'+':'') + cash.ret.toFixed(1) + '%</b> from ' + esc(cash.from)
-               + ' to ' + esc(cash.upto) + '. ';
-      if(beat.length && lost.length) head += 'Beat it: ' + beat.join(', ') + '. Did not: ' + lost.join(', ') + '.';
-      else if(beat.length) head += 'Beat it: ' + beat.join(', ') + '.';
-      else head += 'Nothing here beat it: ' + lost.join(', ') + '.';
-      p.push(head);
-    }
-  }
-  var withRet = [];
-  secs.forEach(function(s, i){ if(rets[i]!=null) withRet.push({ s:s, r:rets[i] }); });
-  if(withRet.length>=2){
-    withRet.sort(function(a,b){ return b.r-a.r; });
-    var w = withRet[0], l = withRet[withRet.length-1];
-    if(w.r===l.r) p.push('All compared securities returned <b>'+w.r.toFixed(1)+'%</b> over the common window.');
-    else p.push('<b>'+esc(w.s.ticker||w.s.sym)+'</b> returned the most over the common window (<b>'+w.r.toFixed(1)+'%</b>) against <b>'+l.r.toFixed(1)+'%</b> for '+esc(l.s.ticker||l.s.sym)+'.');
-  }
-  // Compare a multiple only when at least two carry a value AND every one of
-  // those stands on the SAME period. Otherwise name the mismatch.
-  [['pe','P/E'],['pb','P/B'],['ps','P/S']].forEach(function(m){
-    var have = [];
-    secs.forEach(function(s){ var c = multCell(s.an, m[0]); if(c.v!=null) have.push({ s:s, c:c }); });
-    if(have.length < 2) return;
-    var pers = {}, mixed = false;
-    have.forEach(function(h){ if(h.c.period){ if(Object.keys(pers).length && !(h.c.period in pers)) mixed = true; pers[h.c.period] = 1; } });
-    if(mixed){
-            return;
-    }
-    if(m[0]==='pe'){
-      have.sort(function(a,b){ return a.c.v-b.c.v; });
-      p.push('<b>'+esc(have[0].s.ticker||have[0].s.sym)+'</b> trades on the lower P/E (<b>'+have[0].c.v.toFixed(1)+'x</b> vs '+have[have.length-1].c.v.toFixed(1)+'x'+(have[0].c.period?', both on '+esc(have[0].c.period):'')+').');
-    }
+  if(cash && cash.ret != null) p.push(row('91-day Treasury bill', cash.ret, cash.from, cash.upto));
+  (chartFunds || []).forEach(function(cf){
+    p.push(row(cf.name + (String(cf.ccy||'KES').toUpperCase() !== 'KES' ? ' (' + cf.ccy + ')' : ''), cf.ret, cf.from, cf.upto));
   });
-  if(chartFunds && chartFunds.length){
-    chartFunds.forEach(function(cf){
-      var beat = [], lost = [];
-      secs.forEach(function(sec, i){
-        var r = rets[i];
-        if(r == null) return;
-        (r > cf.ret ? beat : lost).push(esc(sec.ticker||sec.sym) + ' ' + (r>=0?'+':'') + r.toFixed(1) + '%');
-      });
-      var line = '<b>' + esc(cf.name) + '</b> returned <b>' + (cf.ret>=0?'+':'') + cf.ret.toFixed(1)
-               + '%</b> net from ' + esc(cf.from) + ' to ' + esc(cf.upto) + '. ';
-      if(beat.length && lost.length) line += 'Ahead of it: ' + beat.join(', ') + '. Behind: ' + lost.join(', ') + '.';
-      else if(beat.length) line += 'Ahead of it: ' + beat.join(', ') + '.';
-      else if(lost.length) line += 'Nothing here is ahead of it: ' + lost.join(', ') + '.';
-      if(String(cf.ccy||'KES').toUpperCase() !== 'KES'){
-        line += ' This fund reports in ' + esc(cf.ccy) + ', so the two returns are not in the same money.';
-      }
-      p.push(line);
-    });
-  }
-  if(!p.length) return 'Not enough shared, period-aligned data.';
-  return p.join(' ');
+  return p.join('<br>');
 }
 
 /* ---- head / peers ----------------------------------------------------- */
@@ -1744,13 +1690,13 @@ async function compare(tokArg){
     var over = eys.filter(function(x){ return x > bill; }).length;
     html += '<div class="notes"><div class="nt">Cash reference</div>'
           + '<div class="wn cash"><b>91-day Treasury bill ' + bill.toFixed(3) + '%</b> as at '
-          + esc(CASH.point.as_of || '') + ', Central Bank of Kenya. '
-          + over + ' of ' + eys.length + ' earnings yields above it.</div>'
+          + esc(CASH.point.as_of || '') + '</div>'
           + '</div>';
   }
 
 
-  html += '<div class="verdict">'+verdict(secs, chart.rets, chart.cash, funds, chart.funds)+'</div>';
+  var vd = verdict(secs, chart.rets, chart.cash, funds, chart.funds);
+  if(vd) html += '<div class="verdict">'+vd+'</div>';
   $('body').innerHTML = html;
   wireViews(chart.v3);
   $('status').textContent = 'ready';

@@ -7,7 +7,7 @@
   Mubasher's Egyptian Exchange disclosure wire. Vanilla JS, Godel palette.
 -->
 <html lang="en">
-<head><script>(function(){var V='20261229144626';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229144626';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229151730';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229151730';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta name="robots" content="noindex, nofollow">
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -144,7 +144,7 @@
   <button class="more" id="more" style="display:none">SHOW MORE</button>
 </div>
 
-<script src="_fresh.js?v=20261229144626"></script>
+<script src="_fresh.js?v=20261229151730"></script>
 <script>
 (function(){
   "use strict";
@@ -733,6 +733,7 @@
   }
 
   function kindOf(o){
+    if (o.fixed) return o.fixed;
     var k = (o.kind || "").toUpperCase();
     var t = ((o.text || "") + " " + (o.title || ""));
     if (/CLOSURE/.test(k) || /book closure/i.test(t)) return "BOOK CLOSURE";
@@ -751,7 +752,7 @@
     if(!CALLOADED) return;   // the "loading" line stands until the source answers
     var qraw = qEl.value.trim();
     var secs = qraw ? resolveSec(qraw) : null;
-    var list = DIVACT.filter(function(o){ return EVENTISH.test((o.kind || "") + " " + (o.text || "") + " " + (o.title || "")); });
+    var list = DIVACT.filter(function(o){ return o.fixed || EVENTISH.test((o.kind || "") + " " + (o.text || "") + " " + (o.title || "")); });
     // The calendar answers to the same query as the filing list above it. With
     // a security selected this section shows that security's notices alone, and
     // says so in words when it has none, rather than silently showing the whole
@@ -764,10 +765,10 @@
     if (!list.length){
       body.innerHTML = qraw
         ? '<div class="empty">Nothing for ' + esc(qraw) + ' in the dividend calendar.</div>'
-        : '<div class="empty">No dated dividend notices in the source.</div>';
+        : '<div class="empty">No dated dividend notices.</div>';
       srcEl.textContent = ""; return;
     }
-    srcEl.textContent = list.length + " dated notices" + (undated ? " \u00b7 " + undated + " undated" : "") + " \u00b7 " + (CFG.calsrc || "nse.co.ke");
+    srcEl.textContent = list.length + " dated notices" + (undated ? " \u00b7 " + undated + " undated" : "");
     var out = [], cur = "";
     list.forEach(function(x){
       var lab = x.d.toLocaleString("en-GB", { month:"long", year:"numeric" }).toUpperCase();
@@ -802,6 +803,24 @@
       renderDiv();
     }).catch(function(){});
   }
+  /* the days a dividend goes ex, closes its register and is paid, from the company's own notice */
+  function filedDividends(){
+    fetch("../../static_data/dividend_events_" + EX + ".json").then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(d){
+      var by = {}; DIVACT.forEach(function(x){ if(x.ticker) (by[baseTicker(x.ticker)] = by[baseTicker(x.ticker)] || []).push(x); });
+      Object.keys(d.data || {}).forEach(function(tk){
+        var v = d.data[tk];
+        v.rows.forEach(function(q){
+          if(q.amount == null) return;
+          var a = Math.abs(q.amount * 100 - Math.round(q.amount * 100)) > 1e-6 ? String(+q.amount.toFixed(4)) : q.amount.toFixed(2), amt = q.curr + " " + a;
+          (by[tk] || []).forEach(function(x){ if(String(x.date).slice(0, 10) === q.declared && !x.amount && /dividend|corporate action|distribution/i.test((x.text || "") + (x.title || ""))) x.amount = amt; });
+          [["ex", "EX DIVIDEND"], ["book_closure", "RECORD DATE"], ["payable", "PAYMENT"]].forEach(function(k){
+            if(q[k[0]]) DIVACT.push({date:q[k[0]], ticker:tk, name:v.name, fixed:k[1], amount:amt});
+          });
+        });
+      });
+      renderDiv();
+    }).catch(function(){});
+  }
   function loadCalendar(){
     var calSrc = document.getElementById("calSrc");
     if (!CFG.cal){
@@ -814,7 +833,7 @@
     }
     fetch(CFG.cal)
       .then(function(r){ if (!r.ok) throw 0; return r.json(); })
-      .then(function(d){ DIVACT = (d || []).filter(function(x){ return !(EX === "NSE" && x.kind === "AGM" && x.date_meaning === "announcement_date"); }); CALLOADED = true; renderDiv(); if (EX === "NSE") pastMeetings(); })
+      .then(function(d){ DIVACT = (d || []).filter(function(x){ return !(EX === "NSE" && x.kind === "AGM" && x.date_meaning === "announcement_date"); }); CALLOADED = true; renderDiv(); if (EX === "NSE") pastMeetings(); else filedDividends(); })
       .catch(function(){
         document.getElementById("calBody").innerHTML =
           '<div class="empty">Dividend notices could not be loaded.</div>';
@@ -843,7 +862,7 @@
   }
 
   function loadAnnouncements(){
-    document.getElementById("src").textContent = CFG.src;
+    document.getElementById("src").textContent = "";
     if (!CFG.ann){
       // honest: no listed-company announcement feed could be reached for this
       // exchange. Showing Nairobi's filings to a Lagos reader was the bug; this
