@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261229165513';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('#')<0){var a=u.split('?'),q=(a[1]||'').split('&').filter(function(x){return x&&!/^((t|_|fr|v)=[0-9]*|raw=1)$/.test(x);});q.push('v='+V);var s=a[0]+'?'+q.join('&');i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229165513';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229171823';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;var H={};window.__mxGet=function(u){var p=H[u];if(p)return p;p=H[u]=f.call(window,u).then(function(r){return r.text().then(function(b){if(!r.ok)delete H[u];return {s:r.status,b:b};});});p.then(function(){setTimeout(function(){delete H[u];},60000);},function(){delete H[u];});return p;};window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('#')<0){var a=u.split('?'),q=(a[1]||'').split('&').filter(function(x){return x&&!/^((t|_|fr|v)=[0-9]*|raw=1)$/.test(x);});q.push('v='+V);var s=a[0]+'?'+q.join('&');if(typeof i==='string'&&/\.json$/.test(a[0])&&(!o||(!o.signal&&!o.headers&&!o.body&&(!o.method||/^get$/i.test(o.method))))){var T=window;try{if(window.top.__mxGet)T=window.top;}catch(e){}return T.__mxGet(new URL(s,document.baseURI).href).then(function(x){return new Response(x.b,{status:x.s,headers:{'Content-Type':'application/json'}});});}i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229171823';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MUTXRI TERMINAL</title>
@@ -2930,7 +2930,7 @@ window.mtScale = function(){ try{ var v = parseFloat(getComputedStyle(document.d
         <button class="pw-x" type="button" data-winclose="center" title="Close this window" aria-label="Close the panel window">X</button>
         
       </div>
-      <div class="stage"><iframe id="stageFrame" src="features/panels/mx_heatmap.html"></iframe></div>
+      <div class="stage"><iframe id="stageFrame"></iframe></div>
     </section>
 
     <!-- POPUP (5th window): a second panel viewer, closed until the POP command
@@ -3102,7 +3102,7 @@ body{font-size:11px}
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="tickerfix.js?v=20261229165513"></script>
+<script src="tickerfix.js?v=20261229171823"></script>
 <script>
 
 // ===== BACKEND CONFIG =====
@@ -6080,7 +6080,7 @@ window.MTPanelWins = (function(){
   }
   function render(){
     if(!layer) return;
-    if(!active()){ layer.classList.remove('on'); return; }
+    if(!active()){ layer.classList.remove('on'); if(window.__mtStage) window.__mtStage(); return; }
     layer.classList.add('on');
     // the set on screen belongs to the workspace in front of the reader: if that
     // workspace is not the one this set was derived for, rebuild it from that
@@ -7122,7 +7122,14 @@ if(window.__INIT_PANEL){
   const __pi = PANELS.findIndex(p => p.id === __pid);
   if(__pi >= 0) __startIdx = __pi;
 }
-$('stageFrame').src = panelUrl(PANELS[__startIdx]);
+// The stage sits under the panel windows and is only seen when they are off (a
+// phone, an embedded page) or when the address names a panel, so that is when it
+// loads. It used to fetch the heat map page twice behind a full desk (2026-12-29).
+window.__mtStage = function(){
+  const f = $('stageFrame');
+  if(f && !f.getAttribute('src')) f.src = panelUrl(PANELS[__startIdx]);
+};
+if(window.__INIT_PANEL || !document.getElementById('pwLayer').classList.contains('on')) window.__mtStage();
 if(__startIdx > 0){
   const __tabs = document.querySelectorAll('.ctab');
   if(__tabs[__startIdx]){ __tabs.forEach(x => x.classList.remove('active')); __tabs[__startIdx].classList.add('active'); }
@@ -7578,7 +7585,7 @@ function switchExchange(ex){
   $('wlEx').textContent = currentEx;   // board name only, no row count
   // reload the open panel for the new exchange (every panel is ?ex= aware)
   const _cur = $('stageFrame').src;
-  $('stageFrame').src = _cur.replace(/([?&])ex=[A-Za-z]+/, '$1ex=' + currentEx);
+  if($('stageFrame').getAttribute('src')) $('stageFrame').src = _cur.replace(/([?&])ex=[A-Za-z]+/, '$1ex=' + currentEx);
   if(!listing[currentEx]) {
     // immediate tape from the new exchange's own data, then refresh
     buildTapeFromListing(currentEx);
@@ -14411,7 +14418,7 @@ html[data-theme=light] #deskEmpty{color:#56585e;border-color:#c9c9cd}html[data-t
   }, true);
 })();
 </script>
-<script src="features/panels/mx_live.js?v=20261229165513"></script>
-<script src="features/panels/mx_wire.js?v=20261229165513"></script>
+<script src="features/panels/mx_live.js?v=20261229171823"></script>
+<script src="features/panels/mx_wire.js?v=20261229171823"></script>
 </body>
 </html>
