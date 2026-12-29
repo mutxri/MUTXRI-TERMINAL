@@ -101,7 +101,7 @@
 -->
 <!DOCTYPE html>
 <html lang="en">
-<head><script>(function(){var V='20261229133415';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229133415';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
+<head><script>(function(){var V='20261229135402';var f=window.fetch;if(!f||window.__mxv)return;window.__mxv=V;window.fetch=function(i,o){try{var u=(typeof i==='string')?i:(i&&i.url);if(u&&u.indexOf('static_data/')>=0&&u.indexOf('v=')<0){var s=u+(u.indexOf('?')<0?'?':'&')+'v='+V;i=(typeof i==='string')?s:new Request(s,i);}}catch(e){}return f.call(this,i,o);};})();</script><script>(function(){var V='20261229135402';try{if(window.top!==window.self)return;}catch(e){}try{fetch('/build.json?cb='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d||!d.build||d.build===V)return;try{if(sessionStorage.getItem('mxv')===d.build)return;sessionStorage.setItem('mxv',d.build);}catch(e){return;}var q=location.search?location.search+'&':'?';location.replace(location.pathname+q+'v='+d.build+location.hash);})['catch'](function(){});}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network</title>
@@ -987,7 +987,7 @@
        removing the element cannot throw. -->
 </div>
 
-<script src="_fresh.js?v=20261229133415"></script>
+<script src="_fresh.js?v=20261229135402"></script>
 <script>
 (function(){
   'use strict';
@@ -1049,7 +1049,7 @@
   function getJSON(path){
     if(FILES[path]) return FILES[path].p;
     var rec = {ok:false, data:null, err:''};
-    rec.p = fetch(path, {cache:'no-store'}).then(function(r){
+    rec.p = fetch(path).then(function(r){
       if(!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function(d){ rec.ok = true; rec.data = d; return d; })
@@ -1078,7 +1078,7 @@
   function probeJSON(paths){
     function step(i){
       if(i >= paths.length) return Promise.resolve(null);
-      return fetch(paths[i], {cache:'no-store'}).then(function(r){
+      return fetch(paths[i]).then(function(r){
         if(!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       }).then(function(d){ return {path:paths[i], data:d}; })
@@ -1087,6 +1087,26 @@
     return step(0);
   }
   function sd(p){ return '../../static_data/' + p; }
+  /* ONE SMALL FILE PER COMPANY (net_slices.py). The first drawing used to need
+     the whole exchange's files, some 370 KB; this holds the picked company, the
+     companies it names and the lines that name it back. It stands in only until
+     the full files land, and for good where one of them never does. */
+  var SEED = null;
+  function sliceFor(ex, tk){
+    return getJSON(sd('net/' + ex + '_' + String(tk || '').toUpperCase().replace(/\.[A-Z]{1,3}$/, '')
+      .replace(/[^A-Z0-9]/g, '_') + '.json'));
+  }
+  function landed(f){ return readState(sd(f)) === 'ok'; }
+  /* the rows a slice carries, on the exchanges whose own market file is not in yet */
+  function seedRows(s){
+    EXS.forEach(function(e){
+      if(landed('market_' + e + '.json')) return;
+      MKT[e] = ((s && s.rows[e]) || []).slice();
+      MKT[e].forEach(function(r){ r.ex = e; });
+    });
+    IDX = [];
+    EXS.forEach(function(e){ (MKT[e] || []).forEach(function(r){ IDX.push(r); }); });
+  }
 
   /* ---------- market index: every exchange, one list ------------------ */
   var MKT = {}, IDX = [], IDX_P = null;
@@ -4831,7 +4851,8 @@
     c.style.setProperty('--dockh', (d.offsetHeight + 18) + 'px');
   }
   function boardBox(row){
-    var ex = row.ex, d = BOARDS[ex];
+    var ex = row.ex, d = BOARDS[ex], nob = NOB[ex] || [];
+    if(!d && SEED){ d = SEED.board; nob = SEED.noBoard; }
     if(!d){
       glass('g_board', 'BOARD OF DIRECTORS', '', '<div class="gn">Loading.</div>');
       getJSON(sd('boards_' + ex + '.json')).then(function(j){
@@ -4842,7 +4863,7 @@
     }
     var b = pickSec(d, row), ds = (b && b.directors) || [], tk = rowTicker(row).replace(/\.(JO|CA|LG|NR)$/, '');
     if(!ds.length){
-      var fund = (NOB[ex] || []).indexOf(tk) >= 0;
+      var fund = nob.indexOf(tk) >= 0;
       glass('g_board', 'BOARD OF DIRECTORS', '', '<div class="gn">' +
         (fund ? 'It has no board of its own.' : 'Not on record yet.') + '</div>');
       return;
@@ -6355,8 +6376,11 @@
 
     var ex = row.ex;
     var J = {};
-    J.rel = getJSON(sd('relationships_' + ex + '.json'));
     function rest(){
+    J.rel = getJSON(sd('relationships_' + ex + '.json'));
+    if(!BOARDS[ex]) getJSON(sd('boards_' + ex + '.json')).then(function(j){
+      if(j && j.securities){ BOARDS[ex] = j.securities; NOB[ex] = j.noBoard || []; }
+    });
     J.rell = Promise.all(EXS.map(function(e2){ return getJSON(sd('relationships_' + e2 + '.json')); }));
     J.sh = Promise.all(EXS.map(function(e2){ return getJSON(sd('shareholders_' + e2 + '.json')); }));
     J.idx = getJSON(sd('ex_' + ex + '_indices.json'));
@@ -6386,12 +6410,14 @@
         var p = sd('relationships_' + e2 + '.json');
         REL_ST[e2] = readState(p);
         RELF[e2] = (FILES[p] && FILES[p].ok && FILES[p].data) || null;
+        if(!RELF[e2] && SEED){ RELF[e2] = {securities:SEED.rel[e2] || {}}; if(e2 === ex) REL_ST[e2] = 'ok'; }
         REL[e2] = (RELF[e2] && RELF[e2].securities) || {};
       });
       RECBY = null;
+      SHARED = null;
       buildRelIndex();
 
-      var relFile = R[0];
+      var relFile = R[0] || (SEED && RELF[ex]) || null;
       var relRec = null;
       if(relFile && relFile.securities){
         var s = relFile.securities;
@@ -6407,7 +6433,7 @@
          derived:true with its basis on it, so a reader can tell a derived row
          from a filed one. Stood in only where the curated record is empty,
          never over the top of it. */
-      GEO[ex] = ((R[11] && R[11].data && R[11].data.securities) || GEO[ex] || {});
+      GEO[ex] = ((R[11] && R[11].data && R[11].data.securities) || GEO[ex] || (SEED && SEED.geo) || {});
       var gRec = pickSec(GEO[ex], row);
       var hasAny = relRec && RELCATS.some(function(k){ return (relRec[k] || []).length; });
       if(!hasAny && gRec && gRec.places){
@@ -6435,7 +6461,7 @@
       DATA.balSt = DATA.bal ? 'ok' : 'empty';
       DATA.spark = (R[9] && R[9].data) || null;
       DATA.sparkSt = DATA.spark ? 'ok' : 'empty';
-      DATA.bm = (R[10] && R[10].data) || null;
+      DATA.bm = (R[10] && R[10].data) || (SEED && SEED.bm) || null;
       /* The entity layer is NOT awaited. It is the largest file the panel
          touches, and putting it in the gather above meant the map, the node
          detail and all three tabs waited on it: measured live, the panel's
@@ -6453,7 +6479,8 @@
       DATA.bmSt = DATA.bm ? 'ok' : full ? 'empty' : 'unread';
       EXS.forEach(function(e2, i){
         var d = R[2] && R[2][i];
-        DATA.sh[e2] = (d && d.securities) || {};
+        DATA.sh[e2] = (d && d.securities) || (SEED && SEED.sh[e2]) || {};
+        if(!d && SEED) DATA.shSt[e2] = 'ok';
       });
 
       guardDraw('rel', function(box){ drawRel(box, row, relFile, relRec); });
@@ -6470,11 +6497,27 @@
        weak line. The picked company needs only its own exchange's files, so it
        is drawn from those and drawn again when the cross-links are in. The
        first pass is skipped when everything arrives together. */
+    var all, seeded = !(landed('relationships_' + ex + '.json') && landed('shareholders_' + ex + '.json') &&
+                        landed('market_' + ex + '.json'));
+    SEED = null;
+    if(seeded) sliceFor(ex, rowTicker(row)).then(function(s){
+      if(gen !== GEN || full) return;
+      if(!s || !s.rel){ whole(); return; }
+      SEED = s;
+      seedRows(s);
+      try{ paint([RELFILE(s), null, [], null, null, null, null, null, null, null, null, null]); }
+      catch(e){ SEED = null; whole(); return; }
+      LATER_GO();
+    });
+    else whole();
+    function RELFILE(s){ return {securities:s.rel[ex] || {}}; }
+    all = LATER.then(rest);
+    function whole(){
     var wait = LATER_ON ? 250 : 0;
+    J.rel = getJSON(sd('relationships_' + ex + '.json'));
     var own = getJSON(sd('shareholders_' + ex + '.json'));
     /* read with the first files: behind the cross-links it landed 38s in */
     J.bm = J.bm || probeJSON([sd('business_model_' + ex + '.json')]);
-    var all = LATER.then(rest);
     Promise.all([J.rel, own]).then(function(A){
       var rec = A[0] && A[0].securities ? pickSec(A[0].securities, row) : null;
       var any = rec && RELCATS.some(function(k){ return (rec[k] || []).length; });
@@ -6498,7 +6541,15 @@
         });
       }, wait);
     });
-    all.then(function(R){ full = true; paint(R); }).catch(function(e){
+    }
+    all.then(function(R){
+      if(gen !== GEN) return;
+      full = true;
+      /* a slice carries no prices: take the board's own row now that it is in */
+      var live = rowForTicker(ex, rowTicker(row));
+      if(live && live !== row) Object.keys(live).forEach(function(k){ row[k] = live[k]; });
+      paint(R);
+    }).catch(function(e){
       if(gen !== GEN) return;
       document.getElementById('b_rel').innerHTML =
         '<div class="fail"><b>PANEL FAILED</b> ' + t(String((e && e.message) || e)) + '</div>';
@@ -6723,8 +6774,12 @@
   LATER.then(function(){ loadLaws(); });
   if(!(bootTk && EXS.indexOf(bootEx) >= 0)) LATER_GO();
   else {
-    ['relationships_', 'shareholders_', 'boards_'].forEach(function(f){ getJSON(sd(f + bootEx + '.json')); });
-    getJSON(sd('market_' + bootEx + '.json')).then(function(d){
+    sliceFor(bootEx, bootTk).then(function(s){
+      if(CUR || IDX.length) return;
+      var own = s && s.rows && (s.rows[bootEx] || []).filter(function(r){ return rowTicker(r) === String(s.ticker).toUpperCase(); })[0];
+      if(own){ seedRows(s); pick(rowForTicker(bootEx, rowTicker(own)) || own); return; }
+      ['relationships_', 'shareholders_', 'boards_'].forEach(function(f){ getJSON(sd(f + bootEx + '.json')); });
+      return getJSON(sd('market_' + bootEx + '.json')).then(function(d){
       if(CUR || IDX.length) return;
       IDX = ((d && d.stocks) || []).slice();
       IDX.forEach(function(r){ r.ex = bootEx; });
@@ -6733,6 +6788,7 @@
         if(String(IDX[i].ticker || '').toUpperCase() === q || String(IDX[i].sym || '').toUpperCase() === q){ pick(IDX[i]); return; }
       }
       LATER_GO();
+      });
     });
   }
   LATER.then(loadIndex).then(function(){
